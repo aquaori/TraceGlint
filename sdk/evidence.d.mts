@@ -21,7 +21,15 @@ export interface ValueProjection {readonly value:DiagnosticValue;readonly comple
 export interface Comparison {readonly before:Summary;readonly after:Summary;readonly delta:Counts;readonly status:EvidenceStatus;readonly businessVerdict:'unknown'}
 export class EvidenceError extends Error {readonly code:string;constructor(code:string)}
 export function parseSealedSummary(raw:string):Summary;
-export function openEvidenceReader(options:{executable:string;sha256:string;session:string;runs:readonly number[];allowProjectedValues?:boolean}):Promise<Readonly<{
+export type ProgramSource='network.requests'|'console.events'|'targets.events'|'transport.messages'|'run.coverage'
+export interface ProgramField {readonly from:string;readonly row:number;readonly field:string}
+export type ProgramOperand=string|number|boolean|ProgramField
+export type ProgramStep='count'|{readonly where:readonly[string,'=='|'!='|'<'|'<='|'>'|'>=',ProgramOperand]}|{readonly sort:readonly[string,'asc'|'desc']}|{readonly select:readonly string[]}|{readonly take:number}|{readonly group:string}|{readonly summarize:string}|{readonly window:readonly[number,number]}
+export type ProgramReturn=ProgramField|{readonly from:string;readonly columns:readonly string[];readonly take:number}|readonly ProgramReturn[]|{readonly [key:string]:ProgramReturn}
+export interface FrozenProgram {readonly let:readonly ({readonly name:string;readonly query:{readonly source:ProgramSource;readonly steps:readonly ProgramStep[]}}|{readonly name:string;readonly view:string})[];readonly return:ProgramReturn;readonly assert?:readonly {readonly name:string;readonly left:ProgramField;readonly op:'=='|'!='|'<'|'<='|'>'|'>=';readonly right:ProgramField|{readonly literal:string|number|boolean}}[]}
+export interface FrozenResult {readonly run:number;readonly program:string;readonly status:EvidenceStatus;readonly verdict:'pass'|'fail'|'unknown'|null;readonly assertions:readonly {readonly name:string;readonly verdict:'pass'|'fail'|'unknown'}[];readonly result:DiagnosticValue;readonly unavailableReturnedFields:number}
+export function openEvidenceReader(options:{executable:string;sha256:string;session:string;runs:readonly number[];allowProjectedValues?:boolean;programs?:Readonly<Record<string,FrozenProgram>>}):Promise<Readonly<{
+ runProgram(run:number,registeredName:string):Promise<FrozenResult>;
  aggregate(run:number,plan:AggregatePlan):Promise<AggregateResult>;
  projectedConsole(run:number):Promise<Readonly<{run:number;status:EvidenceStatus;matched:number;entries:readonly Readonly<{seq:number;level:string;projection:ValueProjection}>[];coverage:Coverage;businessVerdict:'unknown'}>>; projectedResponse(run:number):Promise<Readonly<{run:number;status:EvidenceStatus;observed:boolean;projection:ValueProjection|null;coverage:Coverage;businessVerdict:'unknown'}>>; summary(run:number):Promise<Summary>; count(run:number,plan:CountPlan):Promise<ObservedCount>; compare(before:number,after:number):Promise<Comparison>; close():void;
 }>>;

@@ -2,6 +2,9 @@
 import {openEvidenceReader,parseSealedSummary,type CountPlan,type EvidenceStatus,type DiagnosticValue} from 'traceglint-evidence-sdk'
 export async function example(opts:Parameters<typeof openEvidenceReader>[0],run:number){
  const reader=await openEvidenceReader(opts)
+ if(opts.programs){const output=await reader.runProgram(run,Object.keys(opts.programs)[0]);const verified:DiagnosticValue=output.result;void verified}
+ // @ts-expect-error The consumer gets an operator-granted name, not permission to submit arbitrary recipes.
+ if(false)await reader.runProgram(run,{let:[],return:{}})
  const checked:CountPlan={source:'network.requests',where:{field:'status',op:'>=',value:400}}
  if(opts.allowProjectedValues){const log=await reader.projectedConsole(run);const selected:DiagnosticValue=log.entries[0]?.projection.value??null;void selected}
  const g=await reader.aggregate(run,{source:'network.requests',window:[0,500],group:'statusClass'});if(g.kind==='group')g.buckets.forEach(b=>void b.count)

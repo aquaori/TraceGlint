@@ -67,12 +67,17 @@ fn arm_boundary(first: &Value, last: &Value, origin: &str, r: &Run) -> Result<()
 }
 
 struct View {
+    cols: Option<crate::program::Columns>,
     meta: Value,
     rows: Vec<Value>,
 }
 impl View {
     fn charge(&self) -> usize {
         self.meta.to_string().len()
+            + self
+                .cols
+                .as_ref()
+                .map_or(0, |c| c.keys().map(|k| k.len() + 64).sum::<usize>())
             + self
                 .rows
                 .iter()
@@ -124,6 +129,7 @@ pub struct Runtime {
     serial: u64,
     storage_views: VecDeque<StorageView>,
     storage_serial: u64,
+    watches: crate::watches::Watches,
     view_charged: usize,
     view_limit: usize,
     run_limit: usize,
@@ -148,6 +154,7 @@ impl Runtime {
             serial: 0,
             storage_views: VecDeque::new(),
             storage_serial: 0,
+            watches: Default::default(),
             view_charged: 0,
             view_limit: budget("TRACEGLINT_VIEW_BYTES", MAX_VIEW_BYTES, 8192)?,
             run_limit: budget("TRACEGLINT_RUN_BYTES", MAX_RUN_BYTES, 4096)?,
@@ -540,6 +547,7 @@ impl Runtime {
         self.expire();
     }
     fn expire(&mut self) {
+        self.watches.refresh(&self.active, &self.history);
         if self.owned.as_ref().is_some_and(|l| l.expired())
             && self.last_control != Some("cleanup-unconfirmed")
         {
@@ -676,7 +684,11 @@ impl Runtime {
 
     fn prepare_view(&self, id: u64, plan: Plan, serial: u64) -> Result<(Value, View, usize)> {
         let r = self.run(id)?;
-        let data = if plan.source == "network.requests" {
+        let coverage_rows;
+        let data = if plan.source == "run.coverage" {
+            coverage_rows = crate::program::coverage(&r.summary());
+            &coverage_rows
+        } else if plan.source == "network.requests" {
             &r.requests
         } else if plan.source == "targets.events" {
             &r.generations.as_ref().ok_or(MISSING)?.rows
@@ -701,7 +713,11 @@ impl Runtime {
         meta["unknown"] = json!(unknown);
         meta["verdict"] = json!(verdict);
         meta["viewRows"] = json!(rows.len());
-        let view = View { meta, rows };
+        let view = View {
+            cols: crate::program::shape(&plan).ok(),
+            meta,
+            rows,
+        };
         let result = view.page(0)?;
         let charge = view.charge();
         if charge > self.view_limit {
@@ -788,6 +804,7 @@ impl Runtime {
                 let offset = number(a.get(1).copied().unwrap_or("0"))?;
                 let pages = self.pages()?;
                 let mut v = View {
+                    cols: None,
                     meta: json!({"status":"ok","matched":pages.len()}),
                     rows: pages,
                 }
@@ -874,6 +891,63 @@ impl Runtime {
             ["projected-response", id] => self.projected_response(number(id)?),
             ["projected-console", id] => self.projected_console(number(id)?),
             ["compare", old, new] => self.compare(number(old)?, number(new)?),
+            ["watch-open", id, ttl, spec] => {
+                let id: u64 = number(id)?;
+                let r = self.active.as_ref().filter(|r| r.id == id).ok_or(MISSING)?;
+                self.watches.open(r, number(ttl)?, spec)
+            }
+            ["watch-list"] => Ok(self.watches.list()),
+            ["watch-status", id] => self.watches.get(id, false),
+            ["watch-cancel", id] => self.watches.get(id, true),
+            ["program", id, text] => {
+                let id = number(id)?;
+                let run = self.run(id)?;
+                if run.end.is_none() {
+                    return Err(Error(
+                        "SEAL_FIRST",
+                        "Stop the capture before composing a frozen evidence program.",
+                    ));
+                }
+                crate::program::execute(
+                    id,
+                    text,
+                    self.view_limit,
+                    |plan| {
+                        let (_, v, _) = self.prepare_view(id, plan, self.serial + 1)?;
+                        Ok((v.rows, v.meta["status"] == "ok"))
+                    },
+                    |key| {
+                        let n = key
+                            .strip_prefix(&self.prefix)
+                            .and_then(|s| s.parse::<u64>().ok())
+                            .ok_or(STALE)?;
+                        let v = self
+                            .views
+                            .iter()
+                            .find(|v| v.meta["ref"] == key)
+                            .ok_or(if n <= self.serial { EVICTED } else { STALE })?;
+                        if v.meta["run"] != id {
+                            return Err(Error(
+                                "SCOPE_MISMATCH",
+                                "Compose only views from this same frozen run.",
+                            ));
+                        }
+                        let cols = v.cols.clone().ok_or(Error(
+                            "PROGRAM_REF",
+                            "Use an aggregate or select scalar fields followed by take (up to 32).",
+                        ))?;
+                        if v.rows.len() > 32 {
+                            return Err(INPUT);
+                        }
+                        Ok(crate::program::Imported {
+                            source: v.meta["source"].as_str().ok_or(INPUT)?.to_owned(),
+                            cols,
+                            rows: v.rows.clone(),
+                            known: v.meta["status"] == "ok" && v.meta["state"] == "done",
+                        })
+                    },
+                )
+            }
             ["query", id, q] => self.batch(number(id)?, glint::program(q)?),
             ["batch", id, q] => {
                 self.batch(number(id)?, serde_json::from_str(q).map_err(|_| INPUT)?)

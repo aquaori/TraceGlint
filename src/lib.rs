@@ -19,6 +19,7 @@ pub mod large_trace;
 mod layout;
 mod preflight;
 mod probe;
+mod program;
 mod projection;
 mod records;
 mod response_match;
@@ -28,6 +29,7 @@ mod storage;
 mod streams;
 pub mod trace;
 pub mod trace_cpu_stream;
+mod watches;
 pub use runtime::Runtime;
 use serde_json::{Value, json};
 

@@ -8,6 +8,7 @@
     "test": "node lab/e2e.ts",
     "test:stability": "node lab/m1-stability.ts",
     "test:storage": "node lab/m2-storage.ts",
+    "test:m8": "node lab/m8-suite.ts",
     "test:m6": "node lab/m6-suite.ts",
     "test:m5": "node lab/m5-suite.ts",
     "test:m4": "node lab/m4-suite.ts",

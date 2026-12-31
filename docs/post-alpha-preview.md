@@ -6,6 +6,8 @@ v0.1.0-alpha on GitHub is unchanged. These changes are in development, not an np
 
 [Walk through structured HTTP, Console and source-level diagnostics](structured-observations.md). These are three independently scoped data paths, not a generic browser session exposed to an agent.
 
+[Compose frozen evidence and wait for new observations](agent-recipes.md) with bounded programs, typed references and tri-state assertions.
+
 | Surface | Ready to try locally | Deliberate boundary |
 |---|---|---|
 | Rust scope comparisons | Compare now refuses a direct-worker capture vs a two-level one, transport-only vs an application ledger, or two different ledger operations. The comparison stamps `traceglint.bound-scope.v2`. | Alpha lacks this contract; results from its compare command do **not** establish compatibility on these axes. The SDK refuses to compare with that binary. |

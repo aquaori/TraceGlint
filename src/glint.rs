@@ -37,6 +37,16 @@ const NETWORK: &[&str] = &[
     "preflightFor",
     "preflightOrder",
 ];
+const COVERAGE: &[&str] = &[
+    "sourceName",
+    "enabled",
+    "observedRows",
+    "sourceDrops",
+    "sourceGaps",
+    "runGaps",
+    "epoch",
+    "runState",
+];
 const CONSOLE: &[&str] = &[
     "seq",
     "epoch",
@@ -52,11 +62,11 @@ const CONSOLE: &[&str] = &[
 ];
 
 pub fn capabilities() -> Value {
-    json!({"status":"ok","sources":{"network.requests":NETWORK,"console.events":CONSOLE,"transport.messages":crate::streams::FIELDS,"targets.events":crate::generations::FIELDS},
+    json!({"status":"ok","sources":{"network.requests":NETWORK,"console.events":CONSOLE,"transport.messages":crate::streams::FIELDS,"targets.events":crate::generations::FIELDS,"run.coverage":COVERAGE},
     "fieldTypes":field_catalog(), "inspection":{"accessibility":"role, selected states, accessible-name presence and current box for one node; optional one open shadow host; no text or values","hit-test":"center point on the bound main document, same-origin candidate CSS only","storage-snapshot":"named local/session/visible-cookie/indexed-db/cache/service-worker entry; no raw values","storage-diff":"same key, projection, origin and target; eight fixed snapshots"},
     "controls":{"sandbox-open":"new, expiring, empty Chromium context; never take over bound pages","sandbox":"offline, throttle latencyMs kbps, cache-off, viewport, clear, close or numeric probe-style only on own lease"},
     "debugger":{"source-map":"pinned ordinary v3 map on owned lease, exact position only","debug-arm":"owned one-shot typed local; debug-status and debug-cancel","correlate":"opt-in page ledger; delivery, application and visible paint are distinct"},
-    "offlineArtifacts":{"trace-record":"new local raw file in separately launched browser","trace-index":"Chrome Trace Event object with traceEvents","trace-window":"one OS process/thread and bounded microsecond window, nested/CPU/frame data when present","heap-record":"new local raw V8 snapshot only in fresh owned context","heap-inspect":"named constructor counts and rooted strong projected retained graph","heap-compare":"ordered snapshot series; never infers a leak solely from growth"},
+    "watches":{"watch-open":"active run only; four simultaneous, 100..15000 ms, bounded metadata predicates and explicit witness fields","await":"wait on a watch, not a browser action; cancel, timeout and seal are distinct"},"programs":{"program":"sealed run, up to four ordered let bindings, typed scalar references/structured return; bounded JSON or program-file; no writes","run.coverage":"enabled/observed/dropped for each source; disabled sources are unknown rather than empty"},"offlineArtifacts":{"trace-cpu":"bounded two-pass CPU samples of one file-local profile; 512 MiB max","trace-slice":"streaming selected-thread instrumented union, 512 MiB max","heap-census":"large offline shallow object counts","heap-class-cut":"budgeted whole-class removal strong-graph size and shortest path","trace-record":"new local raw file in separately launched browser","trace-index":"Chrome Trace Event object with traceEvents","trace-window":"one OS process/thread and bounded microsecond window, nested/CPU/frame data when present","heap-record":"new local raw V8 snapshot only in fresh owned context","heap-inspect":"named constructor counts and rooted strong projected retained graph","heap-compare":"ordered snapshot series; never infers a leak solely from growth"},
     "additional":{"record-snapshot":"one named numeric IDB record or small cached JSON projection","transport.messages":"explicit --stream route and optional --json-id field","targets.events":"--targets defaults to main/frame/direct workers; --nested opts into second-level same-origin dedicated worker lifetimes, no payloads; foreign frames and pre-arm past are excluded"},
     "aggregates":{"group":"terminal categorical counts: network statusClass/method/outcome or console level; bounded other/unknown, excludes raw request values","summarize":"terminal network durationMs/bytes: observed, missing, min, max, mean; null for no observations","window":"half-open interval [fromMs,toMs) using run-relative atMs, 0..300000"},"operators":["where","window","sort","select","take","count","group","summarize","expect"],"comparisons":["==","!=",">",">=","<","<="],
     "scope":"Isolated loopback page, main frame. Bind by targetId. Start before actions.",
@@ -171,16 +181,17 @@ pub fn parse(input: &str) -> Result<Plan> {
     Ok(plan)
 }
 
-fn field_kind(key: &str) -> &'static str {
+pub(crate) fn field_kind(key: &str) -> &'static str {
     match key {
         "seq" | "epoch" | "atMs" | "hop" | "status" | "wireStatus" | "durationMs" | "bytes"
         | "timestamp" | "code" | "instance" | "generation" | "channel" | "repeatGroup"
-        | "depth" | "parentInstance" => "number",
-        "stackIncomplete" | "responseMatches" => "boolean",
+        | "depth" | "parentInstance" | "observedRows" | "sourceDrops" | "sourceGaps"
+        | "runGaps" => "number",
+        "stackIncomplete" | "responseMatches" | "enabled" => "boolean",
         "id" | "origin" | "path" | "method" | "outcome" | "failureKind" | "cacheSource"
         | "codeState" | "consoleValueState" | "responseCheckState" | "responseValueState"
         | "preflightFor" | "preflightOrder" | "level" | "transport" | "direction" | "format"
-        | "decode" | "kind" | "event" | "phase" => "string",
+        | "decode" | "kind" | "event" | "phase" | "sourceName" | "runState" => "string",
         _ => "projection",
     }
 }
@@ -188,12 +199,14 @@ fn fields_for(source: &str) -> Option<&'static [&'static str]> {
     match source {
         "network.requests" => Some(NETWORK),
         "console.events" => Some(CONSOLE),
+        "run.coverage" => Some(COVERAGE),
         "transport.messages" => Some(crate::streams::FIELDS),
         "targets.events" => Some(crate::generations::FIELDS),
         _ => None,
     }
 }
-const SOURCES: [&str; 4] = [
+const SOURCES: [&str; 5] = [
+    "run.coverage",
     "network.requests",
     "console.events",
     "transport.messages",
@@ -211,15 +224,24 @@ fn field_catalog() -> Value {
     all
 }
 fn compare(a: &Value, b: &Value) -> Option<Ordering> {
-    if let Some(n) = a.as_f64() {
-        n.partial_cmp(&b.as_f64()?)
+    if a.is_number() && b.is_number() {
+        let integer = |x: &Value| {
+            x.as_i64()
+                .map(i128::from)
+                .or_else(|| x.as_u64().map(i128::from))
+        };
+        match (integer(a), integer(b)) {
+            (Some(x), Some(y)) => Some(x.cmp(&y)),
+            (Some(x), None) | (None, Some(x)) if x.unsigned_abs() > (1u128 << 53) => None,
+            _ => a.as_f64()?.partial_cmp(&b.as_f64()?),
+        }
     } else if let Some(v) = a.as_bool() {
         Some(v.cmp(&b.as_bool()?))
     } else {
         Some(a.as_str()?.cmp(b.as_str()?))
     }
 }
-fn test(a: &Value, op: &str, b: &Value) -> Option<bool> {
+pub(crate) fn test(a: &Value, op: &str, b: &Value) -> Option<bool> {
     let c = compare(a, b)?;
     Some(match op {
         "==" => c.is_eq(),

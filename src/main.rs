@@ -29,7 +29,7 @@ capabilities | check <file.glint> | run <run> <file.glint>
 query <run> 'network.requests | where status >= 400 | sort durationMs desc | take 5'
 query <run> 'console.events | where level == \"error\" | count'
 query <run> 'network.requests | where method == \"PUT\" | expect status == 200'
-export <sealed-run> | compare <sealed-run> <sealed-run> (redacted aggregate JSON; no file write)\ninspect <ref> [offset] | plan <run> <JSON> | batch <run> <JSON-array>
+export <sealed-run> | compare <sealed-run> <sealed-run> (redacted aggregate JSON; no file write)\ninspect <ref> [offset] | plan <run> <JSON> | batch <run> <JSON-array>\nwatch-open <active-run> <100..15000ms> <JSON> | watch-status <watch> | watch-list | watch-cancel <watch> | await <watch> <100..15000ms>\nprogram <sealed-run> <JSON> | program-file <sealed-run> <local.JSON> (frozen let bindings, scalar refs and structured return)
 trace-scan <local.trace.json> | trace-slice <local.trace.json> <pid> <tid> <from-us> <to-us> (streaming timeline, up to 512 MiB)
 trace-profiles <local.trace.json> | trace-cpu <local.trace.json> <pid> <tid> <profile-id> <from-us> <to-us> --symbol <name>
 heap-census <local.heapsnapshot> --class <constructor> (streamed counts and shallow bytes, not retained sizes)
@@ -229,6 +229,17 @@ fn serve(port: u16) -> Result<()> {
     Ok(())
 }
 fn send(args: &[String]) -> Result<Value> {
+    send_timed(args, None)
+}
+fn send_timed(args: &[String], limit: Option<Instant>) -> Result<Value> {
+    let time_left = |normally: Duration| -> Result<Duration> {
+        let t = limit.map_or(normally, |until| {
+            until
+                .saturating_duration_since(Instant::now())
+                .min(normally)
+        });
+        if t.is_zero() { Err(TIMEOUT) } else { Ok(t) }
+    };
     let session = env::var("TRACEGLINT_SESSION").map_err(|_| IPC)?;
     let (port, secret) = session.split_once('.').ok_or(STALE)?;
     let port = port.parse::<u16>().map_err(|_| STALE)?;
@@ -237,14 +248,16 @@ fn send(args: &[String]) -> Result<Value> {
     if msg.len() >= 16384 {
         return Err(INPUT);
     }
-    let mut stream =
-        TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), Duration::from_secs(2))
-            .map_err(|_| IPC)?;
+    let mut stream = TcpStream::connect_timeout(
+        &(Ipv4Addr::LOCALHOST, port).into(),
+        time_left(Duration::from_secs(2))?,
+    )
+    .map_err(|_| IPC)?;
     stream
-        .set_read_timeout(Some(Duration::from_secs(24)))
+        .set_read_timeout(Some(time_left(Duration::from_secs(24))?))
         .map_err(|_| IPC)?;
     stream
-        .set_write_timeout(Some(Duration::from_secs(2)))
+        .set_write_timeout(Some(time_left(Duration::from_secs(2))?))
         .map_err(|_| IPC)?;
     stream
         .write_all(format!("{msg}\n").as_bytes())
@@ -280,6 +293,30 @@ fn cli() -> Result<Value> {
         }
         ["--version"] => Ok(json!({"status":"ok","version":env!("CARGO_PKG_VERSION")})),
         ["capabilities"] => Ok(glint::capabilities()),
+        ["await", id, ms] => {
+            let ms: u64 = ms.parse().map_err(|_| INPUT)?;
+            if !(100..=15000).contains(&ms) {
+                return Err(INPUT);
+            }
+            let until = Instant::now() + Duration::from_millis(ms);
+            let request = vec!["watch-status".to_owned(), id.to_string()];
+            loop {
+                let mut x = send_timed(&request, Some(until))?;
+                if x["state"] != "armed" {
+                    return Ok(x);
+                }
+                let left = until.saturating_duration_since(Instant::now());
+                if left <= Duration::from_millis(25) {
+                    x["wait"] = "caller-timeout".into();
+                    x["status"] = "partial".into();
+                    return Ok(x);
+                }
+                std::thread::sleep(
+                    Duration::from_millis(80).min(left.saturating_sub(Duration::from_millis(15))),
+                )
+            }
+        }
+        ["program-file", id, path] => send(&["program".into(), id.to_string(), file(path)?]),
         ["attach", "--port", n] => attach(n.parse().map_err(|_| INPUT)?),
         ["__serve", n] => {
             serve(n.parse().map_err(|_| INPUT)?)?;

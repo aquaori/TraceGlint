@@ -1,0 +1,49 @@
+# An agent workflow: wait for a failure, then explain it using frozen evidence
+
+Use this development build on your authorized local Chromium test target. Bind the page and start capture **before** the action; the passive daemon does not reconstruct the past. Keep the session capability private. The examples use synthetic data.
+
+**1. Wait for a new observation.** With the run active, submit this JSON as the final argument to `watch-open RUN 5000 SPEC`:
+
+```json
+{"source":"network.requests","where":[["status",">=",500]],"min":1,"select":["method","status"],"retain":1}
+```
+
+Save the opaque watch ID. Trigger your normal UI action, or let your own Playwright runner trigger it while `await WATCH 3000` waits. A positive result has `state:"matched"`, the run/sequence, and the **selected metadata at the time of observation**. HTTP status can be known at headers; this proves neither response-body completion nor application success. Other terminal fields wait for a terminal record. An already-retained 503 is not a new witness. You can use `watch-list`, `watch-status WATCH` and `watch-cancel WATCH`. Caller timeout does **not** implicitly cancel the watch. There is no callback script, browser mutation, cross-origin expansion or unbounded event stream.
+
+At most four armed watches/eight retained records, 100–15,000 ms TTL, four scalar filters, threshold 1–64. Optionally keep 1–4 witness rows with up to four allowlisted scalar fields. Truncated/unknown values become null with a counter (not unlabelled strings). Per-watch deferred network queue is 64; overflow and missing data are reported. No raw bodies, cookie values, stack objects, arbitrary console arguments or nested diagnostic payloads are exposed by a watch. Deadline, caller timeout, lost run, source not armed and sealed-before-match are distinct outcomes. A failed wait is not proof of absence.
+
+**2. Compose a known answer after `stop RUN`.** Save a recipe as a local JSON file and call `program-file RUN recipe.json` (or pass the same JSON to `program RUN JSON`):
+
+```json
+{
+  "let": [
+    {"name":"failed","query":{"source":"network.requests","steps":[
+      {"where":["status",">=",500]},{"select":["status","method"]},{"take":1}]}},
+    {"name":"same","query":{"source":"network.requests","steps":[
+      {"where":["status","==",{"from":"failed","row":0,"field":"status"}]},"count"]}},
+    {"name":"warning","query":{"source":"console.events","steps":[
+      {"where":["level","==","warning"]},"count"]}}
+  ],
+  "return":{
+    "http":{"status":{"from":"failed","row":0,"field":"status"},"sameStatusCount":{"from":"same","row":0,"field":"count"}},
+    "warningCount":{"from":"warning","row":0,"field":"count"}
+  },
+  "assert":[{"name":"exactlyOneFailure","left":{"from":"same","row":0,"field":"count"},"op":"==","right":{"literal":1}}]
+}
+```
+
+Bindings are evaluated once in order. A missing field leaves a downstream binding at `dependency-unknown`, **not** a query with zero substituted. Assertions on partial/absent data are unknown; known contradictions fail. CLI exit 0 = success, 1 = known assertion failure, 5 = partial/unknown. No claim that temporal co-occurrence proves causation.
+
+To reuse a previous query snapshot rather than recompute it, use `{"name":"earlier","view":"@…"}` in the let list, using an actual reference returned by a count/group/summarize or scalar select+take. An active snapshot stays a partial snapshot even after the run seals. Foreign-run, evicted, unsupported-shape and forward references are rejected. Composing does not install or evict any previously held views. A list return is `{"from":"failed","columns":["method","status"],"take":1}`; it includes truncation relative to the binding's already limited row set and source collection completeness; a `take` never proves there were no additional matching rows. The program verdict applies only to its declared assertions; an unrelated missing returned field can still make the overall status partial (exit 5). `run.coverage` lets you query whether, e.g., transport observation was enabled: disabled is *unknown* for how many rows existed, not zero.
+
+Four lets, 32 scalar rows per row binding, eight columns, 32 KiB maximum staged rows, 8 KiB request/reply envelope, four tri-state assertions. No loops, effects, general joins, shell code, network access, implicit cross-run or cross-origin data access. This is a small relational composition, not full SQL.
+
+**TypeScript consumer.** An operator may register 1–8 fixed `programs` when opening the existing sealed evidence reader. An agent calls `reader.runProgram(run, 'SaveOutcome')` by name. Registration copies the plan, so mutating the original JS object later cannot change the capability. Unregistered programs and ungranted runs are refused; the reader has no live watch or browser-control authority. Raw diagnostics still require their own explicit projections. The Rust engine, not the JS wrapper, evaluates the recipes. The GitHub alpha and npm registry do not include this preview.
+
+## Reproduce a data-dependent, same-core task comparison
+
+Run `lab/m8-agent-task.ts` with the release executable selected in `TRACEGLINT_BIN`. Set `TRACEGLINT_TASK_SEED` to another unsigned 32-bit seed to change routes and variant order. It creates a disposable loopback browser with two tabs, observes the target only, captures a pre-action SSE event and warning, then executes a genuine save-button action in the target tab. The alternatives are healthy, rejected, duplicated and no-op. The post-arm query ties a count of subsequent warnings and event receipts to the actual PUT's recorded request-start time, checks the HTTP status and the number of sends, and keeps the no-op result unknown. The server and the page supply separate postconditions. Earlier events and a failing peer tab must not affect the answer.
+
+Each sealed capture is reused for three alternating repetitions of both a frozen native program and an efficient native plan+batch with local JavaScript assertions. No separate browser run per syntax, artificial single-query baseline, or model is used. Reports contain CLI argument bytes, raw stdout bytes, tool process-spawn wall time, call counts, exact version hash, results and independent server facts. The comparison measures a narrow deterministic dataflow, not human usability, AI correctness, cost, or tokens. Program requests contain the whole recipe; do not hide this cost when comparing against the shorter batch input. Named registered recipes can avoid re-authoring but were not measured in this comparison.
+
+A temporal association is not causation. HTTP success, warnings, and SSE evidence are not themselves proof of a saved application state or of a particular operation reaching the presentation layer. Observe the actual application postcondition separately.
