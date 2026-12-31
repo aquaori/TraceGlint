@@ -44,3 +44,39 @@ Plain own data fields and bounded arrays are eligible. Getter values, proxy obje
 - Select authorized diagnostic fields only. Pattern-based redaction is not an anonymizer or a guarantee of catching arbitrary secrets. Do not log or publish session credentials or customer data. Actual opted-in values may be sensitive even if the schema permits them.
 - The local SDK requires `allowProjectedValues: true` for a granted sealed HTTP/Console run. Generic metadata queries, summaries, portable count cases and the default offline MCP do not print these projections. The debugger result is a separate operator-only CLI operation.
 - `npm run test:m6` reruns eight live synthetic groups and ties each report to a single native binary. Separately, a real, unmodified compiled Vue frontend with an isolated **mock** backend showed the same selected refusal reason in the UI; no production backend, collaboration success or universal application compatibility is claimed.
+
+## 4. Compose explicitly projected leaves without moving the entire JSON object
+
+After a `response-project` or `console-project` run is **sealed**, the derived source `diagnostics.projected` exposes only bounded leaf records from that run's already-approved projection. It does not reread bodies, page objects or arbitrary console arguments. The HTTP and console projections are still separately armed scopes, not a combined raw recorder.
+
+```text
+diagnostics.projected | where valuePath == "$.result.revision" | select eventSeq,valueKind,numberValue | take 1
+```
+
+Each row identifies its originating `sourceName` (network.requests or console.events), original eventSeq, epoch and observed relative time. Paths use the original selected schema, for example `$.result.jobs[0].done`. The typed columns are `textValue`, `numberValue`, and `booleanValue` (only the corresponding type is populated). A default/whole-row query omits all three value columns. Ordinary HTTP/console metadata, summaries, portable cases and offline MCP continue to omit diagnostic data.
+
+`valueKind` distinguishes number, text, boolean, observed JSON null, empty-array/empty-object marker, and unavailable. An unavailable null has an `unavailableReason` (e.g. missing, redacted, type-mismatch, or unlisted-issue); an observed null has kind `null`. A retained actual false or numeric zero stays false or zero. Do not use null as a blanket default or infer complete coverage from one field. Select a path/kind before testing its typed column. Any incomplete projection (including omitted console events), unobserved eligible event, or underlying capture gap makes the derived source partial. A captured valid empty array is represented by an explicit marker, not confused with no observed event. `run.coverage` reports whether this source was granted; leaf-row counts there are null because derivation is deferred until explicitly queried. An ungranted derived source is NOT_CAPTURED, never a genuine zero count.
+
+A native frozen program must opt into projected-value composition separately, even to reuse a cached view of that source. Example:
+
+```json
+{
+  "allowProjectedValues": true,
+  "let": [
+    {"name":"rev","query":{"source":"diagnostics.projected","steps":[
+      {"where":["valuePath","==","$.result.revision"]},
+      {"select":["eventSeq","numberValue"]},{"take":1}]}},
+    {"name":"request","query":{"source":"network.requests","steps":[
+      {"where":["seq","==",{"from":"rev","row":0,"field":"eventSeq"}]},
+      {"select":["status","method"]},{"take":1}]}}
+  ],
+  "return":{
+    "revision":{"from":"rev","row":0,"field":"numberValue"},
+    "http":{"from":"request","row":0,"field":"status"}
+  }
+}
+```
+
+Here the linkage is the original observed event sequence, not a guessed timestamp match. On a console-projected run, use the same pattern with `console.events`. Assertions apply to selected typed values, not business truth. An HTTP 409/403 plus matching nested data is evidence of the observed denial; independently verify user-visible behavior. The TypeScript reader additionally requires `allowProjectedValues: true` in its reader configuration **and** the immutable registered recipe flag. Missing either refuses the capability. There are no live value watches, schema-bypassing queries, cross-run joins, new body reads or generic debugger object access here. Derivation is temporary, bounded to 192 leaf rows (three retained events × the original 64-node schema cap), retains existing row/view and 8 KiB wire budgets, and adds no capture-time retained data.
+
+Reproduce the local synthetic HTTP/Console, missing/partial, false/zero/null/array, cached-reference and SDK grant controls with `node lab/m10-projected-rows.ts` against the selected optimized executable. A separate owner-only harness verified the same native dataflow against a genuine unmodified compiled Vue Aevia guest-admission workflow served from its local fixture, with mock HTTP backend. No actual production account, authentication or collaboration was touched.

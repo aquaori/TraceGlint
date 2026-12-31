@@ -1,5 +1,5 @@
 # TraceGlint workspace only. Default is a dry run. Never follows links or global caches.
-[CmdletBinding()]param([switch]$Apply)
+[CmdletBinding()]param([switch]$Apply,[datetimeoffset]$PruneCrateIncrementalBefore=([datetimeoffset]'2026-12-31T10:00:00+00:00'))
 $ErrorActionPreference='Stop'
 $root=(Get-Item -LiteralPath (Join-Path $PSScriptRoot '..')).FullName.TrimEnd('\')
 if(!(Test-Path -LiteralPath (Join-Path $root 'Cargo.toml')) -or !(Test-Path -LiteralPath (Join-Path $root 'lab/m5-import.ts'))){throw 'Unexpected workspace'}
@@ -19,9 +19,13 @@ function Include([string]$rel,[string]$why){
 }
 if(@(Get-Process -Name 'cargo','rustc' -ErrorAction SilentlyContinue).Count -eq 0){
  $inc=Join-Path $root 'target/debug/incremental'
- if(Test-Path -LiteralPath $inc){foreach($d in Get-ChildItem -LiteralPath $inc -Directory){
- if($d.Name -cmatch '^traceglint-[a-z0-9]{13}$' -and $d.LastWriteTimeUtc -lt ([datetimeoffset]'2026-12-31T10:00:00+00:00').UtcDateTime){Include ('target/debug/incremental/'+$d.Name) 'obsolete pre-release project-only Rust incremental; newer baseline kept'}
- }}
+ if($PruneCrateIncrementalBefore.UtcDateTime -gt [datetime]::UtcNow.AddMinutes(-2)){throw 'Keep a margin after the final build before pruning'}
+ if(Test-Path -LiteralPath $inc){
+  AssertSafe $inc
+  $candidates=@(Get-ChildItem -LiteralPath $inc -Directory|Where-Object {$_.Name -cmatch '^traceglint-[a-z0-9]{13}$'})
+  if($PruneCrateIncrementalBefore.UtcDateTime -gt ([datetimeoffset]'2026-12-31T10:00:00+00:00').UtcDateTime -and !($candidates|Where-Object {$_.LastWriteTimeUtc -ge $PruneCrateIncrementalBefore.UtcDateTime})){throw 'No newer crate cache verified; keep existing cache'}
+  foreach($d in $candidates){if($d.LastWriteTimeUtc -lt $PruneCrateIncrementalBefore.UtcDateTime){Include ('target/debug/incremental/'+$d.Name) 'superseded project-crate incremental cache; current newer cache and dependency artifacts kept'}}
+ }
 }
 $releases=@('20261231T100547054Z','20261231T100833027Z','20261231T101024573Z')
 $current=Join-Path $root 'output/release/20261231T101743260Z/traceglint-windows-x64.zip'

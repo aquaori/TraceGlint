@@ -685,7 +685,12 @@ impl Runtime {
     fn prepare_view(&self, id: u64, plan: Plan, serial: u64) -> Result<(Value, View, usize)> {
         let r = self.run(id)?;
         let coverage_rows;
-        let data = if plan.source == "run.coverage" {
+        let projection_rows;
+        let mut source_complete = true;
+        let data = if plan.source == crate::projected_rows::SOURCE {
+            (projection_rows, source_complete) = crate::projected_rows::derive(r)?;
+            &projection_rows
+        } else if plan.source == "run.coverage" {
             coverage_rows = crate::program::coverage(&r.summary());
             &coverage_rows
         } else if plan.source == "network.requests" {
@@ -702,9 +707,9 @@ impl Runtime {
             matched,
             unknown,
             verdict,
-        } = plan.execute(data, r.state == "done" && !r.partial())?;
+        } = plan.execute(data, r.state == "done" && !r.partial() && source_complete)?;
         let mut meta = r.summary();
-        if unknown > 0 || verdict == Some("unknown") {
+        if unknown > 0 || verdict == Some("unknown") || !source_complete {
             meta["status"] = json!("partial")
         }
         meta["ref"] = json!(format!("{}{}", self.prefix, serial));

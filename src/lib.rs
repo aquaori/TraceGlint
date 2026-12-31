@@ -20,6 +20,7 @@ mod layout;
 mod preflight;
 mod probe;
 mod program;
+mod projected_rows;
 mod projection;
 mod records;
 mod response_match;
@@ -67,7 +68,7 @@ pub const DENIED: Error = Error(
 
 pub fn exit_code(v: &Value) -> i32 {
     match v["error"]["code"].as_str() {
-        Some("PERMISSION_DENIED" | "CONTROL_BUSY" | "UNSUPPORTED") => 3,
+        Some("PERMISSION_DENIED" | "CONTROL_BUSY" | "UNSUPPORTED" | "VALUES_NOT_GRANTED") => 3,
         Some("STALE_REF" | "EVICTED" | "AMBIGUOUS_TARGET" | "MAP_MISMATCH" | "UNMAPPED") => 4,
         Some("TIMEOUT" | "NOT_CAPTURED" | "CAPTURE_GAP") => 5,
         Some("DISCONNECTED" | "IPC_ERROR" | "CDP_ERROR" | "CLEANUP_INCOMPLETE") => 6,

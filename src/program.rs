@@ -31,6 +31,8 @@ struct Program {
     ret: Value,
     #[serde(default, rename = "assert")]
     checks: Vec<Check>,
+    #[serde(default, rename = "allowProjectedValues")]
+    allow_values: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -70,8 +72,8 @@ struct Bound {
 type Env = BTreeMap<String, Bound>;
 pub fn coverage(run: &Value) -> Vec<Value> {
     let c = &run["coverage"];
-    ["network.requests","console.events","transport.messages","targets.events"].into_iter().map(|source|{
-let (enabled,obs,drop,gaps)=match source{"network.requests"=>(true,&c["requests"],&c["sourceDrops"]["network"],&Value::Null),"console.events"=>(true,&c["console"],&c["sourceDrops"]["console"],&Value::Null),"transport.messages"=>(c["transport"].is_object(),&c["transport"]["rows"],&c["sourceDrops"]["transport"],&c["transport"]["gaps"]),_=>(c["generations"].is_object(),&c["generations"]["rows"],&Value::Null,&c["generations"]["gaps"])};
+    ["network.requests","console.events","transport.messages","targets.events",crate::projected_rows::SOURCE].into_iter().map(|source|{
+let (enabled,obs,drop,gaps)=match source{"network.requests"=>(true,&c["requests"],&c["sourceDrops"]["network"],&Value::Null),"console.events"=>(true,&c["console"],&c["sourceDrops"]["console"],&Value::Null),"transport.messages"=>(c["transport"].is_object(),&c["transport"]["rows"],&c["sourceDrops"]["transport"],&c["transport"]["gaps"]),crate::projected_rows::SOURCE=>(c["responseValueRequested"]==true||c["consoleValueRequested"]==true,&Value::Null,&Value::Null,&Value::Null),_=>(c["generations"].is_object(),&c["generations"]["rows"],&Value::Null,&c["generations"]["gaps"])};
 json!({"sourceName":source,"enabled":enabled,"observedRows":if enabled{obs}else{&Value::Null},"sourceDrops":if enabled{drop}else{&Value::Null},"sourceGaps":if enabled{gaps}else{&Value::Null},"runGaps":c["gaps"],"epoch":run["epoch"],"runState":run["state"]})}).collect()
 }
 pub type Columns = BTreeMap<String, &'static str>;
@@ -243,6 +245,9 @@ pub fn execute(
                 return Err(REF);
             }
             let b = import(&key)?;
+            if b.source == crate::projected_rows::SOURCE && !p.allow_values {
+                return Err(crate::projected_rows::NO_GRANT);
+            }
             bytes += b
                 .rows
                 .iter()
@@ -265,6 +270,9 @@ pub fn execute(
             continue;
         }
         let mut q = d.query.ok_or(REF)?;
+        if q.source == crate::projected_rows::SOURCE && !p.allow_values {
+            return Err(crate::projected_rows::NO_GRANT);
+        }
         let mut skipped = false;
         let mut upstream_partial = false;
         for step in &mut q.steps {

@@ -4,7 +4,7 @@ v0.1.0-alpha on GitHub is unchanged. These changes are in development, not an np
 
 [Record an existing Playwright page](../adapters/playwright/README.md) · [Offline large Trace/Heap analysis](large-imports.md).
 
-[Walk through structured HTTP, Console and source-level diagnostics](structured-observations.md). These are three independently scoped data paths, not a generic browser session exposed to an agent.
+[Walk through structured HTTP, Console and source-level diagnostics](structured-observations.md). These are three independently scoped data paths, not a generic browser session exposed to an agent. The new sealed `diagnostics.projected` source can compose explicitly granted HTTP or Console nested scalar leaves with their originating event metadata.
 
 [Compose frozen evidence and wait for new observations](agent-recipes.md) with bounded programs, typed references and tri-state assertions.
 
