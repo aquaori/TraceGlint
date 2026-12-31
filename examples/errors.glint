@@ -1,0 +1,5 @@
+network.requests
+    | where status >= 400
+    | sort durationMs desc
+    | select id, path, status, durationMs, initiator
+    | take 5

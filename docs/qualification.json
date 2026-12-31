@@ -1,0 +1,70 @@
+{
+  "schema": "traceglint.windows-alpha.qualification.v1",
+  "version": "0.1.0",
+  "releaseTag": "v0.1.0-alpha",
+  "binary": {
+    "sha256": "7410619def5003b09d08c861d96713cf792b8754192e6c9ae56a98258e9b0206",
+    "bytes": 2272768,
+    "MB": 2.272768,
+    "MiB": 2.16748046875
+  },
+  "fullSuite": {
+    "system": "Windows x64",
+    "primaryBrowser": "Google Chrome 159.0.8154.113",
+    "rustUnitAndBinaryTests": 20,
+    "m2Cards": 7,
+    "m3Cards": 4,
+    "m4Cards": 4,
+    "m5Cards": [
+      "aevia",
+      "todomvc",
+      "accessibility",
+      "compiler",
+      "control",
+      "lifecycle",
+      "errors",
+      "import",
+      "scale",
+      "record-cancel"
+    ],
+    "separateEdgeSmoke": "Edge 159.0.4402.78: ordinary E2E + named storage + bounded accessibility, not full recorder/profiler compatibility",
+    "soakRounds": 150
+  },
+  "measurementsMiB": {
+    "baseline": {
+      "ws": "456.21–456.78",
+      "pr": "269.14–269.38"
+    },
+    "tool": {
+      "ws": "463.59–464.98",
+      "pr": "274.86–279.48"
+    },
+    "native": {
+      "ws": "651.88–670.26",
+      "pr": "451.18–467.43"
+    },
+    "idle": {
+      "ws": "5.52",
+      "pr": "0.91–0.92"
+    },
+    "loaded": {
+      "ws": "6.69–6.70",
+      "pr": "2.00"
+    },
+    "trace": {
+      "ws": "14.77–14.80",
+      "commit": "17.28–17.30"
+    },
+    "heap": {
+      "ws": "9.67–9.71",
+      "commit": "7.24"
+    }
+  },
+  "limits": [
+    "Two independent processes per arm, same machine/workload; shared-page double counting possible for summed Windows working sets.",
+    "Finite artifact importer workload (66,000 trace events / 48,601 heap nodes), not a maximum over arbitrary samples.",
+    "No independent blinded user study or performance leadership claim.",
+    "Aevia is opt-in existing frontend; admission/backend are synthetic, not a production or two-peer test.",
+    "Source reproduction is tested on the same locked toolchain, not every compiler or host."
+  ]
+}

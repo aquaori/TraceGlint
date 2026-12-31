@@ -1,0 +1,265 @@
+import assert from 'node:assert/strict'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fixture, target } from './browser.ts'
+import { attach, plan } from './client.ts'
+import { randomBytes } from 'node:crypto'
+
+const content = 'FAKE_SECRET_' + randomBytes(12).toString('hex')
+const savePath = '/save-' + randomBytes(4).toString('hex')
+let mode = 409, saved = '', writes = 0
+const samples: number[] = []
+const lab = await fixture((req,res) => {
+  const url = new URL(req.url!, 'http://localhost')
+  res.setHeader('Cache-Control','no-store')
+  if (url.pathname === '/') {
+    res.setHeader('Content-Type','text/html')
+    return res.end(`<link rel="icon" href="data:,"><button onclick="save()">Save</button><output>${saved || 'idle'}</output>
+<script>
+console.error('FAKE_SECRET historical')
+async function save(){
+  const r = await fetch('${savePath}?token=FAKE_SECRET',{method:'PUT',headers:{authorization:'FAKE_SECRET'},body:'${content}'})
+  await r.text()
+  if(!r.ok) console.error("EXECUTE_THIS", {secret:"FAKE_SECRET"})
+  document.querySelector("output").textContent = String(r.status)
+}
+</script>`)
+  }
+  if (url.pathname === savePath && req.method === 'PUT') {
+    writes++
+    let body = ''
+    req.setEncoding('utf8')
+    req.on('data',chunk => {body+=chunk})
+    return req.on('end',()=>{
+      if (body!==content) return res.writeHead(400).end()
+      if (mode===200) saved=body
+      res.writeHead(mode).end('FAKE_SECRET')
+    })
+  }
+  if (url.pathname.startsWith('/sample/')) {
+    const n = Number(url.pathname.split('/').at(-1))
+    const status = n % 5 === 0 ? 409 : 200
+    samples.push(status)
+    return setTimeout(() => res.writeHead(status).end('ok'), n === 30 ? 200 : 0)
+  }
+  if (url.pathname === '/redir') return res.writeHead(302,{Location:'/ok'}).end()
+  if (url.pathname === '/ok') return res.writeHead(200).end('ok')
+  if (url.pathname === '/list' || url.pathname === '/invalid') {
+    res.setHeader('Content-Type','application/json')
+    return res.end(JSON.stringify({code:url.pathname==='/list' ? 731 : null, private:'FAKE_SECRET'}))
+  }
+  if (url.pathname === '/slow') return setTimeout(() => res.end(), 500)
+  if (url.pathname === '/broken') return req.socket.destroy()
+  res.writeHead(500).end()
+})
+try {
+  const {page,sibling,port} = lab
+  console.log('Chrome', lab.browser.version())
+  const [a,b] = await Promise.all([target(page),target(sibling)])
+  const {cmd,pid} = attach(port)
+  try {
+    const pages = cmd(['pages']).pages
+    assert.ok(pages.some((p:any) => p.targetId===a.targetId && p.context===a.browserContextId))
+    assert.ok(pages.some((p:any) => p.targetId===b.targetId && p.context!==a.browserContextId))
+    assert.equal(cmd(['start'],4).error.code,'AMBIGUOUS_TARGET')
+    cmd(['bind',a.targetId])
+    const start = (ttl=60) => {
+      const result = cmd(['start', String(ttl)])
+      assert.equal(result.state,'armed')
+      return String(result.run)
+    }
+    const stop = (id:string) => {
+      const r = cmd(['stop',id])
+      assert.equal(r.state,'done')
+      assert.equal(r.cleanup,true)
+      assert.equal(r.coverage.dropped+r.coverage.pending+r.coverage.gaps,0)
+    }
+    const checkSave = 'network.requests | where method == "PUT" | expect status == 200'
+    assert.equal(cmd(['query','1',checkSave],5).error.code,'NOT_CAPTURED')
+    const first=start()
+    cmd(['start'],3)
+    const empty=cmd(['query',first,'network.requests'])
+    assert.equal(await sibling.evaluate(async () => {
+      const r=await fetch('/other')
+      console.error('other page')
+      return r.status
+    }),500)
+    await page.getByRole('button').click()
+    await page.getByText('409',{exact:true}).waitFor()
+    stop(first)
+    assert.equal(cmd(['inspect',empty.ref]).matched,0)
+    const failed=cmd(['run',first,'examples/errors.glint'])
+    assert.equal(failed.target,a.targetId)
+    assert.equal(failed.matched,1)
+    assert.equal(failed.rows[0].status,409)
+    assert.equal(failed.rows[0].path,savePath)
+    assert.equal(failed.rows[0].initiator.function,'save')
+    assert.equal(failed.rows[0].initiator.line,5)
+    assert.equal(cmd(['query',first,checkSave],1).verdict,'fail')
+    const logs=cmd(['query',first,'console.events'])
+    assert.equal(logs.matched,1)
+    assert.equal(logs.rows[0].level,'error')
+    assert.equal(writes,1)
+    assert.equal(saved,'')
+    console.log('T01 conflict + sibling 500, caller, log boundary, one write')
+    const peer=attach(port)
+    try {assert.equal(peer.cmd(['inspect',failed.ref],4).error.code,'STALE_REF')}
+    finally {peer.cmd(['detach'])}
+    assert.deepEqual(cmd(['inspect',failed.ref]),failed)
+    console.log('T08 reconnect, immutable view, wrong session rejected, secret canaries absent')
+    mode=200
+    const fixed=start()
+    await page.getByRole('button').click()
+    await page.getByText('200',{exact:true}).waitFor()
+    stop(fixed)
+    assert.equal(cmd(['query',fixed,checkSave]).verdict,'pass')
+    await page.reload()
+    assert.equal(await page.locator('output').textContent(),content)
+    const noop=start()
+    await page.getByRole('button').evaluate(el=>el.removeAttribute('onclick'))
+    await page.getByRole('button').click()
+    stop(noop)
+    assert.equal(cmd(['query',noop,checkSave],5).verdict,'unknown')
+    const portable=cmd(['export',first])
+    assert.deepEqual(Object.keys(portable).sort(),['cleanup','counts','coverage','epochs','meaning','run','schema','scope','state','status'].sort())
+    assert.equal(portable.counts.httpErrors,1)
+    assert.ok(![a.targetId,lab.origin,savePath,'FAKE_SECRET'].some(v=>JSON.stringify(portable).includes(v)))
+    const compared=cmd(['compare',first,fixed])
+    assert.equal(compared.delta.httpErrors,-1); assert.equal(compared.businessVerdict,'unknown')
+    const noAction=cmd(['compare',first,noop])
+    assert.equal(noAction.delta.requests,-1);assert.equal(noAction.businessVerdict,'unknown')
+    assert.equal(writes,2)
+    console.log('T07 success + independent persisted value, no-op unknown, unarmed rejected')
+    const burst=start()
+    await page.evaluate(async () => {
+      for(let i=0;i<37;i++) await (await fetch('/sample/'+i)).text()
+    })
+    stop(burst)
+    assert.equal(samples.length,37)
+    const list=cmd(['query',burst,'network.requests'])
+    assert.equal(list.truncated,true)
+    assert.ok(list.returned<=20)
+    assert.equal(list.matched,samples.length)
+    const next=cmd(['inspect',list.ref,String(list.cursor)])
+    assert.equal(next.rows[0].seq,list.returned+1)
+    const counted=cmd(['query',burst,'network.requests | where status >= 400 | count'])
+    assert.equal(counted.rows[0].count,samples.filter(n=>n>=400).length)
+    const top=cmd(['query',burst,'network.requests | sort durationMs desc | take 1'])
+    assert.equal(top.rows[0].path,'/sample/30')
+    const typed=cmd(plan(burst,{source:'network.requests',steps:[{sort:['durationMs','desc']},{take:1}]}))
+    assert.deepEqual(top.rows,typed.rows)
+    const triage=cmd(['run',burst,'examples/triage.glint'])
+    assert.equal(triage.results[0].first.count,counted.rows[0].count)
+    assert.deepEqual(triage.results[1].first,top.rows[0])
+    assert.equal(triage.results[2].first.count,0)
+    assert.deepEqual(cmd(['inspect',triage.results[1].ref]).rows,top.rows)
+    assert.equal(cmd(['query',burst,'network.requests | expect status == 200\n\nconsole.events | count'],1).verdict,'fail')
+    console.log('T06 count, pagination, slow request off first page, equivalent typed plan')
+    const redirect=start()
+    await page.evaluate(async()=>{await (await fetch('/redir')).text()})
+    stop(redirect)
+    const hops=cmd(['query',redirect,'network.requests']).rows
+    assert.deepEqual(hops.map((h:any)=>h.status),[302,200])
+    assert.equal(hops[0].id,hops[1].id)
+    assert.equal(hops[1].hop,1)
+    assert.equal(cmd(['query',first,'network.requests'],4).error.code,'EVICTED')
+    const abort=start()
+    await page.evaluate(async()=>{
+      const c=new AbortController()
+      const p=fetch('/slow',{signal:c.signal}).catch(()=>{})
+      setTimeout(()=>c.abort(),60)
+      await p
+      await fetch('/broken').catch(()=>{})
+      await (await fetch('/ok')).text()
+    })
+    stop(abort)
+    assert.deepEqual(cmd(['query',abort,'network.requests']).rows.map((r:any)=>r.outcome),['cancelled','failed','finished'])
+    console.log('T03 redirect hops, T04 abort vs transport failure vs success, run eviction')
+    const timing=start()
+    await page.evaluate(()=>{console.error('same');console.error('same')})
+    stop(timing)
+    await page.evaluate(()=>console.error('same'))
+    const repeated=cmd(['query',timing,'console.events'])
+    assert.equal(repeated.matched,2)
+    assert.deepEqual(repeated.rows.map((r:any)=>r.seq),[1,2])
+    assert.deepEqual(cmd(['inspect',repeated.ref]).rows,repeated.rows)
+    const cancel=start()
+    assert.equal(cmd(['cancel',cancel],5).state,'cancelled')
+    assert.equal(cmd(['stop',cancel],5).state,'cancelled')
+    const expire=start(1)
+    await delay(1150)
+    assert.equal(cmd(['stop',expire],5).state,'expired')
+    const flood=start()
+    await page.evaluate(()=>{for(let i=0;i<4100;i++) console.log(i)})
+    const partial=cmd(['stop',flood],5)
+    assert.equal(partial.coverage.dropped,4)
+    assert.equal(cmd(['query',flood,'console.events | expect level == "log"'],5).verdict,'unknown')
+    assert.equal(cmd(['inspect',failed.ref],4).error.code,'EVICTED')
+    console.log('T05 interval, cancel, expiry, 4100 events / 4 dropped, partial cannot pass')
+    const readList=async (path:string)=>page.evaluate(async p=>{await (await fetch(p)).text()},path)
+    const hidden=start()
+    await readList('/list')
+    stop(hidden)
+    const checkCode='network.requests | expect code == 0'
+    assert.equal(cmd(['query',hidden,checkCode],5).verdict,'unknown')
+    const allowed=String(cmd(['start','60','--read-code','/list']).run)
+    await readList('/list')
+    await readList('/list?key=FAKE_SECRET')
+    stop(allowed)
+    const business=cmd(['query',allowed,checkCode],1)
+    assert.deepEqual(business.rows.map((r:any)=>[r.status,r.code,r.codeState]),[[200,731,'captured'],[200,null,'not_captured']])
+    const invalid=String(cmd(['start','60','--read-code','/invalid']).run)
+    await readList('/invalid')
+    assert.equal(cmd(['stop',invalid],5).coverage.gaps,1)
+    assert.equal(cmd(['query',invalid,checkCode],5).verdict,'unknown')
+    const pending=start()
+    const began=page.waitForRequest(r=>r.url().endsWith('/slow'))
+    const slow=readList('/slow')
+    await began
+    assert.equal(cmd(['stop',pending],5).coverage.pending,1)
+    await slow
+    assert.equal(cmd(['query',pending,'network.requests'],5).rows[0].outcome,'pending')
+    const navigation=start()
+    await page.evaluate(()=>console.error('before'))
+    await page.reload()
+    stop(navigation)
+    const epochs=cmd(['query',navigation,'console.events']).rows.map((r:any)=>r.epoch)
+    assert.deepEqual(epochs,[1,2])
+    console.log('T02 scoped integer code, invalid/missing unknown, pending remains frozen, navigation epochs')
+    const exceptions=start()
+    const uncaught=page.waitForEvent('pageerror')
+    await page.evaluate(()=>{setTimeout(()=>{throw new Error('FAKE_SECRET')},0)})
+    assert.equal((await uncaught).message,'FAKE_SECRET')
+    stop(exceptions)
+    assert.equal(cmd(['query',exceptions,'console.events | where level == "exception"']).matched,1)
+    const scope=start()
+    await page.goto('data:text/html,<title>out-of-scope</title>')
+    const changed=cmd(['stop',scope],5)
+    assert.equal(changed.state,'scope_changed')
+    assert.equal(changed.cleanup,true)
+    cmd(['start'],3)
+    await page.goto(lab.origin)
+    console.log('uncaught exception, out-of-scope navigation stopped capture')
+    const closed=start()
+    await page.close()
+    await delay(100)
+    assert.equal(cmd(['stop',closed],5).state,'target_closed')
+    cmd(['start'],4)
+  } finally {
+    cmd(['detach'])
+  }
+  await delay(150)
+  assert.throws(()=>process.kill(pid,0))
+  assert.ok(!lab.sibling.isClosed())
+  console.log('target closed, daemon exited, sibling retained')
+  const tail=attach(port)
+  try {
+    tail.cmd(['bind',b.targetId])
+    const run=String(tail.cmd(['start']).run)
+    await lab.browser.close()
+    await delay(150)
+    const last=tail.cmd(['stop',run],5)
+    assert.ok(['target_closed','disconnected'].includes(last.state))
+    assert.equal(last.status,'partial')
+    console.log('browser exit',last.state,'cleanup confirmed',last.cleanup)
+  } finally {tail.cmd(['detach'])}
+} finally {await lab.close()}

@@ -1,0 +1,368 @@
+#![deny(unsafe_code)]
+use serde_json::{Value, json};
+use std::{
+    env,
+    fs::File,
+    io::{BufRead, BufReader, Read, Write},
+    net::{Ipv4Addr, TcpListener, TcpStream},
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+use traceglint::{Error, INPUT, Result, Runtime, STALE, TIMEOUT, exit_code, glint};
+use uuid::Uuid;
+
+const IPC: Error = Error(
+    "IPC_ERROR",
+    "Check TRACEGLINT_SESSION and runtime lifetime. Inspect status before retrying.",
+);
+const HELP: &str = "traceglint attach --port <isolated Chromium port>   (loopback only)
+Keep the returned session secret in TRACEGLINT_SESSION. Expires after 15 idle minutes.
+pages [offset] | bind <targetId> | start [seconds:1..300] | status
+start 60 --targets [--nested] (local same-origin frame/direct worker lifetimes; optional 2nd worker level, never pauses)\nstart 60 --stream /endpoint [--json-id field] (isolated single-frame page; numeric JSON operation keys only)\nstart 60 --read-code /path   (opt in to read one JSON response, retain integer code only)
+start 60 --include-origin http://127.0.0.1:3001   (one additional test API, metadata only)
+storage-snapshot local|session|cookie|indexed-db|cache|service-worker <key> [--integer]\nrecord-snapshot idb <db> <store> <key> [--field name] | record-snapshot cache <cache> </path> --field name\nstorage-diff <old-ref> <new-ref> (same key, scope and projection)\nsource-map <own-lease> <build-manifest.json> <original-source> <line:1-based> <column:1-based>\ndebug-arm <own-lease> <manifest> <source> <line> <column> <local-name> <seconds:1..20>\nsandbox <own-lease> debug-status | debug-cancel\nstart <seconds> --correlate </endpoint> <numeric-op> | correlate <sealed-run>\nsandbox-open <same-origin-test-URL> <TTL:2..180> (new empty temporary context)\nsandbox <own-lease> offline | throttle <latencyMs> <kilobitsPerSec> | cache-off | viewport <w> <h> | probe-style <selector> <px-property> | clear | close (never on borrowed pages)\naccessibility <simple-selector> [--in-open-shadow <host-selector>] (bounded role/state/box, no name text)\nhit-test <simple-selector> [--suspect <simple-selector>] (read-only center point)\nstop <run> | cancel <run> | detach
+capabilities | check <file.glint> | run <run> <file.glint>
+query <run> 'network.requests | where status >= 400 | sort durationMs desc | take 5'
+query <run> 'console.events | where level == \"error\" | count'
+query <run> 'network.requests | where method == \"PUT\" | expect status == 200'
+export <sealed-run> | compare <sealed-run> <sealed-run> (redacted aggregate JSON; no file write)\ninspect <ref> [offset] | plan <run> <JSON> | batch <run> <JSON-array>
+trace-record <loopback-url> <1..10 seconds> <new.trace.json> --local-raw (new clean browser)
+trace-index <trace.json> | trace-window <trace.json> <pid> <tid> <fromUs> <toUs> [--symbol name]
+heap-record <own-lease> <new.heapsnapshot> --local-raw [--gc] | heap-inspect <snapshot> --class Name
+heap-compare --class Name <older> <newer> [up to 8 ordered files] (no automatic leak verdict)
+Separate up to four queries with blank lines in a .glint file.
+Read-only page metadata. Wait for armed before acting. All responses are JSON.";
+
+fn line(reader: impl Read, limit: u64) -> Result<String> {
+    let mut s = String::new();
+    BufReader::new(reader.take(limit))
+        .read_line(&mut s)
+        .map_err(|_| IPC)?;
+    if !s.ends_with('\n') {
+        return Err(IPC);
+    }
+    Ok(s)
+}
+
+// A long-lived child must not keep the invoking shell's pipes open.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn private_stdio() -> Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    let (input, output, errors) = (std::io::stdin(), std::io::stdout(), std::io::stderr());
+    for h in [
+        input.as_raw_handle(),
+        output.as_raw_handle(),
+        errors.as_raw_handle(),
+    ] {
+        // SAFETY: stdio remains borrowed in this single-threaded launcher.
+        // Only the inheritance flag changes. No handle is closed or retained.
+        if !h.is_null() && unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0) } == 0 {
+            return Err(IPC);
+        }
+    }
+    Ok(())
+}
+
+fn attach(port: u16) -> Result<Value> {
+    let mut cmd = Command::new(env::current_exe().map_err(|_| IPC)?);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        private_stdio()?;
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    let mut child = cmd
+        .arg("__serve")
+        .arg(port.to_string())
+        .env_remove("TRACEGLINT_SESSION")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| IPC)?;
+    let result = line(child.stdout.take().ok_or(IPC)?, 8192)
+        .and_then(|s| serde_json::from_str::<Value>(&s).map_err(|_| IPC));
+    if !matches!(&result,Ok(v) if v["status"]=="ok") {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    result
+}
+
+// Partial client requests never synchronously block the CDP event loop. The limit,
+// absolute deadline and one-command dispatch budget keep work and storage bounded.
+struct Incoming {
+    stream: TcpStream,
+    input: Vec<u8>,
+    reply: Vec<u8>,
+    written: usize,
+    deadline: Instant,
+    detach: bool,
+}
+impl Incoming {
+    fn new(stream: TcpStream) -> Self {
+        Self {
+            stream,
+            input: Vec::new(),
+            reply: Vec::new(),
+            written: 0,
+            deadline: Instant::now() + Duration::from_secs(1),
+            detach: false,
+        }
+    }
+    fn try_args(&mut self, secret: &str) -> Result<Option<Vec<String>>> {
+        let mut buf = [0; 2048];
+        let n = match self.stream.read(&mut buf) {
+            Ok(0) => return Err(IPC),
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(None),
+            Err(_) => return Err(IPC),
+        };
+        if self.input.len() + n > 16384 {
+            return Err(INPUT);
+        }
+        self.input.extend_from_slice(&buf[..n]);
+        if let Some(pos) = self.input.iter().position(|b| *b == b'\n') {
+            if pos + 1 != self.input.len() {
+                return Err(INPUT);
+            }
+            let (key, args) = serde_json::from_slice::<(String, Vec<String>)>(&self.input[..pos])
+                .map_err(|_| INPUT)?;
+            if key != secret {
+                return Err(IPC);
+            }
+            Ok(Some(args))
+        } else {
+            Ok(None)
+        }
+    }
+}
+fn bounded_reply(answer: &Value) -> Vec<u8> {
+    let mut bytes = answer.to_string().into_bytes();
+    if bytes.len() >= 8192 {
+        bytes = Error(
+            "OUTPUT_LIMIT",
+            "Narrow the requested result or use paged inspect.",
+        )
+        .json()
+        .to_string()
+        .into_bytes();
+    }
+    bytes.push(b'\n');
+    bytes
+}
+fn serve(port: u16) -> Result<()> {
+    let mut runtime = Runtime::connect(port)?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|_| IPC)?;
+    listener.set_nonblocking(true).map_err(|_| IPC)?;
+    let secret = Uuid::new_v4().to_string();
+    let session = format!(
+        "{}.{}",
+        listener.local_addr().map_err(|_| IPC)?.port(),
+        secret
+    );
+    println!(
+        "{}",
+        json!({"status":"ok","session":session,"pid":std::process::id(),"next":"Set TRACEGLINT_SESSION privately, then use pages."})
+    );
+    std::io::stdout().flush().map_err(|_| IPC)?;
+    let mut last = Instant::now();
+    let mut inbox: Vec<Incoming> = Vec::new();
+    let mut closing = false;
+    while last.elapsed() < Duration::from_secs(900) {
+        if !closing
+            && inbox.len() < 16
+            && let Ok((stream, _)) = listener.accept()
+            && stream.set_nonblocking(true).is_ok()
+        {
+            inbox.push(Incoming::new(stream));
+        }
+        let mut dispatched = false;
+        inbox.retain_mut(|peer| {
+            if peer.deadline <= Instant::now() || (closing && !peer.detach) {
+                return false;
+            }
+            if peer.reply.is_empty() {
+                if dispatched {
+                    return true;
+                }
+                match peer.try_args(&secret) {
+                    Ok(Some(args)) => {
+                        dispatched = true;
+                        last = Instant::now();
+                        let answer = runtime.execute(&args).unwrap_or_else(Error::json);
+                        peer.detach = args == ["detach"];
+                        closing |= peer.detach;
+                        peer.reply = bounded_reply(&answer);
+                        peer.deadline = Instant::now() + Duration::from_secs(1);
+                    }
+                    Ok(None) => return true,
+                    Err(_) => return false,
+                }
+            }
+            match peer.stream.write(&peer.reply[peer.written..]) {
+                Ok(0) => false,
+                Ok(n) => {
+                    peer.written += n;
+                    peer.written < peer.reply.len()
+                }
+                Err(e) => e.kind() == std::io::ErrorKind::WouldBlock,
+            }
+        });
+        if closing && !inbox.iter().any(|p| p.detach) {
+            break;
+        }
+        runtime.tick();
+    }
+    Ok(())
+}
+fn send(args: &[String]) -> Result<Value> {
+    let session = env::var("TRACEGLINT_SESSION").map_err(|_| IPC)?;
+    let (port, secret) = session.split_once('.').ok_or(STALE)?;
+    let port = port.parse::<u16>().map_err(|_| STALE)?;
+    Uuid::parse_str(secret).map_err(|_| STALE)?;
+    let msg = json!([secret, args]).to_string();
+    if msg.len() >= 16384 {
+        return Err(INPUT);
+    }
+    let mut stream =
+        TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), Duration::from_secs(2))
+            .map_err(|_| IPC)?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(24)))
+        .map_err(|_| IPC)?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(2)))
+        .map_err(|_| IPC)?;
+    stream
+        .write_all(format!("{msg}\n").as_bytes())
+        .map_err(|_| IPC)?;
+    let s = line(stream, 8192).map_err(|_| TIMEOUT)?;
+    serde_json::from_str(&s).map_err(|_| IPC)
+}
+
+fn file(path: &str) -> Result<String> {
+    let mut input = String::new();
+    File::open(path)
+        .map_err(|_| INPUT)?
+        .take(8193)
+        .read_to_string(&mut input)
+        .map_err(|_| INPUT)?;
+    if input.len() > 8192 {
+        return Err(INPUT);
+    }
+    Ok(input)
+}
+fn cli() -> Result<Value> {
+    let args: Vec<_> = env::args().skip(1).collect();
+    match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        [] | ["help" | "--help" | "-h"] => Ok(json!({"status":"ok","help":HELP})),
+        ["__profile_guard"] => {
+            traceglint::artifacts::serve_guard()?;
+            std::process::exit(0)
+        }
+        ["--version"] => Ok(json!({"status":"ok","version":env!("CARGO_PKG_VERSION")})),
+        ["capabilities"] => Ok(glint::capabilities()),
+        ["attach", "--port", n] => attach(n.parse().map_err(|_| INPUT)?),
+        ["__serve", n] => {
+            serve(n.parse().map_err(|_| INPUT)?)?;
+            std::process::exit(0)
+        }
+        [
+            "debug-arm",
+            lease,
+            manifest,
+            source,
+            line,
+            col,
+            local,
+            seconds,
+        ] => send(&[
+            "sandbox".into(),
+            lease.to_string(),
+            "debug-arm".into(),
+            file(manifest)?,
+            source.to_string(),
+            line.to_string(),
+            col.to_string(),
+            local.to_string(),
+            seconds.to_string(),
+        ]),
+        ["heap-inspect", path, "--class", name] => traceglint::heap::inspect(path, name),
+        ["heap-compare", "--class", name, rest @ ..] => traceglint::heap::compare(
+            &rest.iter().map(|p| p.to_string()).collect::<Vec<_>>(),
+            name,
+        ),
+        ["trace-index", path] => traceglint::trace::index(path),
+        ["trace-window", path, pid, tid, lo, hi]
+        | ["trace-window", path, pid, tid, lo, hi, "--symbol", _] => traceglint::trace::window(
+            path,
+            pid.parse().map_err(|_| INPUT)?,
+            tid.parse().map_err(|_| INPUT)?,
+            lo.parse().map_err(|_| INPUT)?,
+            hi.parse().map_err(|_| INPUT)?,
+            args.get(7).map(String::as_str),
+        ),
+        ["trace-record", raw, secs, out, "--local-raw"] => {
+            traceglint::artifacts::record_trace(raw, secs.parse().map_err(|_| INPUT)?, out)
+        }
+        ["heap-record", lease, out, "--local-raw"]
+        | ["heap-record", lease, out, "--local-raw", "--gc"] => {
+            let permit = send(&["sandbox".into(), lease.to_string(), "heap-permit".into()])?;
+            if !permit["error"].is_null() {
+                return Ok(permit);
+            }
+            traceglint::artifacts::record_heap(&permit, out, args.len() == 5)
+        }
+        ["source-map", lease, manifest, source, line, col] => send(&[
+            "sandbox".into(),
+            lease.to_string(),
+            "source-map".into(),
+            file(manifest)?,
+            source.to_string(),
+            line.to_string(),
+            col.to_string(),
+        ]),
+        ["check", path] => {
+            Ok(json!({"status":"ok","pipelines":glint::program(&file(path)?)?.len()}))
+        }
+        ["run", id, path] => send(&["query".into(), id.to_string(), file(path)?]),
+        _ => send(&args),
+    }
+}
+fn main() {
+    let mut result = cli().unwrap_or_else(Error::json);
+    if result.to_string().len() >= 8192 {
+        result = Error(
+            "OUTPUT_LIMIT",
+            "Narrow the requested result window or class.",
+        )
+        .json()
+    }
+    println!("{result}");
+    std::process::exit(exit_code(&result));
+}
+
+#[cfg(test)]
+mod wire_tests {
+    use super::*;
+    #[test]
+    fn wire_limit_includes_framing() {
+        let fits = json!("X".repeat(8189));
+        assert_eq!(bounded_reply(&fits).len(), 8192);
+        let frame = bounded_reply(&json!("X".repeat(8190)));
+        assert_eq!(frame.last(), Some(&b'\n'));
+        assert!(frame.len() < 8192);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&frame).unwrap()["error"]["code"],
+            "OUTPUT_LIMIT"
+        );
+    }
+}

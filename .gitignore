@@ -1,0 +1,31 @@
+/target/
+/node_modules/
+/output/
+*.log
+
+# Never stage credentials, profiles or raw diagnostic captures by accident.
+.env
+.env.*
+!.env.example
+*.heapsnapshot
+*.trace.json
+*.har
+*.pfx
+*.key
+*.pem
+*.dmp
+
+# Local development/owner evidence, not part of the reviewed public source.
+# Use the explicit bundle allowlist; these remain available on disk.
+/AGENTS.md
+/TraceGlint-Develop-Doc.md
+/Traceglint-PRD.md
+/Traceglint-Validation.md
+/Traceglint-Walkthrough.md
+/docs/benchmarks/
+/docs/handoff.md
+/docs/roadmap.md
+/docs/research/
+/lab/m5-aevia.ts
+/lab/m5-native-probe.ts
+/lab/m5-panel-probe.ts

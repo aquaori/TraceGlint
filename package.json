@@ -1,0 +1,28 @@
+{
+  "name": "traceglint-lab",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "probe": "node lab/probe.ts",
+    "probe:dom": "node lab/hit-test.ts",
+    "test": "node lab/e2e.ts",
+    "test:stability": "node lab/m1-stability.ts",
+    "test:storage": "node lab/m2-storage.ts",
+    "test:m5": "node lab/m5-suite.ts",
+    "test:m4": "node lab/m4-suite.ts",
+    "test:m3": "node lab/m3-suite.ts",
+    "test:m2": "node lab/m2-suite.ts",
+    "test:resident": "node lab/resident.ts",
+    "test:dom": "node lab/m2-dom.ts",
+    "test:pairs": "node lab/m1-pairs.ts",
+    "test:retention": "node lab/m1-retention.ts",
+    "check:size": "node lab/release-size.ts",
+    "bench": "node lab/bench.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "playwright-core": "1.66.1",
+    "typescript": "^5.9.3"
+  }
+}

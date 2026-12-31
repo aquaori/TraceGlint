@@ -1,0 +1,5 @@
+network.requests | where status >= 400 | count
+
+network.requests | sort durationMs desc | take 1
+
+console.events | count

@@ -1,0 +1,862 @@
+use crate::{
+    BUSY, DENIED, Error, INPUT, MISSING, Result, STALE,
+    capture::{MAX_RUN_BYTES, MAX_VIEW_BYTES, Run, local},
+    cdp::Browser,
+    glint::{self, Output, Plan},
+};
+use serde_json::{Value, json};
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
+
+#[path = "control.rs"]
+mod control;
+const EVICTED: Error = Error("EVICTED", "Use a retained run or repeat the observation.");
+const TARGET: Error = Error(
+    "AMBIGUOUS_TARGET",
+    "Use pages and bind the exact Playwright targetId.",
+);
+const SCHEMA: Error = Error(
+    "CDP_ERROR",
+    "Required CDP field missing. Check the Chromium version.",
+);
+
+fn budget(var: &str, maximum: usize, minimum: usize) -> Result<usize> {
+    match std::env::var(var) {
+        Ok(s) => s
+            .parse()
+            .ok()
+            .filter(|n| (minimum..=maximum).contains(n))
+            .ok_or(INPUT),
+        Err(std::env::VarError::NotPresent) => Ok(maximum),
+        Err(_) => Err(INPUT),
+    }
+}
+
+fn arm_boundary(first: &Value, last: &Value, origin: &str, r: &Run) -> Result<()> {
+    let string = |v: &Value, key: &str| {
+        v.get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty())
+    };
+    if !string(first, "id")
+        || !string(first, "loaderId")
+        || !string(last, "id")
+        || !string(last, "loaderId")
+    {
+        return Err(SCHEMA);
+    }
+    if first["id"] != last["id"]
+        || first["loaderId"] != last["loaderId"]
+        || r.epoch != 1
+        || r.state != "preparing"
+        || r.context.is_none()
+        || last["url"]
+            .as_str()
+            .and_then(|s| local(s).ok())
+            .is_none_or(|u| u.origin().ascii_serialization() != origin)
+    {
+        return Err(Error(
+            "CAPTURE_GAP",
+            "Target changed or its default context is unavailable. Wait for a stable navigation and re-arm.",
+        ));
+    }
+    Ok(())
+}
+
+struct View {
+    meta: Value,
+    rows: Vec<Value>,
+}
+impl View {
+    fn charge(&self) -> usize {
+        self.meta.to_string().len()
+            + self
+                .rows
+                .iter()
+                .map(|r| r.to_string().len() + 64)
+                .sum::<usize>()
+    }
+    fn page(&self, offset: usize) -> Result<Value> {
+        if offset > self.rows.len() {
+            return Err(INPUT);
+        }
+        let mut v = self.meta.clone();
+        let mut n = (self.rows.len() - offset).min(20);
+        loop {
+            v["offset"] = json!(offset);
+            v["rows"] = json!(&self.rows[offset..offset + n]);
+            v["returned"] = json!(n);
+            v["truncated"] = json!(offset + n < self.rows.len());
+            v["cursor"] = json!((offset + n < self.rows.len()).then_some(offset + n));
+            if v.to_string().len() < 8192 && (n > 0 || offset == self.rows.len()) {
+                return Ok(v);
+            }
+            if n == 0 {
+                return Err(Error("OUTPUT_LIMIT", "Project fewer fields."));
+            }
+            n -= 1;
+        }
+    }
+}
+
+struct StorageView {
+    serial: u64,
+    kind: String,
+    key: String,
+    number: bool,
+    origin: String,
+    report: Value,
+}
+pub struct Runtime {
+    browser: Browser,
+    owned: Option<control::Lease>,
+    port: u16,
+    probe: Option<crate::probe::Job>,
+    last_control: Option<&'static str>,
+    binding: Option<(String, String)>,
+    active: Option<Run>,
+    history: VecDeque<Run>,
+    next: u64,
+    views: VecDeque<View>,
+    serial: u64,
+    storage_views: VecDeque<StorageView>,
+    storage_serial: u64,
+    view_charged: usize,
+    view_limit: usize,
+    run_limit: usize,
+    prefix: String,
+}
+
+impl Runtime {
+    pub fn connect(port: u16) -> Result<Self> {
+        let mut browser = Browser::open(port)?;
+        browser.call(None, "Browser.getVersion", json!({}), |_| {})?;
+        Ok(Self {
+            browser,
+            owned: None,
+            port,
+            probe: None,
+            last_control: None,
+            binding: None,
+            active: None,
+            history: VecDeque::new(),
+            next: 1,
+            views: VecDeque::new(),
+            serial: 0,
+            storage_views: VecDeque::new(),
+            storage_serial: 0,
+            view_charged: 0,
+            view_limit: budget("TRACEGLINT_VIEW_BYTES", MAX_VIEW_BYTES, 8192)?,
+            run_limit: budget("TRACEGLINT_RUN_BYTES", MAX_RUN_BYTES, 4096)?,
+            prefix: format!("@{}-", Uuid::new_v4().simple()),
+        })
+    }
+
+    fn call(&mut self, sid: Option<&str>, method: &str, args: Value) -> Result<Value> {
+        let active = &mut self.active;
+        self.browser.call(sid, method, args, |p| {
+            if let Some(r) = active {
+                r.event(p)
+            }
+        })
+    }
+    fn pages(&mut self) -> Result<Vec<Value>> {
+        let list = self.call(None, "Target.getTargets", json!({}))?;
+        Ok(list["targetInfos"].as_array().ok_or(SCHEMA)?.iter().filter(|t|t["type"]=="page")
+            .map(|t|json!({"targetId":t["targetId"],"context":t["browserContextId"],
+                "origin":local(t["url"].as_str().unwrap_or("")).ok().map(|u|u.origin().ascii_serialization())})).collect())
+    }
+    fn origin(&mut self, target: &str) -> Result<String> {
+        let pages = self.pages()?;
+        let page = pages
+            .iter()
+            .find(|p| p["targetId"] == target)
+            .ok_or(STALE)?;
+        page["origin"].as_str().map(str::to_owned).ok_or(DENIED)
+    }
+    fn inspect_bound<F>(&mut self, action: F) -> Result<Value>
+    where
+        F: FnOnce(&mut Browser, &str, &str) -> Result<Value>,
+    {
+        if self.active.is_some() {
+            return Err(BUSY);
+        }
+        let (target, origin) = self.binding.clone().ok_or(TARGET)?;
+        if self.origin(&target)? != origin {
+            return Err(STALE);
+        }
+        let reply = self.call(
+            None,
+            "Target.attachToTarget",
+            json!({"targetId":target,"flatten":true}),
+        )?;
+        let sid = reply["sessionId"].as_str().ok_or(SCHEMA)?.to_owned();
+        let result = action(&mut self.browser, &sid, &origin);
+        self.call(None, "Target.detachFromTarget", json!({"sessionId":sid}))
+            .map_err(|_| {
+                Error(
+                    "CLEANUP_INCOMPLETE",
+                    result.as_ref().err().map_or(
+                        "Detach this runtime before retrying inspection.",
+                        |e| {
+                            if e.0 == "TIMEOUT" {
+                                "CDP call timed out; detach is unconfirmed."
+                            } else if e.0 == "DISCONNECTED" {
+                                "Protocol input or transport was lost; detach is unconfirmed."
+                            } else {
+                                e.1
+                            }
+                        },
+                    ),
+                )
+            })?;
+        let mut answer = result?;
+        if self.origin(&target)? != origin {
+            return Err(STALE);
+        }
+        answer["target"] = json!(target);
+        answer["cleanup"] = json!(true);
+        Ok(answer)
+    }
+    fn storage_snapshot(&mut self, kind: &str, key: &str, number: bool) -> Result<Value> {
+        crate::storage::valid(kind, key, number)?;
+        let (_, origin) = self.binding.clone().ok_or(TARGET)?;
+        let v =
+            self.inspect_bound(|b, s, o| crate::storage::observe(b, s, o, kind, key, number))?;
+        self.store_projection(kind, key, number, origin, v)
+    }
+    fn record_snapshot(
+        &mut self,
+        kind: &str,
+        name: &str,
+        space: &str,
+        key: &str,
+        field: Option<&str>,
+    ) -> Result<Value> {
+        crate::records::validate(kind, name, space, key, field)?;
+        let (_, origin) = self.binding.clone().ok_or(TARGET)?;
+        let identity = json!([name, space, key, field]).to_string();
+        let v = self.inspect_bound(|b, s, o| {
+            crate::records::observe(b, s, o, (kind, name, space, key, field))
+        })?;
+        self.store_projection(kind, &identity, true, origin, v)
+    }
+    fn store_projection(
+        &mut self,
+        kind: &str,
+        key: &str,
+        number: bool,
+        origin: String,
+        mut v: Value,
+    ) -> Result<Value> {
+        self.storage_serial += 1;
+        v["ref"] = json!(format!("{}storage-{}", self.prefix, self.storage_serial));
+        if self.storage_views.len() >= 8 {
+            self.storage_views.pop_front();
+        }
+        self.storage_views.push_back(StorageView {
+            serial: self.storage_serial,
+            kind: kind.into(),
+            key: key.into(),
+            number,
+            origin,
+            report: v.clone(),
+        });
+        Ok(v)
+    }
+    fn storage_diff(&self, old: &str, new: &str) -> Result<Value> {
+        let get = |key: &str| -> Result<&StorageView> {
+            let n = key
+                .strip_prefix(&format!("{}storage-", self.prefix))
+                .and_then(|s| s.parse::<u64>().ok())
+                .filter(|n| *n > 0 && *n <= self.storage_serial)
+                .ok_or(STALE)?;
+            self.storage_views
+                .iter()
+                .find(|v| v.serial == n)
+                .ok_or(EVICTED)
+        };
+        let (a, b) = (get(old)?, get(new)?);
+        if a.origin != b.origin
+            || a.kind != b.kind
+            || a.key != b.key
+            || a.number != b.number
+            || a.report["target"] != b.report["target"]
+        {
+            return Err(Error(
+                "INCOMPARABLE_SCOPE",
+                "Compare the same named key, mode, origin and target.",
+            ));
+        }
+        let known = a.report["status"] == "ok" && b.report["status"] == "ok";
+        let change = if a.report["present"] != b.report["present"] {
+            Some(true)
+        } else if known && a.number {
+            Some(a.report["integer"] != b.report["integer"])
+        } else if known {
+            Some(false)
+        } else {
+            None
+        };
+        Ok(
+            json!({"status":if known{"ok"}else{"partial"},"kind":a.kind,"differentDocument":a.report["document"]!=b.report["document"],"observedProjectionChanged":change,"before":{"present":a.report["present"],"integer":a.report["integer"]},"after":{"present":b.report["present"],"integer":b.report["integer"]},"businessVerdict":"unknown","meaning":"Only the requested projection was compared; not a full-store equality test."}),
+        )
+    }
+    fn start(&mut self, ttl: u64, code_path: Option<&str>, extra: Option<&str>) -> Result<Value> {
+        if self.active.is_some() {
+            return Err(BUSY);
+        }
+        if !(1..=300).contains(&ttl) {
+            return Err(INPUT);
+        }
+        let (target, origin) = self.binding.clone().ok_or(TARGET)?;
+        if let Some(s) = extra
+            && local(s)?.origin().ascii_serialization() != s
+        {
+            return Err(DENIED);
+        }
+        if let Some(path) = code_path
+            && (!path.starts_with('/')
+                || path.starts_with("//")
+                || path.len() > 256
+                || !path
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b)))
+        {
+            return Err(INPUT);
+        }
+        if self.origin(&target)? != origin {
+            return Err(STALE);
+        }
+        let reply = self.call(
+            None,
+            "Target.attachToTarget",
+            json!({"targetId":target,"flatten":true}),
+        )?;
+        let sid = reply["sessionId"].as_str().ok_or(SCHEMA)?.to_owned();
+        let result = self.prepare(&sid, target, origin, ttl, code_path, extra);
+        if result.is_err() {
+            self.active = None;
+            if self
+                .call(None, "Target.detachFromTarget", json!({"sessionId":sid}))
+                .is_err()
+            {
+                return Err(Error(
+                    "CLEANUP_INCOMPLETE",
+                    "Failed to disarm. Detach this runtime.",
+                ));
+            }
+        }
+        result
+    }
+    fn start_targets(&mut self, ttl: u64, nested: bool) -> Result<Value> {
+        self.start(ttl, None, None)?;
+        let r = self.active.as_mut().ok_or(MISSING)?;
+        let sid = r.sid.clone();
+        let mut generations = crate::generations::Generations::new();
+        generations.nested = nested;
+        r.generations = Some(generations);
+        let armed = (|| -> Result<Value> {
+            self.call(Some(&sid),"Target.setAutoAttach",json!({"autoAttach":true,"waitForDebuggerOnStart":false,"flatten":true,"filter":[{"type":"worker"},{"type":"iframe"},{"exclude":true}]}))?;
+            let tree = self.call(Some(&sid), "Page.getFrameTree", json!({}))?;
+            let r = self.active.as_mut().ok_or(MISSING)?;
+            let f = &tree["frameTree"]["frame"];
+            if r.epoch != 1
+                || r.state != "armed"
+                || f["id"] != r.frame
+                || f["url"]
+                    .as_str()
+                    .and_then(|s| local(s).ok())
+                    .is_none_or(|u| u.origin().ascii_serialization() != r.origin)
+            {
+                return Err(STALE);
+            }
+            r.seed_targets(&tree["frameTree"])?;
+            Ok(r.summary())
+        })();
+        if armed.is_err() && self.finish("cancelled")?["cleanup"] != true {
+            return Err(Error("CLEANUP_INCOMPLETE", "Detach the runtime."));
+        }
+        armed
+    }
+    fn start_stream(
+        &mut self,
+        ttl: u64,
+        path: &str,
+        field: Option<&str>,
+        op: Option<u32>,
+    ) -> Result<Value> {
+        let topic = crate::streams::Topic::new(path, field)?;
+        if op.is_some() {
+            self.start_targets(ttl, false)?;
+        } else {
+            self.start(ttl, None, None)?;
+        }
+        let sid = self.active.as_ref().ok_or(MISSING)?.sid.clone();
+        let armed = (|| -> Result<Value> {
+            let tree = self.call(Some(&sid), "Page.getFrameTree", json!({}))?;
+            let r = self.active.as_mut().ok_or(MISSING)?;
+            let f = &tree["frameTree"]["frame"];
+            if tree["frameTree"]["childFrames"]
+                .as_array()
+                .is_some_and(|v| !v.is_empty())
+            {
+                return Err(Error(
+                    "UNSUPPORTED",
+                    "Stream attribution currently requires a single-frame document.",
+                ));
+            }
+            if r.epoch != 1
+                || r.state != "armed"
+                || f["id"] != r.frame
+                || f["url"]
+                    .as_str()
+                    .and_then(|s| local(s).ok())
+                    .is_none_or(|u| u.origin().ascii_serialization() != r.origin)
+            {
+                return Err(STALE);
+            }
+            r.topic = Some(topic);
+            r.ledger = op.map(crate::correlation::Ledger::new);
+            Ok(r.summary())
+        })();
+        if armed.is_err() && self.finish("cancelled")?["cleanup"] != true {
+            return Err(Error("CLEANUP_INCOMPLETE", "Detach the runtime."));
+        }
+        armed
+    }
+    fn prepare(
+        &mut self,
+        sid: &str,
+        target: String,
+        origin: String,
+        ttl: u64,
+        code_path: Option<&str>,
+        extra: Option<&str>,
+    ) -> Result<Value> {
+        self.call(Some(sid), "Page.enable", json!({}))?;
+        let tree = self.call(Some(sid), "Page.getFrameTree", json!({}))?;
+        let frame = &tree["frameTree"]["frame"];
+        if local(frame["url"].as_str().ok_or(SCHEMA)?)?
+            .origin()
+            .ascii_serialization()
+            != origin
+        {
+            return Err(STALE);
+        }
+        self.active = Some(Run::new(
+            self.next,
+            target,
+            sid.to_owned(),
+            origin.clone(),
+            frame["id"].as_str().ok_or(SCHEMA)?.to_owned(),
+            Duration::from_secs(ttl),
+        ));
+        let network = if code_path.is_some() {
+            json!({"maxPostDataSize":0,"maxResourceBufferSize":65536,"maxTotalBufferSize":1048576})
+        } else {
+            json!({"maxPostDataSize":0})
+        };
+        self.call(Some(sid), "Network.enable", network)?;
+        self.call(Some(sid), "Runtime.enable", json!({}))?;
+        let final_tree = self.call(Some(sid), "Page.getFrameTree", json!({}))?;
+        let r = self.active.as_mut().ok_or(MISSING)?;
+        arm_boundary(frame, &final_tree["frameTree"]["frame"], &origin, r)?;
+        r.byte_limit = self.run_limit;
+        r.state = "armed";
+        r.code_path = code_path.map(str::to_owned);
+        r.extra = extra.map(str::to_owned);
+        r.start = Instant::now();
+        self.next += 1;
+        Ok(r.summary())
+    }
+
+    fn finish(&mut self, reason: &'static str) -> Result<Value> {
+        let sid = self.active.as_ref().ok_or(MISSING)?.sid.clone();
+        let flushed = reason != "done"
+            || self
+                .call(Some(&sid), "Page.getFrameTree", json!({}))
+                .is_ok();
+        let mut r = self.active.take().ok_or(MISSING)?;
+        r.end = Some(r.start.elapsed());
+        if r.state == "armed" {
+            r.state = if !flushed {
+                "disconnected"
+            } else if reason == "done" && r.start.elapsed() >= r.ttl {
+                "expired"
+            } else {
+                reason
+            }
+        }
+        if r.state == "done"
+            && let Some(index) = r.code_row
+        {
+            let reply = self.call(
+                Some(&sid),
+                "Network.getResponseBody",
+                json!({"requestId":r.requests[index]["id"]}),
+            );
+            r.extract_code(index, reply.ok());
+        }
+        r.cleanup = self
+            .call(None, "Target.detachFromTarget", json!({"sessionId":sid}))
+            .is_ok();
+        let summary = r.summary();
+        if self.history.len() >= 4 {
+            self.history.pop_front();
+        }
+        self.history.push_back(r);
+        Ok(summary)
+    }
+
+    pub fn tick(&mut self) {
+        if self.browser.broken && self.active.is_none() {
+            std::thread::sleep(Duration::from_millis(5));
+            return;
+        }
+        if let Ok(Some(p)) = self.browser.poll()
+            && let Some(r) = self.active.as_mut()
+        {
+            r.event(p)
+        }
+        if let Some(s)=self.active.as_mut().filter(|r|r.state=="armed").and_then(|r|r.generations.as_mut()).and_then(|g|g.next_subscription())
+            && self.call(Some(&s),"Target.setAutoAttach",json!({"autoAttach":true,"waitForDebuggerOnStart":false,"flatten":true,"filter":[{"type":"worker"},{"exclude":true}]})).is_err()
+            && let Some(g)=self.active.as_mut().and_then(|r|r.generations.as_mut()){
+                g.lost+=1;
+            }
+        self.expire();
+    }
+    fn expire(&mut self) {
+        if self.owned.as_ref().is_some_and(|l| l.expired())
+            && self.last_control != Some("cleanup-unconfirmed")
+        {
+            let _ = self.close_control("expired");
+        }
+        if let Some(r) = &self.active {
+            let reason = if self.browser.broken {
+                "disconnected"
+            } else if r.state != "armed" {
+                r.state
+            } else if r.start.elapsed() >= r.ttl {
+                "expired"
+            } else {
+                return;
+            };
+            let _ = self.finish(reason);
+        }
+    }
+    fn run(&self, id: u64) -> Result<&Run> {
+        self.active
+            .iter()
+            .chain(&self.history)
+            .find(|r| r.id == id)
+            .ok_or(if id > 0 && id < self.next {
+                EVICTED
+            } else {
+                MISSING
+            })
+    }
+
+    // Portable deliberately small report: no session, URLs, paths, arguments,
+    // query strings, function names, browser target IDs or content derivatives.
+    fn export(&self, id: u64) -> Result<Value> {
+        let r = self.run(id)?;
+        if r.end.is_none() {
+            return Err(BUSY);
+        }
+        let coverage = &r.summary()["coverage"];
+        let outcomes = |name: &str| {
+            r.requests
+                .iter()
+                .filter(|row| row["outcome"] == name)
+                .count()
+        };
+        Ok(
+            json!({"schema":"traceglint.summary.v1","status":if r.partial(){"partial"}else{"ok"},
+            "run":id,"state":r.state,"cleanup":r.cleanup,"epochs":r.epoch,
+            "scope":{"mainFrame":true,"additionalOrigin":r.extra.is_some(),"integerCodeRequested":r.code_path.is_some()},
+            "coverage":{"dropped":coverage["dropped"],"gaps":coverage["gaps"],"pending":coverage["pending"],"excluded":coverage["excluded"]},
+            "counts":{"requests":r.requests.len(),"console":r.logs.len(),"httpErrors":r.requests.iter().filter(|x|x["status"].as_u64().is_some_and(|n| n>=400)).count(),
+            "finished":outcomes("finished"),"redirects":outcomes("redirect"),"cancelled":outcomes("cancelled"),"failed":outcomes("failed")},
+            "meaning":"Observed aggregate counts only. No application success verdict."}),
+        )
+    }
+
+    fn compare(&self, old: u64, new: u64) -> Result<Value> {
+        let (x, y) = (self.run(old)?, self.run(new)?);
+        if x.target != y.target
+            || x.origin != y.origin
+            || x.generations.is_some() != y.generations.is_some()
+            || x.extra != y.extra
+            || x.topic.as_ref().map(|t| (&t.route, &t.field))
+                != y.topic.as_ref().map(|t| (&t.route, &t.field))
+            || x.code_path != y.code_path
+        {
+            return Err(Error(
+                "INCOMPARABLE_SCOPE",
+                "Compare sealed runs from the same explicit binding and capture options.",
+            ));
+        }
+        let (a, b) = (self.export(old)?, self.export(new)?);
+        let mut delta = json!({});
+        for key in [
+            "requests",
+            "console",
+            "httpErrors",
+            "finished",
+            "redirects",
+            "cancelled",
+            "failed",
+        ] {
+            delta[key] = json!(
+                b["counts"][key].as_i64().ok_or(SCHEMA)?
+                    - a["counts"][key].as_i64().ok_or(SCHEMA)?
+            );
+        }
+        Ok(
+            json!({"schema":"traceglint.compare.v1","status":if x.partial() || y.partial(){"partial"}else{"ok"},
+            "before":a,"after":b,"delta":delta,"businessVerdict":"unknown","next":"Check expected action and independently persisted application state."}),
+        )
+    }
+
+    fn query(&mut self, id: u64, plan: Plan) -> Result<Value> {
+        let r = self.run(id)?;
+        let data = if plan.source == "network.requests" {
+            &r.requests
+        } else if plan.source == "targets.events" {
+            &r.generations.as_ref().ok_or(MISSING)?.rows
+        } else if plan.source == "transport.messages" {
+            &r.topic.as_ref().ok_or(MISSING)?.rows
+        } else {
+            &r.logs
+        };
+        let Output {
+            rows,
+            matched,
+            unknown,
+            verdict,
+        } = plan.execute(data, r.state == "done" && !r.partial())?;
+        let mut meta = r.summary();
+        if unknown > 0 || verdict == Some("unknown") {
+            meta["status"] = json!("partial")
+        }
+        self.serial += 1;
+        meta["ref"] = json!(format!("{}{}", self.prefix, self.serial));
+        meta["source"] = json!(plan.source);
+        meta["matched"] = json!(matched);
+        meta["unknown"] = json!(unknown);
+        meta["verdict"] = json!(verdict);
+        meta["viewRows"] = json!(rows.len());
+        let view = View { meta, rows };
+        let result = view.page(0)?;
+        let charge = view.charge();
+        if charge > self.view_limit {
+            return Err(Error(
+                "VIEW_BUDGET",
+                "Narrow the projection or take fewer rows.",
+            ));
+        }
+        while self.views.len() >= 8 || self.view_charged + charge > self.view_limit {
+            if let Some(old) = self.views.pop_front() {
+                self.view_charged -= old.charge();
+            } else {
+                break;
+            }
+        }
+        self.view_charged += charge;
+        self.views.push_back(view);
+        Ok(result)
+    }
+
+    fn batch(&mut self, id: u64, mut plans: Vec<Plan>) -> Result<Value> {
+        glint::validate(&plans)?;
+        if plans.len() == 1 {
+            return self.query(id, plans.remove(0));
+        }
+        let mut output = self.run(id)?.summary();
+        let mut results = Vec::new();
+        for plan in plans {
+            let page = self.query(id, plan)?;
+            if page["status"] == "partial" {
+                output["status"] = json!("partial")
+            }
+            if page["verdict"] == "fail"
+                || (page["verdict"] == "unknown" && output["verdict"] != "fail")
+            {
+                output["verdict"] = page["verdict"].clone();
+            }
+            results.push(
+                json!({"ref":page["ref"],"source":page["source"],"matched":page["matched"],
+                "viewRows":page["viewRows"],"unknown":page["unknown"],"verdict":page["verdict"],
+                "first":page["rows"][0],"truncated":page["viewRows"].as_u64().unwrap_or(0)>1}),
+            );
+        }
+        output["results"] = json!(results);
+        if output.to_string().len() >= 8192 {
+            for result in output["results"].as_array_mut().ok_or(SCHEMA)? {
+                result.as_object_mut().ok_or(SCHEMA)?.remove("first");
+                result["previewOmitted"] = json!(true);
+                result["truncated"] = json!(result["viewRows"].as_u64().unwrap_or(0) > 0);
+            }
+        }
+        Ok(output)
+    }
+
+    pub fn execute(&mut self, args: &[String]) -> Result<Value> {
+        self.expire();
+        let a = args.iter().map(String::as_str).collect::<Vec<_>>();
+        match a.as_slice() {
+            ["pages"] | ["pages", _] => {
+                let offset = number(a.get(1).copied().unwrap_or("0"))?;
+                let pages = self.pages()?;
+                let mut v = View {
+                    meta: json!({"status":"ok","matched":pages.len()}),
+                    rows: pages,
+                }
+                .page(offset)?;
+                v["pages"] = v["rows"].take();
+                if let Some(map) = v.as_object_mut() {
+                    map.remove("rows");
+                }
+                Ok(v)
+            }
+            ["bind", target] => {
+                if self.active.is_some() {
+                    return Err(BUSY);
+                }
+                let origin = self.origin(target)?;
+                self.binding = Some((target.to_string(), origin.clone()));
+                Ok(json!({"status":"ok","target":target,"origin":origin}))
+            }
+            ["accessibility", selector] => {
+                self.inspect_bound(|b, s, o| crate::accessibility::inspect(b, s, o, selector, None))
+            }
+            ["accessibility", selector, "--in-open-shadow", host] => {
+                self.inspect_bound(|b, s, o| {
+                    crate::accessibility::inspect(b, s, o, selector, Some(host))
+                })
+            }
+            ["hit-test", selector] => {
+                self.inspect_bound(|b, s, o| crate::inspect::hit_test(b, s, o, selector, None))
+            }
+            ["hit-test", selector, "--suspect", suspect] => self.inspect_bound(|b, s, o| {
+                crate::inspect::hit_test(b, s, o, selector, Some(suspect))
+            }),
+            ["storage-snapshot", kind, key] => self.storage_snapshot(kind, key, false),
+            ["storage-snapshot", kind, key, "--integer"] => self.storage_snapshot(kind, key, true),
+            ["storage-diff", a, b] => self.storage_diff(a, b),
+            ["start", s, "--stream", p] => self.start_stream(number(s)?, p, None, None),
+            ["start", s, "--stream", p, "--json-id", k] => {
+                self.start_stream(number(s)?, p, Some(k), None)
+            }
+            ["start", s, "--correlate", endpoint, id] => self.start_stream(
+                number(s)?,
+                endpoint,
+                Some("op"),
+                Some(id.parse().map_err(|_| INPUT)?),
+            ),
+            ["correlate", id] => crate::correlation::report(self.run(number(id)?)?),
+            ["start", s, "--targets"] => self.start_targets(number(s)?, false),
+            ["start", s, "--targets", "--nested"] => self.start_targets(number(s)?, true),
+            ["sandbox-open", url, ttl] => self.open_control(url, number(ttl)?),
+            ["sandbox", rest @ ..] => self.control_action(rest),
+            ["record-snapshot", "idb", db, store, key] => {
+                self.record_snapshot("idb-record", db, store, key, None)
+            }
+            ["record-snapshot", "idb", db, store, key, "--field", field] => {
+                self.record_snapshot("idb-record", db, store, key, Some(field))
+            }
+            ["record-snapshot", "cache", cache, path, "--field", field] => {
+                self.record_snapshot("cache-record", cache, "", path, Some(field))
+            }
+            ["start"] => self.start(60, None, None),
+            ["start", s] => self.start(number(s)?, None, None),
+            ["start", s, "--read-code", path] => self.start(number(s)?, Some(path), None),
+            ["start", s, "--include-origin", origin] => self.start(number(s)?, None, Some(origin)),
+            [op @ ("stop" | "cancel"), id] => {
+                let id = number(id)?;
+                if self.run(id)?.end.is_some() {
+                    return Ok(self.run(id)?.summary());
+                }
+                self.finish(if *op == "stop" { "done" } else { "cancelled" })
+            }
+            ["status"] => Ok(
+                json!({"status":"ok","binding":self.binding,"cdpCalls":self.browser.calls,
+                "sandbox":self.owned.as_ref().map(control::Lease::brief),"lastSandbox":self.last_control,"viewChargedBytes":self.view_charged,"viewByteLimit":self.view_limit,
+                "runByteLimit":self.run_limit,"connectionFailed":self.browser.broken,"runs":self.history.iter().chain(&self.active).map(Run::summary).collect::<Vec<_>>()}),
+            ),
+            ["export", id] => self.export(number(id)?),
+            ["compare", old, new] => self.compare(number(old)?, number(new)?),
+            ["query", id, q] => self.batch(number(id)?, glint::program(q)?),
+            ["batch", id, q] => {
+                self.batch(number(id)?, serde_json::from_str(q).map_err(|_| INPUT)?)
+            }
+            ["plan", id, q] => self.query(number(id)?, serde_json::from_str(q).map_err(|_| INPUT)?),
+            ["inspect", key] | ["inspect", key, _] => {
+                let n = key
+                    .strip_prefix(&self.prefix)
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .ok_or(STALE)?;
+                if n == 0 || n > self.serial {
+                    return Err(STALE);
+                }
+                self.views
+                    .iter()
+                    .find(|v| v.meta["ref"] == *key)
+                    .ok_or(EVICTED)?
+                    .page(number(a.get(2).copied().unwrap_or("0"))?)
+            }
+            ["detach"] => {
+                if self.owned.is_some() {
+                    self.close_control("runtime-detached")?;
+                }
+                let last = if self.active.is_some() {
+                    Some(self.finish("cancelled")?)
+                } else {
+                    None
+                };
+                Ok(
+                    json!({"status":if last.as_ref().is_some_and(|v|v["cleanup"]!=true){"partial"}else{"ok"},"last":last,"released":"runtime","browserClosed":false}),
+                )
+            }
+            _ => Err(INPUT),
+        }
+    }
+}
+
+fn number<T: std::str::FromStr>(s: &str) -> Result<T> {
+    s.parse().map_err(|_| INPUT)
+}
+
+#[cfg(test)]
+mod arm_tests {
+    use super::*;
+    #[test]
+    fn refuses_changed_or_missing_document_and_context() {
+        let origin = "http://localhost:3000";
+        let a = json!({"id":"f","loaderId":"a","url":"http://localhost:3000/"});
+        let mut r = Run::new(
+            1,
+            "target".into(),
+            "session".into(),
+            origin.into(),
+            "f".into(),
+            Duration::from_secs(1),
+        );
+        assert!(arm_boundary(&a, &a, origin, &r).is_err());
+        r.context = Some(1);
+        assert!(arm_boundary(&a, &a, origin, &r).is_ok());
+        for b in [
+            json!({"id":"f","loaderId":"b","url":"http://localhost:3000/"}),
+            json!({"id":"f","loaderId":"a","url":"http://localhost:3001/"}),
+            json!({"id":"f","url":"http://localhost:3000/"}),
+        ] {
+            assert!(arm_boundary(&a, &b, origin, &r).is_err());
+        }
+        r.epoch = 2;
+        assert!(arm_boundary(&a, &a, origin, &r).is_err());
+    }
+}

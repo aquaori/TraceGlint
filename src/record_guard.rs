@@ -1,0 +1,181 @@
+//! Heavy recorder-only owner. The requesting CLI owns the only write end of
+//! a pipe. If it exits (even forcefully), EOF reaches this process, which owns
+//! the exact new temp file and, for traces, the distinct private Chrome.
+//! No arbitrary cleanup paths, inherited browser credentials or unsafe code.
+use super::{CAP, FILE, LIMIT, Spool, chrome};
+use crate::{Error, Result};
+use serde_json::{Value, json};
+use std::{
+    io::{self, BufRead, BufReader, Read, Write},
+    process::{Child, ChildStdout, Command, Stdio},
+};
+const MAGIC: &[u8; 8] = b"TGguard1";
+pub(super) struct Recorder {
+    child: Child,
+    output: BufReader<ChildStdout>,
+    bytes: usize,
+    pub port: u16,
+    pub browser_id: Option<uuid::Uuid>,
+}
+fn number(out: &mut impl BufRead) -> Result<u64> {
+    let mut line = String::new();
+    out.take(160).read_line(&mut line).map_err(|_| FILE)?;
+    if !line.ends_with('\n') {
+        return Err(FILE);
+    }
+    line.trim().parse().map_err(|_| FILE)
+}
+impl Recorder {
+    pub fn open(path: &str, trace: bool) -> Result<Self> {
+        if path.is_empty() || path.len() > 4096 {
+            return Err(FILE);
+        }
+        let mut cmd = Command::new(std::env::current_exe().map_err(|_| FILE)?);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let mut child = cmd
+            .arg("__profile_guard")
+            .env_remove("TRACEGLINT_SESSION")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| FILE)?;
+        let output = BufReader::new(child.stdout.take().ok_or(FILE)?);
+        let mut owner = Self {
+            child,
+            output,
+            bytes: 0,
+            port: 0,
+            browser_id: None,
+        };
+        let input = owner.child.stdin.as_mut().ok_or(FILE)?;
+        input
+            .write_all(MAGIC)
+            .and_then(|_| input.write_all(&[u8::from(trace)]))
+            .and_then(|_| input.write_all(&(path.len() as u32).to_le_bytes()))
+            .and_then(|_| input.write_all(path.as_bytes()))
+            .and_then(|_| input.flush())
+            .map_err(|_| FILE)?;
+        let port = number(&mut owner.output)?;
+        owner.port = u16::try_from(port).map_err(|_| FILE)?;
+        if trace == (owner.port == 0) {
+            return Err(FILE);
+        }
+        if trace {
+            let mut id = [0; 16];
+            owner.output.read_exact(&mut id).map_err(|_| FILE)?;
+            owner.browser_id = Some(uuid::Uuid::from_bytes(id));
+        }
+        Ok(owner)
+    }
+    pub fn push(&mut self, data: &[u8]) -> Result<()> {
+        if data.len() > CAP - self.bytes {
+            return Err(LIMIT);
+        }
+        let output = self.child.stdin.as_mut().ok_or(FILE)?;
+        for part in data.chunks(65536) {
+            output
+                .write_all(&(part.len() as u32).to_le_bytes())
+                .and_then(|_| output.write_all(part))
+                .map_err(|_| FILE)?;
+        }
+        self.bytes += data.len();
+        Ok(())
+    }
+    pub fn publish(&mut self) -> Result<usize> {
+        if self.bytes < 2 {
+            return Err(FILE);
+        }
+        let input = self.child.stdin.as_mut().ok_or(FILE)?;
+        input
+            .write_all(&0u32.to_le_bytes())
+            .and_then(|_| input.flush())
+            .map_err(|_| FILE)?;
+        if number(&mut self.output)? != self.bytes as u64 {
+            return Err(FILE);
+        }
+        Ok(self.bytes)
+    }
+}
+impl Drop for Recorder {
+    fn drop(&mut self) {
+        self.child.stdin.take();
+        let _ = self.child.wait();
+    }
+}
+fn read32(input: &mut impl Read) -> Result<u32> {
+    let mut b = [0; 4];
+    input.read_exact(&mut b).map_err(|_| FILE)?;
+    Ok(u32::from_le_bytes(b))
+}
+pub(super) fn serve() -> Result<Value> {
+    let mut input = io::stdin().lock();
+    let mut magic = [0; 8];
+    let mut mode = [0; 1];
+    input
+        .read_exact(&mut magic)
+        .and_then(|_| input.read_exact(&mut mode))
+        .map_err(|_| FILE)?;
+    if &magic != MAGIC || mode[0] > 1 {
+        return Err(FILE);
+    }
+    let n = read32(&mut input)? as usize;
+    if !(1..=4096).contains(&n) {
+        return Err(FILE);
+    }
+    let mut p = vec![0; n];
+    input.read_exact(&mut p).map_err(|_| FILE)?;
+    let mut spool = Spool::new(
+        std::str::from_utf8(&p).map_err(|_| FILE)?,
+        if mode[0] == 1 {
+            ".trace.json"
+        } else {
+            ".heapsnapshot"
+        },
+    )?;
+    let mut browser = if mode[0] == 1 { Some(chrome()?) } else { None };
+    let mut output = io::stdout().lock();
+    let answer = (|| -> Result<()> {
+        writeln!(
+            output,
+            "{}",
+            browser.as_ref().map_or(0, |(_, _, (port, _))| *port)
+        )
+        .map_err(|_| FILE)?;
+        if let Some((_, _, (_, id))) = browser.as_ref() {
+            output.write_all(id.as_bytes()).map_err(|_| FILE)?;
+        }
+        output.flush().map_err(|_| FILE)?;
+        let mut buf = vec![0; 65536];
+        loop {
+            let n = read32(&mut input)? as usize;
+            if n == 0 {
+                let bytes = spool.publish()?;
+                writeln!(output, "{bytes}")
+                    .and_then(|_| output.flush())
+                    .map_err(|_| FILE)?;
+                break;
+            }
+            if n > buf.len() {
+                return Err(LIMIT);
+            }
+            input.read_exact(&mut buf[..n]).map_err(|_| FILE)?;
+            spool.push(&buf[..n])?;
+        }
+        Ok(())
+    })();
+    if let Some((_, b, _)) = browser.as_mut() {
+        let _ = b.call(None, "Browser.close", json!({}), |_| {});
+    }
+    answer.map_err(|_| {
+        Error(
+            "RECORD_ABORTED",
+            "Incomplete private recording was not published.",
+        )
+    })?;
+    Ok(json!({"status":"ok"}))
+}
