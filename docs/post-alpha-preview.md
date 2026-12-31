@@ -6,7 +6,7 @@ v0.1.0-alpha on GitHub is unchanged. These changes are in development, not an np
 
 [Walk through structured HTTP, Console and source-level diagnostics](structured-observations.md). These are three independently scoped data paths, not a generic browser session exposed to an agent. The new sealed `diagnostics.projected` source can compose explicitly granted HTTP or Console nested scalar leaves with their originating event metadata.
 
-[Compose frozen evidence and wait for new observations](agent-recipes.md) with bounded programs, typed references and tri-state assertions. Explicit element snapshots taken outside capture can be imported into a nearby same-document sealed run with verified identity and before/after timing; no causal claim or page mutation.
+[Compose frozen evidence and wait for new observations](agent-recipes.md) with bounded programs, typed references and tri-state assertions. Explicit element snapshots taken outside capture can be imported into a nearby same-document sealed run with verified identity and before/after timing. Existing storage/record snapshots similarly compose across a verified same-origin reload's actual initial/final documents, with explicit integer grants. No causal claim or page mutation.
 
 [Compare independent save/persistence workflows and local SDK transports](task-comparison.md) against pinned Chrome DevTools MCP on a deterministic fixture. The SDK now defaults to the existing daemon's authenticated IPC rather than spawning the CLI for each read.
 

@@ -1,7 +1,7 @@
 //! Explicit read of one IndexedDB record or one CacheStorage response.
 //! No enumeration output, raw content, network fallback, mutations or secrets.
 use crate::{Error, INPUT, Result, STALE, cdp::Browser, storage};
-use serde_json::{Value, json};
+use serde_json::json;
 pub fn validate(kind: &str, name: &str, space: &str, key: &str, field: Option<&str>) -> Result<()> {
     storage::valid("local", name, false)?;
     if let Some(f) = field {
@@ -56,7 +56,7 @@ pub fn observe(
     sid: &str,
     origin: &str,
     spec: (&str, &str, &str, &str, Option<&str>),
-) -> Result<Value> {
+) -> Result<storage::Stamped> {
     let (kind, name, space, key, field) = spec;
     validate(kind, name, space, key, field)?;
     let first = storage::document(b, sid, origin)?;
@@ -96,7 +96,9 @@ pub fn observe(
     let number = row["integer"]
         .as_i64()
         .filter(|n| (-999999999..=999999999).contains(n));
-    Ok(
-        json!({"status":if present&&number.is_none(){"partial"}else{"ok"},"kind":kind,"lookup":lookup,"present":present,"integer":number,"integerRequested":true,"document":first.1,"meaning":"Independent snapshot of a named record; not proof that the application read or used it."}),
-    )
+    Ok(storage::Stamped {
+        value: json!({"status":if present&&number.is_none(){"partial"}else{"ok"},"kind":kind,"lookup":lookup,"present":present,"integer":number,"integerRequested":true,"document":first.1,"meaning":"Independent snapshot of a named record; not proof that the application read or used it."}),
+        frame: first.0,
+        loader: first.1,
+    })
 }

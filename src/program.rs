@@ -82,6 +82,7 @@ pub struct Imported {
     pub cols: Columns,
     pub rows: Vec<Value>,
     pub known: bool,
+    pub requires_values: bool,
 }
 pub fn shape(plan: &Plan) -> Result<Columns> {
     let cols = match plan.steps.last() {
@@ -245,7 +246,7 @@ pub fn execute(
                 return Err(REF);
             }
             let b = import(&key)?;
-            if b.source == crate::projected_rows::SOURCE && !p.allow_values {
+            if b.requires_values && !p.allow_values {
                 return Err(crate::projected_rows::NO_GRANT);
             }
             bytes += b
@@ -257,7 +258,7 @@ pub fn execute(
                 return Err(BUDGET);
             }
             partial |= !b.known;
-            stages.push(json!({"name":d.name,"source":b.source,"rows":b.rows.len(),"state":if b.known{"observed"}else{"partial"},"origin":if b.source==crate::boundary::SOURCE{"boundary-snapshot"}else{"frozen-view"}}));
+            stages.push(json!({"name":d.name,"source":b.source,"rows":b.rows.len(),"state":if b.known{"observed"}else{"partial"},"origin":if b.source==crate::boundary::SOURCE||b.source==crate::storage::BOUNDARY_SOURCE{"boundary-snapshot"}else{"frozen-view"}}));
             env.insert(
                 d.name,
                 Bound {

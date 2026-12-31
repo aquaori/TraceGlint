@@ -87,3 +87,51 @@ The daemon verifies that the snapshot completed at most five seconds before armi
 A matching document and near timestamp reduce ambiguity, but they do not guarantee that the DOM, scroll position or business state was unchanged between inspections. In the actual independent fixture the test driver separately observed `document.elementFromPoint`, made a real mouse click, verified the target click, counted backend POST requests and checked the resulting UI. A transparent overlay intercepted the first click (zero sends/idle); after the **test driver** changed its pointer behavior, a second run sent one POST 204 and showed saved. TraceGlint did not mutate the page. The evidence program can summarize the independent observations/transport; only the driver or application oracle proves the postcondition. Temporal matching alone must not be declared causation.
 
 Run `node lab/m12-boundary.ts` on the optimized preview executable. Set `TRACEGLINT_TEST_MCP=1` to additionally exercise the operator-granted named programs through the already-installed independent official MCP client (see adapter README). This is a local real-browser fixture, not a full layout/panel or blind Agent benchmark.
+
+## Compose storage/record snapshots, including a verified same-origin reload
+
+The existing `storage-snapshot` and `record-snapshot` references can also be used as `let.view` bindings; no new storage reader or capture-time inspection is introduced. Keep the usual named presence or integer-only projection and verify an independent application postcondition. For example:
+
+```text
+storage-snapshot local revision --integer
+record-snapshot idb prefs settings revision --field value
+start 30 --read-code /restore-report
+# Your own test driver performs one action and same-origin reload; wait for its result.
+stop RUN
+storage-snapshot local revision --integer
+record-snapshot idb prefs settings revision --field value
+```
+
+Use actual pre/post refs. A program can correlate the state and HTTP evidence, e.g.:
+
+```json
+{
+  "allowProjectedValues": true,
+  "let": [
+    {"name":"before","view":"@REPLACE_WITH_PRE_LOCAL_REF"},
+    {"name":"local","view":"@REPLACE_WITH_POST_LOCAL_REF"},
+    {"name":"record","view":"@REPLACE_WITH_POST_RECORD_REF"},
+    {"name":"applied","query":{"source":"network.requests","steps":[
+      {"where":["path","==","/restore-report"]},
+      {"select":["code","status"]},{"take":1}]}}
+  ],
+  "return":{
+    "before":{"from":"before","row":0,"field":"integer"},
+    "local":{"from":"local","row":0,"field":"integer"},
+    "indexedRecord":{"from":"record","row":0,"field":"integer"},
+    "applied":{"from":"applied","row":0,"field":"code"}
+  },
+  "assert":[
+    {"name":"sameProjection","left":{"from":"before","row":0,"field":"projectionId"},"op":"==","right":{"from":"local","row":0,"field":"projectionId"}},
+    {"name":"consistent","left":{"from":"local","row":0,"field":"integer"},"op":"==","right":{"from":"record","row":0,"field":"integer"}}
+  ]
+}
+```
+
+Unlike the DOM hit-test source, storage can survive a **same-origin reload that was actually inside the run**. A pre snapshot must match the exact initially armed frame/loader; a post snapshot must match the actual final frame/loader verified at normal stop. Same target and origin, completed capture/cleanup, ≤5 seconds to the corresponding boundary and ≤2 seconds for the snapshot are required. A different page or another reload after stopping does not match, even on the same URL; an unconfirmed/cancelled/expired or scope-changed run is refused. A captured navigation with a new final document must have a corresponding capture epoch, not merely a new loader without evidence of the navigation. Snapshots do not claim that data persisted across unobserved or unrelated documents.
+
+Imported `storage.boundary` has typed fields in `capabilities.importableSnapshots`: phase/gap/snapshot duration; an opaque `projectionId` shared only by currently retained exact same key/kind/mode/target/origin observations; `storageKind`, `present`, `integerRequested`, optional `integer`, lookup/visibility and boundaryEpoch/differentDocument. No raw key name or document stamp leaves the composite source. Eight existing storage/record refs are retained (separate from eight DOM refs). Use an explicit projectionId equality check when comparing a before and after of the same selected state. `differentDocument` describes the snapshot relative to the initially armed document; check `boundaryEpoch` for captured navigations. Script-visible cookie absence is not HttpOnly absence. Named IDB/cache integer snapshots are not proof of which value was read or used by the application.
+
+Numeric storage/record imports require `allowProjectedValues:true` in the frozen program and, when using the SDK/MCP, in the operator's reader/manifest grant too. Presence-only snapshots do not require a value grant and never return the underlying content. The normal snapshot/diff APIs remain unchanged. A known absent key and a present but noninteger value are distinct; the latter gives partial and a missing integer rather than 0. No active inspection, storage writes, enumerating values, arbitrary script, network fallback, or access to ungranted runs.
+
+The real local T11 regression (`node lab/m13-storage-boundary.ts`, optional `TRACEGLINT_TEST_MCP=1`) drives a genuine save button, receives PUT204, then reloads an app whose source actually reads one selected IndexedDB record and sends a report. In the deliberately incomplete save, localStorage advances 7→11 while IDB/report/visible UI stay 7; the corrected variant updates both stores/report/UI to 11. The native program correctly fails/passes its state-consistency assertions; independent source location, backend inputs and browser UI establish the fixture's read path. A generic application's snapshots alone do not establish causation or which source it reads.

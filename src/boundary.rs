@@ -72,6 +72,24 @@ pub struct Evidence {
 fn duration(begin: Instant, end: Instant) -> Result<Duration> {
     end.checked_duration_since(begin).ok_or(SCOPE)
 }
+pub fn phase_gap(begin: Instant, end: Instant, r: &Run) -> Result<(&'static str, u128, u128)> {
+    let elapsed = duration(begin, end)?;
+    if elapsed > SNAPSHOT_LIMIT {
+        return Err(SCOPE);
+    }
+    let stop = r.start.checked_add(r.end.ok_or(SCOPE)?).ok_or(SCOPE)?;
+    let (phase, gap) = if end <= r.start {
+        ("before", duration(end, r.start)?)
+    } else if begin >= stop {
+        ("after", duration(stop, begin)?)
+    } else {
+        return Err(SCOPE);
+    };
+    if gap > GAP {
+        return Err(SCOPE);
+    }
+    Ok((phase, gap.as_millis(), elapsed.as_millis()))
+}
 fn safe_stamp(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 128
@@ -151,26 +169,17 @@ impl Snapshots {
             {
                 return Err(SCOPE);
             }
-            let stop = r.start.checked_add(r.end.ok_or(SCOPE)?).ok_or(SCOPE)?;
-            let (phase, gap) = if v.end <= r.start {
-                ("before", duration(v.end, r.start)?)
-            } else if v.begin >= stop {
-                ("after", duration(stop, v.begin)?)
-            } else {
-                return Err(SCOPE);
-            };
-            if gap > GAP {
-                return Err(SCOPE);
-            }
+            let (phase, gap, _elapsed) = phase_gap(v.begin, v.end, r)?;
             let mut row = v.fields.clone();
             row["phase"] = json!(phase);
-            row["gapMs"] = json!(gap.as_millis());
+            row["gapMs"] = json!(gap);
             let cols = columns();
             Ok(Imported {
                 source: SOURCE.into(),
                 cols,
                 rows: vec![row],
                 known: v.known && !r.partial(),
+                requires_values: false,
             })
         })())
     }

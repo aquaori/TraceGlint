@@ -107,8 +107,16 @@ impl View {
     }
 }
 
+struct StorageStamp {
+    frame: String,
+    loader: String,
+    begin: Instant,
+    end: Instant,
+}
 struct StorageView {
     serial: u64,
+    projection_id: u64,
+    stamp: StorageStamp,
     kind: String,
     key: String,
     number: bool,
@@ -267,12 +275,44 @@ impl Runtime {
             },
         )
     }
+    fn inspect_storage<F>(&mut self, action: F) -> Result<(Value, StorageStamp)>
+    where
+        F: FnOnce(&mut Browser, &str, &str) -> Result<crate::storage::Stamped>,
+    {
+        let begin = Instant::now();
+        let mut outer=self.inspect_bound(|b,s,o|{
+            let stamped=action(b,s,o)?;
+            Ok(json!({"payload":stamped.value,"frameStamp":stamped.frame,"loaderStamp":stamped.loader}))
+        })?;
+        let end = Instant::now();
+        let field = |key: &str| {
+            outer[key]
+                .as_str()
+                .filter(|x| !x.is_empty() && x.len() <= 128)
+                .map(str::to_owned)
+                .ok_or(SCHEMA)
+        };
+        let frame = field("frameStamp")?;
+        let loader = field("loaderStamp")?;
+        let mut v = std::mem::take(&mut outer["payload"]);
+        v["target"] = outer["target"].clone();
+        v["cleanup"] = outer["cleanup"].clone();
+        Ok((
+            v,
+            StorageStamp {
+                frame,
+                loader,
+                begin,
+                end,
+            },
+        ))
+    }
     fn storage_snapshot(&mut self, kind: &str, key: &str, number: bool) -> Result<Value> {
         crate::storage::valid(kind, key, number)?;
         let (_, origin) = self.binding.clone().ok_or(TARGET)?;
-        let v =
-            self.inspect_bound(|b, s, o| crate::storage::observe(b, s, o, kind, key, number))?;
-        self.store_projection(kind, key, number, origin, v)
+        let (v, stamp) =
+            self.inspect_storage(|b, s, o| crate::storage::observe(b, s, o, kind, key, number))?;
+        self.store_projection(kind, key, number, origin, v, stamp)
     }
     fn record_snapshot(
         &mut self,
@@ -285,10 +325,10 @@ impl Runtime {
         crate::records::validate(kind, name, space, key, field)?;
         let (_, origin) = self.binding.clone().ok_or(TARGET)?;
         let identity = json!([name, space, key, field]).to_string();
-        let v = self.inspect_bound(|b, s, o| {
+        let (v, stamp) = self.inspect_storage(|b, s, o| {
             crate::records::observe(b, s, o, (kind, name, space, key, field))
         })?;
-        self.store_projection(kind, &identity, true, origin, v)
+        self.store_projection(kind, &identity, true, origin, v, stamp)
     }
     fn store_projection(
         &mut self,
@@ -297,14 +337,30 @@ impl Runtime {
         number: bool,
         origin: String,
         mut v: Value,
+        stamp: StorageStamp,
     ) -> Result<Value> {
-        self.storage_serial += 1;
+        self.storage_serial = self.storage_serial.checked_add(1).ok_or(INPUT)?;
+        // Exact identity across retained equal projection scopes, not a public key hash.
+        let projection_id = self
+            .storage_views
+            .iter()
+            .find(|x| {
+                x.kind == kind
+                    && x.key == key
+                    && x.number == number
+                    && x.origin == origin
+                    && x.report["target"] == v["target"]
+            })
+            .map(|x| x.projection_id)
+            .unwrap_or(self.storage_serial);
         v["ref"] = json!(format!("{}storage-{}", self.prefix, self.storage_serial));
         if self.storage_views.len() >= 8 {
             self.storage_views.pop_front();
         }
         self.storage_views.push_back(StorageView {
             serial: self.storage_serial,
+            projection_id,
+            stamp,
             kind: kind.into(),
             key: key.into(),
             number,
@@ -312,6 +368,58 @@ impl Runtime {
             report: v.clone(),
         });
         Ok(v)
+    }
+    fn import_storage(&self, key: &str, r: &Run) -> Option<Result<crate::program::Imported>> {
+        let s = key.strip_prefix(&self.prefix)?.strip_prefix("storage-")?;
+        Some((|| {
+            let n = s.parse::<u64>().map_err(|_| STALE)?;
+            if n == 0 || n > self.storage_serial {
+                return Err(STALE);
+            }
+            let v = self
+                .storage_views
+                .iter()
+                .find(|x| x.serial == n)
+                .ok_or(EVICTED)?;
+            let mismatch = Error(
+                "SCOPE_MISMATCH",
+                "Storage boundary must match the exact target, origin and measured initial/final document, within five seconds of its normally sealed run.",
+            );
+            if r.state != "done"
+                || !r.cleanup
+                || v.origin != r.origin
+                || v.report["target"] != r.target
+            {
+                return Err(mismatch);
+            }
+            let (phase, gap, elapsed) =
+                crate::boundary::phase_gap(v.stamp.begin, v.stamp.end, r).map_err(|_| mismatch)?;
+            let initial = (
+                r.initial_frame.as_deref().ok_or(mismatch)?,
+                r.initial_loader.as_deref().ok_or(mismatch)?,
+            );
+            let final_doc = r.final_document.as_ref().ok_or(mismatch)?;
+            let expected = if phase == "before" {
+                initial
+            } else {
+                (final_doc.0.as_str(), final_doc.1.as_str())
+            };
+            let seen = (v.stamp.frame.as_str(), v.stamp.loader.as_str());
+            if seen != expected {
+                return Err(mismatch);
+            }
+            let row = json!({"phase":phase,"gapMs":gap,"snapshotMs":elapsed,"projectionId":v.projection_id,"storageKind":v.kind,
+                "present":v.report["present"],"integerRequested":v.number,"integer":v.report["integer"],"lookup":v.report["lookup"],
+                "visibility":v.report["visibility"].as_str().or_else(||v.report["meaning"].as_str()),
+                "differentDocument":seen!=initial,"boundaryEpoch":if phase=="before"{1}else{r.epoch}});
+            Ok(crate::program::Imported {
+                source: crate::storage::BOUNDARY_SOURCE.into(),
+                cols: crate::storage::boundary_columns(),
+                rows: vec![row],
+                known: v.report["status"] == "ok" && !r.partial(),
+                requires_values: v.number,
+            })
+        })())
     }
     fn storage_diff(&self, old: &str, new: &str) -> Result<Value> {
         let get = |key: &str| -> Result<&StorageView> {
@@ -521,6 +629,12 @@ impl Runtime {
         let final_tree = self.call(Some(sid), "Page.getFrameTree", json!({}))?;
         let r = self.active.as_mut().ok_or(MISSING)?;
         arm_boundary(frame, &final_tree["frameTree"]["frame"], &origin, r)?;
+        r.initial_frame = Some(
+            final_tree["frameTree"]["frame"]["id"]
+                .as_str()
+                .ok_or(SCHEMA)?
+                .to_owned(),
+        );
         r.initial_loader = Some(
             final_tree["frameTree"]["frame"]["loaderId"]
                 .as_str()
@@ -545,19 +659,29 @@ impl Runtime {
         };
         let flushed = reason != "done" || final_tree.is_some();
         let mut r = self.active.take().ok_or(MISSING)?;
-        r.same_document_stop = r.epoch == 1
-            && r.state == "armed"
-            && final_tree.as_ref().is_some_and(|t| {
+        r.final_document = if r.state == "armed" {
+            final_tree.as_ref().and_then(|t| {
                 let f = &t["frameTree"]["frame"];
-                f["id"] == r.frame
-                    && f["loaderId"]
-                        .as_str()
-                        .is_some_and(|l| Some(l) == r.initial_loader.as_deref())
+                let frame = f["id"]
+                    .as_str()
+                    .filter(|x| !x.is_empty() && x.len() <= 128)?;
+                let loader = f["loaderId"]
+                    .as_str()
+                    .filter(|x| !x.is_empty() && x.len() <= 128)?;
+                let same_initial = Some(frame) == r.initial_frame.as_deref()
+                    && Some(loader) == r.initial_loader.as_deref();
+                (frame == r.frame
+                    && (r.epoch > 1 || same_initial)
                     && f["url"]
                         .as_str()
                         .and_then(|u| local(u).ok())
-                        .is_some_and(|u| u.origin().ascii_serialization() == r.origin)
-            });
+                        .is_some_and(|u| u.origin().ascii_serialization() == r.origin))
+                .then(|| (frame.to_owned(), loader.to_owned()))
+            })
+        } else {
+            None
+        };
+        r.same_document_stop = r.epoch == 1 && r.final_document.is_some();
         r.end = Some(r.start.elapsed());
         if r.state == "armed" {
             r.state = if !flushed {
@@ -991,6 +1115,9 @@ impl Runtime {
                         {
                             return imported;
                         }
+                        if let Some(imported) = self.import_storage(key, run) {
+                            return imported;
+                        }
                         let n = key
                             .strip_prefix(&self.prefix)
                             .and_then(|s| s.parse::<u64>().ok())
@@ -1018,6 +1145,7 @@ impl Runtime {
                             cols,
                             rows: v.rows.clone(),
                             known: v.meta["status"] == "ok" && v.meta["state"] == "done",
+                            requires_values: v.meta["source"] == crate::projected_rows::SOURCE,
                         })
                     },
                 )

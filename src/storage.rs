@@ -99,6 +99,31 @@ try{
  return {unsupported:true};
 }catch{return {unknown:true}}
 }"#;
+pub(crate) struct Stamped {
+    pub value: Value,
+    pub frame: String,
+    pub loader: String,
+}
+pub const BOUNDARY_SOURCE: &str = "storage.boundary";
+pub fn boundary_columns() -> crate::program::Columns {
+    [
+        ("phase", "string"),
+        ("gapMs", "number"),
+        ("snapshotMs", "number"),
+        ("projectionId", "number"),
+        ("storageKind", "string"),
+        ("present", "boolean"),
+        ("integerRequested", "boolean"),
+        ("integer", "number"),
+        ("lookup", "string"),
+        ("visibility", "string"),
+        ("differentDocument", "boolean"),
+        ("boundaryEpoch", "number"),
+    ]
+    .into_iter()
+    .map(|(k, t)| (k.into(), t))
+    .collect()
+}
 pub fn observe(
     b: &mut Browser,
     sid: &str,
@@ -106,7 +131,7 @@ pub fn observe(
     kind: &str,
     key: &str,
     number: bool,
-) -> Result<Value> {
+) -> Result<Stamped> {
     valid(kind, key, number)?;
     let first = document(b, sid, origin)?;
     let world = b.call(
@@ -144,10 +169,12 @@ pub fn observe(
     } else {
         None
     };
-    Ok(
-        json!({"status":if number&&present&&integer.is_none(){"partial"}else{"ok"},"present":present,"integer":integer,
-    "integerRequested":number,"kind":kind,"visibility":if kind=="cookie"{"script-visible cookies only; HttpOnly is unknown"}else{"named same-origin entry"},"document":first.1}),
-    )
+    Ok(Stamped {
+        value: json!({"status":if number&&present&&integer.is_none(){"partial"}else{"ok"},"present":present,"integer":integer,
+        "integerRequested":number,"kind":kind,"visibility":if kind=="cookie"{"script-visible cookies only; HttpOnly is unknown"}else{"named same-origin entry"},"document":first.1}),
+        frame: first.0,
+        loader: first.1,
+    })
 }
 #[cfg(test)]
 mod tests {
