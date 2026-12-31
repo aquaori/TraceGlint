@@ -559,6 +559,22 @@ impl Runtime {
         } else {
             self.start(ttl, None, None)?;
         }
+        self.arm_stream(topic, op)
+    }
+    pub(super) fn start_stream_projection(
+        &mut self,
+        ttl: u64,
+        path: &str,
+        direction: &str,
+        schema: &str,
+        binding: (String, String),
+    ) -> Result<Value> {
+        let mut topic = crate::streams::Topic::new(path, None)?;
+        topic.projection = Some(crate::streams::Projection::new(direction, schema)?);
+        self.start_bound(ttl, None, None, binding)?;
+        self.arm_stream(topic, None)
+    }
+    fn arm_stream(&mut self, topic: crate::streams::Topic, op: Option<u32>) -> Result<Value> {
         let sid = self.active.as_ref().ok_or(MISSING)?.sid.clone();
         let armed = (|| -> Result<Value> {
             let tree = self.call(Some(&sid), "Page.getFrameTree", json!({}))?;
@@ -779,7 +795,7 @@ impl Runtime {
         Ok(
             json!({"schema":"traceglint.summary.v1","status":if r.partial(){"partial"}else{"ok"},
             "run":id,"state":r.state,"cleanup":r.cleanup,"epochs":r.epoch,
-            "scope":{"contract":if r.value_projection.is_some()||r.console_projection.is_some(){4}else if r.response_match.is_some(){3}else{2},"mainFrame":true,"additionalOrigin":r.extra.is_some(),"integerCodeRequested":r.code_path.is_some()&&r.response_match.is_none()&&r.value_projection.is_none(),"responseMatchRequested":r.response_match.is_some(),"responseValueRequested":r.value_projection.is_some(),"consoleValueRequested":r.console_projection.is_some(),"targets":r.generations.is_some(),"nestedTargets":r.generations.as_ref().is_some_and(|g|g.nested),"stream":r.topic.is_some(),"scalarStreamProjection":r.topic.as_ref().is_some_and(|t|t.field.is_some()),"correlationLedger":r.ledger.is_some()},
+            "scope":{"contract":if r.topic.as_ref().is_some_and(|t|t.projection.is_some()){5}else if r.value_projection.is_some()||r.console_projection.is_some(){4}else if r.response_match.is_some(){3}else{2},"mainFrame":true,"additionalOrigin":r.extra.is_some(),"integerCodeRequested":r.code_path.is_some()&&r.response_match.is_none()&&r.value_projection.is_none(),"responseMatchRequested":r.response_match.is_some(),"responseValueRequested":r.value_projection.is_some(),"consoleValueRequested":r.console_projection.is_some(),"streamValueRequested":r.topic.as_ref().is_some_and(|t|t.projection.is_some()),"targets":r.generations.is_some(),"nestedTargets":r.generations.as_ref().is_some_and(|g|g.nested),"stream":r.topic.is_some(),"scalarStreamProjection":r.topic.as_ref().is_some_and(|t|t.field.is_some()),"correlationLedger":r.ledger.is_some()},
             "coverage":{"dropped":coverage["dropped"],"gaps":coverage["gaps"],"pending":coverage["pending"],"excluded":coverage["excluded"]},
             "counts":{"requests":r.requests.len(),"console":r.logs.len(),"httpErrors":r.requests.iter().filter(|x|x["status"].as_u64().is_some_and(|n| n>=400)).count(),
             "finished":outcomes("finished"),"redirects":outcomes("redirect"),"cancelled":outcomes("cancelled"),"failed":outcomes("failed")},
@@ -832,8 +848,12 @@ impl Runtime {
             || x.ledger.as_ref().map(|l| l.scope_operation())
                 != y.ledger.as_ref().map(|l| l.scope_operation())
             || x.extra != y.extra
-            || x.topic.as_ref().map(|t| (&t.route, &t.field))
-                != y.topic.as_ref().map(|t| (&t.route, &t.field))
+            || x.topic
+                .as_ref()
+                .map(|t| (&t.route, &t.field, &t.projection))
+                != y.topic
+                    .as_ref()
+                    .map(|t| (&t.route, &t.field, &t.projection))
             || x.code_path != y.code_path
             || x.response_match != y.response_match
             || x.value_projection != y.value_projection
@@ -861,7 +881,7 @@ impl Runtime {
             );
         }
         Ok(
-            json!({"schema":"traceglint.compare.v1","comparisonContract":if x.value_projection.is_some()||x.console_projection.is_some(){"traceglint.bound-scope.v4"}else if x.response_match.is_some(){"traceglint.bound-scope.v3"}else{"traceglint.bound-scope.v2"},"status":if x.partial() || y.partial(){"partial"}else{"ok"},
+            json!({"schema":"traceglint.compare.v1","comparisonContract":if x.topic.as_ref().is_some_and(|t|t.projection.is_some()){"traceglint.bound-scope.v5"}else if x.value_projection.is_some()||x.console_projection.is_some(){"traceglint.bound-scope.v4"}else if x.response_match.is_some(){"traceglint.bound-scope.v3"}else{"traceglint.bound-scope.v2"},"status":if x.partial() || y.partial(){"partial"}else{"ok"},
             "before":a,"after":b,"delta":delta,"businessVerdict":"unknown","next":"Check expected action and independently persisted application state."}),
         )
     }

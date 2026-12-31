@@ -128,7 +128,7 @@ fn sanitize(s: &Value) -> Result<Value> {
         return Err(BAD);
     }
     if let Some(c) = scope.get("contract") {
-        if c != 2 && c != 3 && c != 4 {
+        if c != 2 && c != 3 && c != 4 && c != 5 {
             return Err(BAD);
         };
         let ext = bools(scope, &FLAGS)?;
@@ -143,6 +143,7 @@ fn sanitize(s: &Value) -> Result<Value> {
             || (c != 4
                 && (scope["responseValueRequested"] == true
                     || scope["consoleValueRequested"] == true))
+            || (c != 5 && scope["streamValueRequested"] == true)
         {
             return Err(BAD);
         }
@@ -154,6 +155,17 @@ fn sanitize(s: &Value) -> Result<Value> {
             }
             scopes["responseValueRequested"] = json!(h);
             scopes["consoleValueRequested"] = json!(con);
+        }
+        if c == 5 {
+            if scope["streamValueRequested"] != true
+                || scopes["integerCodeRequested"] != false
+                || ext["stream"] != true
+                || ext["scalarStreamProjection"] != false
+                || ext["correlationLedger"] != false
+            {
+                return Err(BAD);
+            }
+            scopes["streamValueRequested"] = json!(true);
         }
         if c == 3 {
             if scope["responseMatchRequested"] != true || scopes["integerCodeRequested"] != false {

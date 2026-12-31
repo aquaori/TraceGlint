@@ -200,6 +200,7 @@ impl Runtime {
             | ["viewport", _, _]
             | ["response-project", _, _, _]
             | ["console-project", _, _]
+            | ["stream-project", _, _, _, _]
             | ["probe-style", _, _]
             | ["debug-arm", _, _, _, _, _, _]
             | ["debug-project", _, _, _, _, _, _, _]
@@ -273,6 +274,21 @@ impl Runtime {
             }
             _ if self.probe.as_ref().is_some_and(|p| !p.done()) => return Err(BUSY),
             _ => {}
+        }
+        if let ["stream-project", seconds, route, direction, schema] = &args[1..] {
+            let ttl = seconds.parse::<u64>().map_err(|_| INPUT)?;
+            if !(1..=30).contains(&ttl)
+                || l.expiry.saturating_duration_since(Instant::now()) < Duration::from_secs(ttl)
+            {
+                return Err(INPUT);
+            }
+            return self.start_stream_projection(
+                ttl,
+                route,
+                direction,
+                schema,
+                (l.target, l.origin),
+            );
         }
         if let ["console-project", seconds, schema] = &args[1..] {
             let ttl = seconds.parse::<u64>().map_err(|_| INPUT)?;

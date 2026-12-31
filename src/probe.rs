@@ -1,5 +1,7 @@
 //! One bounded probe on an explicitly disposable, pinned build. No general
-//! expressions, raw strings, persistent stack handles, or resume of foreign pauses.
+//! expressions, raw strings, persistent stack handles, or resume of distinguishable foreign
+//! pauses. The operator must maintain exclusive control of the disposable lease: CDP does not
+//! certify another session's coincident breakpoint ownership.
 use crate::{
     BUSY, Error, INPUT, Result, TIMEOUT,
     cdp::{Browser, Packet},
@@ -149,7 +151,7 @@ fn run(s: Spec, c: &AtomicBool, state: &Mutex<Value>, ready: &mut Ready) -> Resu
             if !within(loc, &r.script, r.point) {
                 return Err(sourcemap::GAP);
             }
-            let arm = json!({"status":"ok","phase":"armed","generated":{"path":s.manifest.generated,"line":r.point.line+1,"column":loc["columnNumber"].as_u64().ok_or(CLEAN)?+1},"sampleLimit":1,"automaticResume":"only a pause attributed solely to this exact breakpoint"});
+            let arm = json!({"status":"ok","phase":"armed","generated":{"path":s.manifest.generated,"line":r.point.line+1,"column":loc["columnNumber"].as_u64().ok_or(CLEAN)?+1},"sampleLimit":1,"automaticResume":"visible exact breakpoint only; requires exclusive debugger operation of this lease"});
             *state.lock().map_err(|_| CLEAN)? = arm;
             ready.take().ok_or(CLEAN)?.send(Ok(())).map_err(|_| CLEAN)?;
             loop {

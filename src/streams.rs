@@ -4,6 +4,51 @@ use data_encoding::BASE64;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use url::Url;
+#[derive(Debug, PartialEq, Eq)]
+pub struct Projection {
+    shape: crate::projection::Shape,
+    direction: &'static str,
+}
+impl Projection {
+    pub fn new(direction: &str, schema: &str) -> Result<Self> {
+        let direction = match direction {
+            "sent" => "sent",
+            "received" => "received",
+            _ => return Err(INPUT),
+        };
+        Ok(Self {
+            shape: crate::projection::Shape::parse(schema)?,
+            direction,
+        })
+    }
+    fn read(&self, payload: &str, format: &str, size: Option<usize>) -> Value {
+        const fn failure_reason(size: Option<usize>) -> Option<&'static str> {
+            match size {
+                None => Some("invalid-binary"),
+                Some(n) if n > 4096 => Some("input-limit"),
+                _ => None,
+            }
+        }
+        let unavailable = |reason: &str| json!({"value":null,"complete":false,"issues":[{"path":"$","reason":reason}],"issueCount":1});
+        if let Some(reason) = failure_reason(size) {
+            return unavailable(reason);
+        }
+        let decoded;
+        let bytes = if format == "binary" {
+            decoded = match BASE64.decode(payload.as_bytes()) {
+                Ok(data) => data,
+                Err(_) => return unavailable("invalid-binary"),
+            };
+            &decoded
+        } else {
+            payload.as_bytes()
+        };
+        match serde_json::from_slice::<Value>(bytes) {
+            Ok(value) => self.shape.apply(&value),
+            Err(_) => unavailable("not-json"),
+        }
+    }
+}
 pub const FIELDS: &[&str] = &[
     "seq",
     "epoch",
@@ -20,8 +65,12 @@ pub const FIELDS: &[&str] = &[
 pub struct Topic {
     pub route: String,
     pub field: Option<String>,
+    pub projection: Option<Projection>,
+    pub projection_seen: usize,
+    pub projection_drops: usize,
+    pub projection_incomplete: usize,
     pub rows: Vec<Value>,
-    channels: HashMap<String, (u64, bool)>,
+    channels: HashMap<String, Option<(u64, bool)>>,
     serial: u64,
     pub gaps: u64,
     pub drops: u64,
@@ -63,6 +112,10 @@ impl Topic {
         Ok(Self {
             route: route.into(),
             field: field.map(str::to_owned),
+            projection: None,
+            projection_seen: 0,
+            projection_drops: 0,
+            projection_incomplete: 0,
             rows: vec![],
             channels: HashMap::new(),
             serial: 0,
@@ -144,15 +197,22 @@ impl Topic {
         if ws || sse {
             let raw = if ws { &v["url"] } else { &v["request"]["url"] };
             self.channels.remove(id);
-            if !raw.as_str().is_some_and(|u| self.admits(u, origin, ws)) {
+            let Some(url) = raw.as_str() else {
+                self.gaps += 1;
                 return 0;
-            }
+            };
+            let admitted = self.admits(url, origin, ws);
             if self.channels.len() >= 128 || headroom < 256 {
                 self.drops += 1;
                 return 0;
             }
-            self.serial += 1;
-            self.channels.insert(id.into(), (self.serial, ws));
+            let channel = if admitted {
+                self.serial += 1;
+                Some((self.serial, ws))
+            } else {
+                None
+            }; // A witnessed excluded channel is not an unwitnessed selected channel.
+            self.channels.insert(id.into(), channel);
             return 256;
         }
         if matches!(
@@ -162,10 +222,13 @@ impl Topic {
             self.channels.remove(id);
             return 0;
         }
-        let Some(&(channel, is_ws)) = self.channels.get(id) else {
+        let Some(known) = self.channels.get(id) else {
             // Without a creation event we cannot know whether this is the selected
             // endpoint. Don't turn unwitnessed traffic into a complete negative.
             self.gaps += 1;
+            return 0;
+        };
+        let Some((channel, is_ws)) = *known else {
             return 0;
         };
         let (data, format, bytes, direction) = if is_ws
@@ -215,10 +278,36 @@ impl Topic {
                 operations(data.as_bytes(), field)
             }
         });
-        let row = json!({"seq":self.rows.len()+1,"epoch":epoch,"channel":channel,"transport":if is_ws{"websocket"}else{"sse"},"direction":direction,"atMs":ms,"bytes":bytes,"format":format,"operations":ops,"decode":if self.field.is_none(){"not_requested"}else if ops.is_some(){"matched_schema"}else{"unknown"}});
-        let charged = row.to_string().len() + 160;
+        let mut row = json!({"seq":self.rows.len()+1,"epoch":epoch,"channel":channel,"transport":if is_ws{"websocket"}else{"sse"},"direction":direction,"atMs":ms,"bytes":bytes,"format":format,"operations":ops,"decode":if self.field.is_none(){"not_requested"}else if ops.is_some(){"matched_schema"}else{"unknown"}});
+        let selected = self
+            .projection
+            .as_ref()
+            .filter(|p| p.direction == direction);
+        if let Some(p) = selected {
+            self.projection_seen += 1;
+            if self.projection_seen <= 3 {
+                let v = p.read(data, format, bytes);
+                self.projection_incomplete += usize::from(v["complete"] != true);
+                row["streamProjection"] = v;
+            } else {
+                self.projection_drops += 1;
+            }
+        }
+        let mut charged = row.to_string().len() + 160;
+        // Preserve cheap transport metadata when its optional projection exceeds the budget.
+        if charged > headroom
+            && row
+                .as_object_mut()
+                .is_some_and(|o| o.remove("streamProjection").is_some())
+        {
+            self.projection_drops += 1;
+            charged = row.to_string().len() + 160;
+        }
         if self.rows.len() >= 1024 || charged > headroom {
             self.drops += 1;
+            if row.get("streamProjection").is_some() {
+                self.projection_drops += 1;
+            }
             return 0;
         }
         self.rows.push(row);
@@ -274,5 +363,69 @@ mod tests {
             assert_eq!(encoded_len(s), Some(n))
         }
         assert!(encoded_len("=h==").is_none());
+    }
+    #[test]
+    fn projected_payload_does_not_turn_missing_data_into_null() {
+        let p=Projection::new("received",r#"{"fields":{"state":{"text":12},"revision":"number","done":"boolean","reason":"null"}}"#).unwrap();
+        let payload =
+            r#"{"state":"queued","revision":0,"done":false,"reason":null,"token":"FAKE_SECRET"}"#;
+        let result = p.read(payload, "text", Some(payload.len()));
+        assert_eq!(
+            result["value"],
+            json!({"state":"queued","revision":0,"done":false,"reason":null})
+        );
+        assert_eq!(result["complete"], true);
+        assert_eq!(
+            p.read("bad", "text", Some(3))["issues"][0]["reason"],
+            "not-json"
+        );
+        assert_eq!(
+            p.read("", "binary", None)["issues"][0]["reason"],
+            "invalid-binary"
+        );
+        assert_eq!(
+            p.read("abc", "text", Some(4097))["issues"][0]["reason"],
+            "input-limit"
+        );
+        assert!(Projection::new("both", r#""number""#).is_err());
+        let mut t = Topic::new("/events", None).unwrap();
+        t.projection = Some(p);
+        let origin = "http://127.0.0.1:1";
+        let mut observe =
+            |event: &str, v: Value| t.observe(event, &v, "main", origin, (1, 1), 1 << 20);
+        observe(
+            "Network.webSocketCreated",
+            json!({"requestId":"wrong","url":"ws://127.0.0.1:1/other"}),
+        );
+        observe(
+            "Network.webSocketFrameReceived",
+            json!({"requestId":"wrong","response":{"opcode":1,"payloadData":payload}}),
+        );
+        observe(
+            "Network.webSocketCreated",
+            json!({"requestId":"right","url":"ws://127.0.0.1:1/events"}),
+        );
+        for _ in 0..4 {
+            observe(
+                "Network.webSocketFrameReceived",
+                json!({"requestId":"right","response":{"opcode":1,"payloadData":payload}}),
+            );
+        }
+        observe(
+            "Network.webSocketFrameSent",
+            json!({"requestId":"right","response":{"opcode":1,"payloadData":payload}}),
+        );
+        assert_eq!(
+            (t.projection_seen, t.projection_drops, t.gaps, t.rows.len()),
+            (4, 1, 0, 5)
+        );
+        assert_eq!(
+            t.rows
+                .iter()
+                .filter(|r| r.get("streamProjection").is_some())
+                .count(),
+            3
+        );
+        assert!(t.rows[4]["streamProjection"].is_null());
     }
 }

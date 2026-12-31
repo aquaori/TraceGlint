@@ -149,6 +149,14 @@ pub fn derive(run: &Run) -> Result<(Vec<Value>, bool)> {
             complete && events > 0 && events == run.console_projection_seen,
         ));
     }
+    if let Some(t) = run.topic.as_ref().filter(|t| t.projection.is_some()) {
+        let (rows, complete, events) =
+            derive_rows(&t.rows, "streamProjection", "transport.messages")?;
+        return Ok((
+            rows,
+            complete && events > 0 && events == t.projection_seen && t.projection_drops == 0,
+        ));
+    }
     Err(MISSING)
 }
 #[cfg(test)]

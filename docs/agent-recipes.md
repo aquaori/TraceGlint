@@ -135,3 +135,20 @@ Imported `storage.boundary` has typed fields in `capabilities.importableSnapshot
 Numeric storage/record imports require `allowProjectedValues:true` in the frozen program and, when using the SDK/MCP, in the operator's reader/manifest grant too. Presence-only snapshots do not require a value grant and never return the underlying content. The normal snapshot/diff APIs remain unchanged. A known absent key and a present but noninteger value are distinct; the latter gives partial and a missing integer rather than 0. No active inspection, storage writes, enumerating values, arbitrary script, network fallback, or access to ungranted runs.
 
 The real local T11 regression (`node lab/m13-storage-boundary.ts`, optional `TRACEGLINT_TEST_MCP=1`) drives a genuine save button, receives PUT204, then reloads an app whose source actually reads one selected IndexedDB record and sends a report. In the deliberately incomplete save, localStorage advances 7→11 while IDB/report/visible UI stay 7; the corrected variant updates both stores/report/UI to 11. The native program correctly fails/passes its state-consistency assertions; independent source location, backend inputs and browser UI establish the fixture's read path. A generic application's snapshots alone do not establish causation or which source it reads.
+
+
+## Authorized WS/SSE data leaves (post-alpha local preview)
+
+Use a fresh isolated local lease, then arm **before opening the selected connection**:
+
+    stream-project LEASE 20 /events received shape.json
+
+Choose exactly one same-origin path, a direction (sent or received), and an ordinary bounded JSON projection schema such as:
+
+    {"fields":{"message":{"fields":{"state":{"text":16},"revision":"number","ready":"boolean","reason":"null"}}}}
+
+The explicit grant observes the first three matching-direction JSON messages (WS text, UTF-8 binary JSON or SSE data); no raw payload is retained. Each input is at most 4096 bytes, each projected result at most 2048 bytes, with existing type/depth/item/text and sensitive-data restrictions. Transport metadata remains available separately. Additional matching messages count toward projectionDrops, malformed/oversize/wrong-type/redacted inputs produce partial evidence, and a run with no selected message is unknown. A known nonselected endpoint is excluded, while an unobserved channel creation or frame scope change remains an evidence gap. This is a single-frame scope, not a WebSocket proxy, opaque binary decoder, reconnect accounting guarantee or proof an application processed a message.
+
+After sealing, a frozen program may bind an explicitly selected leaf of diagnostics.projected (filter valuePath, then select eventSeq and a typed value field). Use that eventSeq as the seq predicate in transport.messages to get the *same* message's channel, direction, transport or timing. The sourceName is transport.messages; eventSeq is run- and source-local, not an operation ID or message UUID. A same-sequence join is evidence identity, not causation or proof of application acknowledgment. The program's allowProjectedValues:true and an explicit SDK/MCP reader grant remain independently required. No values are returned from a generic transport query, default projection list, portable summary/export or MCP metadata tool. Use application/backend instrumentation or actual user-visible outcomes when asserting applied state.
+
+Transport value summaries/comparison are scope contract v5 and compare only like origin, target, route, direction and schema; earlier readers without v5 support fail closed. Existing numeric --json-id, ordinary metadata, v2–v4 summaries and older sealed program controls remain unchanged.

@@ -18,7 +18,8 @@ const IPC: Error = Error(
 const HELP: &str = "traceglint attach --port <isolated Chromium port>   (loopback only)
 Keep the returned session secret in TRACEGLINT_SESSION. Expires after 15 idle minutes.
 pages [offset] | bind <targetId> | start [seconds:1..300] | status
-start 60 --targets [--nested] (local same-origin frame/direct worker lifetimes; optional 2nd worker level, never pauses)\nstart 60 --stream /endpoint [--json-id field] (isolated single-frame page; numeric JSON operation keys only)\nstart 60 --read-code /path   (opt in to read one JSON response, retain integer code only)
+start 60 --targets [--nested] (local same-origin frame/direct worker lifetimes; optional 2nd worker level, never pauses)\nstart 60 --stream /endpoint [--json-id field] (isolated single-frame page; numeric JSON operation keys only)
+stream-project <own-lease> <seconds:1..30> </endpoint> <sent|received> <operator-shape.json> (first three selected JSON messages, no raw payload)\nstart 60 --read-code /path   (opt in to read one JSON response, retain integer code only)
 debug-project <own-lease> <manifest> <source> <line> <column> <named-local> <seconds> <operator-shape.json> (one bounded own-data snapshot, no object enumeration)
 console-project <own-lease> <1..30 seconds> <local-tagged-args-schema.json> (up to three declared console messages/arguments)
 response-project <own-lease> <1..30 seconds> <loopback route> <local-shape.json> (opt-in, one typed projection in fresh test context only)
@@ -422,6 +423,15 @@ fn cli() -> Result<Value> {
             col.to_string(),
             local.to_string(),
             seconds.to_string(),
+            traceglint::casefile::input(schema)?,
+        ]),
+        ["stream-project", lease, seconds, route, direction, schema] => send(&[
+            "sandbox".into(),
+            lease.to_string(),
+            "stream-project".into(),
+            seconds.to_string(),
+            route.to_string(),
+            direction.to_string(),
             traceglint::casefile::input(schema)?,
         ]),
         ["console-project", lease, seconds, schema] => send(&[

@@ -5,7 +5,7 @@ export type Coverage = Readonly<Record<'dropped'|'gaps'|'pending'|'excluded',num
 export interface Summary {
  readonly schema:'traceglint.summary.v1'; readonly run:number; readonly epochs:number; readonly state:SealedState; readonly status:EvidenceStatus; readonly cleanup:boolean;
  readonly counts:Counts; readonly coverage:Coverage; readonly businessVerdict:'unknown';
- readonly scope:{readonly mainFrame:true;readonly additionalOrigin:boolean;readonly integerCodeRequested:boolean;readonly extended:Readonly<Record<'targets'|'nestedTargets'|'stream'|'scalarStreamProjection'|'correlationLedger'|'responseMatchRequested'|'responseValueRequested'|'consoleValueRequested',boolean>>|null};
+ readonly scope:{readonly mainFrame:true;readonly additionalOrigin:boolean;readonly integerCodeRequested:boolean;readonly extended:Readonly<Record<'targets'|'nestedTargets'|'stream'|'scalarStreamProjection'|'correlationLedger'|'responseMatchRequested'|'responseValueRequested'|'consoleValueRequested'|'streamValueRequested',boolean>>|null};
 }
 type NumberFilter<F extends string>={field:F;op:'=='|'!='|'<'|'>'|'<='|'>=';value:number};
 type TextFilter<F extends string,V extends string>={field:F;op:'=='|'!=';value:V};
