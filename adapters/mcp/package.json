@@ -3,7 +3,7 @@
   "version": "0.1.0-dev.0",
   "private": true,
   "type": "module",
-  "description": "Local, opt-in stdio adapter for preselected sealed TraceGlint summaries",
+  "description": "Local, opt-in stdio adapter for operator-granted sealed TraceGlint evidence",
   "license": "MIT",
   "engines": {
     "node": ">=22"

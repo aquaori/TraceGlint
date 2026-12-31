@@ -1,5 +1,52 @@
-# TraceGlint sealed-evidence MCP (local preview)
+# TraceGlint sealed-evidence MCP (local development preview)
 
-Separate optional Node 22+ process, not embedded in the Rust daemon. Start a stdio MCP client with command `node`, args `[absolute/server.mjs, absolute/summary-a.json, absolute/summary-b.json]`. Each absolute local JSON file must be a complete **export envelope**, not raw DevTools data: `traceglint export RUN` on a sealed run. Supply 1–4 files; their opaque references are `r1`…`r4` in argument order. Use UTF-8; file paths must be canonical. Files are read once on startup, projected to bounded known scalars, and not reopened. The sole tool is `traceglint_read_summary`; its input schema lists the permitted refs. There is no live session token, shell, HTTP server, generic filesystem read, browser/CDP action, comparison oracle or agent-side page control. A partial observation is not success or failure of an application. This is not a sandbox for untrusted code in the operator's OS account; configure trusted packages and non-sensitive paths. Exports are not signed; provenance is the operator's responsibility.
+Optional Node 22+ stdio process, separate from the Rust daemon. No HTTP server, browser action, generic path, shell or arbitrary program submitted by an agent. The host chooses **one** of two modes.
 
-Uses the official MCP server library for stdio negotiation (modern or legacy); private local preview, not published to a registry. Exceeding the 8 KiB message, 256-line or 512 KiB lifetime budget closes the pipe; restart to reset. No automatic registry or binary fetch at runtime, no lifecycle scripts. Official SDK and Zod dependencies carry their own licenses; TraceGlint's MIT license covers only its code.
+## 1. Offline exports (unchanged)
+
+Start with command `node`, args `[absolute/server.mjs, absolute/summary-a.json, absolute/summary-b.json]`. Each file must be a complete UTF-8 **export envelope**, from `traceglint export RUN` on a sealed run, not raw browser data. Supply 1–4 distinct canonical local paths, one summary ≤8 KiB. Files are read once at startup and projected to known scalars. The sole tool is `traceglint_read_summary`, with opaque slots `r1`–`r4` in argument order. No running daemon or browser is required. Exports are not signed; validate their provenance.
+
+## 2. Operator-owned sealed runtime
+
+Use the local SDK-backed session manifest mode if a permitted TraceGlint daemon is still running, **after** the relevant runs are sealed. The operator may grant a 1–4 run list with a separate per-run metadata and named-recipe permission. The adapter never attaches to a browser, selects a replacement run, starts a capture, or changes a page. All execution remains in the original native engine; the Node adapter does not duplicate evidence analysis or spawn a CLI process on each read.
+
+Create a canonical local JSON manifest (max 32 KiB), for example:
+
+```json
+{
+  "schema": "traceglint.mcp.sealed-session.v1",
+  "executable": "C:/replace/traceglint.exe",
+  "sha256": "replace-with-the-trusted-build-sha256",
+  "runs": [
+    {"id": 1, "metadataQuery": true, "programs": ["VerifySave"]},
+    {"id": 2, "programs": []}
+  ],
+  "programs": {
+    "VerifySave": {
+      "let": [
+        {"name":"request","query":{"source":"network.requests","steps":[
+          {"where":["method","==","PUT"]},
+          {"select":["status"]},{"take":1}]}}
+      ],
+      "return":{"http":{"from":"request","row":0,"field":"status"}},
+      "assert":[{"name":"expected","left":{"from":"request","row":0,"field":"status"},"op":"==","right":{"literal":204}}]
+    }
+  }
+}
+```
+
+Replace the binary path/hash with a known local release and the IDs with actual sealed runs from **your** daemon. Set the daemon's session in the trusted MCP host's private environment variable `TRACEGLINT_SESSION` and use command `node`, args `[absolute/server.mjs, "--session-manifest", absolute/grant.json]`. Do **not** include the session token in the manifest, process arguments, chat or tool calls. This starts a local client of an existing authorized daemon; file SHA-256 is not cryptographic attestation of the listening process. No service automatically reads current browser state on startup.
+
+The manifest and recipes are read once; replacing the file does not escalate a running reader. The adapter validates the binary, session and all sealed runs at startup. A lost/evicted run returns an error rather than silently replacing it or returning empty evidence. No automatic fallback or recapture.
+
+| Tool | What it can read |
+| --- | --- |
+| `traceglint_read_summary` | Any explicitly granted sealed run's counts, scope and coverage; opaque slot `r1`, `r2`, etc. |
+| `traceglint_query_metadata` | Only slots with `metadataQuery:true`. Typed count, group or numeric statistic of retained network/console metadata, with single bounded scalar filter; no URL/path filter, bodies, log messages or arbitrary plan. Optional half-open run-relative window for aggregates. |
+| `traceglint_run_program` | Only named recipes and exact slot/program pairs granted in the manifest. Immutable, bounded native programs and structured tri-state assertions. No caller-supplied recipe JSON, shell expression or raw query. |
+
+Only available tools/refs are advertised. If the manifest intentionally has no metadata or program grants, the corresponding tool is not registered. See [agent recipes](../../docs/agent-recipes.md) and [structured observations](../../docs/structured-observations.md) in the repository. Actual selected diagnostic values require three independent steps: a previously schema-granted HTTP/Console capture, the named recipe's `allowProjectedValues:true`, and the manifest's `allowProjectedValues:true`. Do not grant an artificial or sensitive run to an agent. Default summaries and metadata tools never export projected values. A passing assertion is about its declared predicate, not necessarily the app's business result; independently verify the postcondition.
+
+The optional stdio process uses the official MCP server library; no install/download or registry publishing at runtime. Maximum 8 KiB input frame/256 lines/512 KiB lifetime input and 8 KiB serialized tool result (including compatibility text plus structured result). Output exceeding that limit returns `MCP_OUTPUT_LIMIT` without partial values; narrow the operator-approved recipe. The existing SDK has four concurrent read slots. Closing the adapter does not detach or close the user's daemon/browser. Resource accounting distinguishes this optional Node process from the native resident daemon.
+
+For local offline-package testing with the independent official MCP client, run `pwsh -NoProfile -File lab/m6-mcp.ps1 -Offline -Live` from the repository after building the selected preview executable and caching the explicit test dependencies. Real tests use disposable Chromium, strictly synthetic backend/data and both legacy and modern MCP negotiation. No arbitrary remote access or OS-level privilege isolation is claimed; don't give an untrusted process the original token. The adapter and SDK remain a local preview, not npm publication; official dependencies carry their own licenses.
