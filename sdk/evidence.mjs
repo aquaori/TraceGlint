@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto'
 import {createReadStream} from 'node:fs'
 import {lstat,realpath} from 'node:fs/promises'
 import {isAbsolute} from 'node:path'
+import {createConnection} from 'node:net'
 const fileExec=promisify(execFile),counts=['requests','console','httpErrors','finished','redirects','cancelled','failed'],cov=['dropped','gaps','pending','excluded'],scope2=['targets','nestedTargets','stream','scalarStreamProjection','correlationLedger']
 const frozen=Object.freeze,states=new Set(['done','cancelled','expired','target_closed','scope_changed','disconnected'])
 export class EvidenceError extends Error{constructor(code){super('TraceGlint evidence: '+code);this.name='EvidenceError';this.code=code}}
@@ -65,25 +66,53 @@ function aggregateResult(q,x,s){
 const errors=new Set(['CONTROL_BUSY','NOT_CAPTURED','STALE_REF','EVICTED','INCOMPARABLE_SCOPE','DISCONNECTED','IPC_ERROR','TIMEOUT','CAPTURE_GAP','PERMISSION_DENIED','INPUT_ERROR','TYPE_ERROR','EVIDENCE_GAP','OUTPUT_LIMIT','INVALID_INPUT','SEAL_FIRST','PROGRAM_REF','PROGRAM_BUDGET','SCOPE_MISMATCH'])
 function immutableResult(v,level=0){if(level>9)stop('INVALID_EVIDENCE');if(v===null||typeof v==='boolean')return v;if(typeof v==='number'&&Number.isFinite(v)&&(!Number.isInteger(v)||Number.isSafeInteger(v)))return v;if(typeof v==='string'&&Buffer.byteLength(v)<=2048)return v;if(Array.isArray(v)&&v.length<=64)return frozen(v.map(x=>immutableResult(x,level+1)));if(obj(v)){const keys=Object.keys(v);if(keys.length<=32&&keys.every(k=>/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(k)&&!['constructor','prototype'].includes(k)))return frozen(Object.fromEntries(keys.map(k=>[k,immutableResult(v[k],level+1)])))}stop('INVALID_EVIDENCE')}
 const recipeName=s=>typeof s==='string'&&/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(s)&&!['constructor','prototype'].includes(s)
+// A one-request authenticated loopback socket reuses the existing Rust daemon.
+// No additional listening process, child, arbitrary endpoint or browser domain.
+function localRequest(session,args){
+ const i=session.indexOf('.');if(i<1)stop('IPC_ERROR')
+ const port=Number(session.slice(0,i)),payload=Buffer.from(JSON.stringify([session.slice(i+1),args])+'\n')
+ if(payload.length>16384)stop('INVALID_INPUT')
+ return new Promise((resolve,reject)=>{
+  const socket=createConnection({host:'127.0.0.1',port}),parts=[];let total=0,settled=false
+  const finish=(code,value)=>{if(settled)return;settled=true;clearTimeout(timer);socket.destroy();if(code)reject(new EvidenceError(code));else resolve(value)}
+  const timer=setTimeout(()=>finish('TIMEOUT'),6500)
+  socket.once('connect',()=>socket.write(payload))
+  socket.on('data',b=>{if(settled)return;total+=b.length;if(total>8192){finish('INVALID_EVIDENCE');return}parts.push(b)})
+  socket.once('error',()=>finish('IPC_ERROR'))
+  socket.once('end',()=>{if(total===0){finish('TIMEOUT');return}const raw=Buffer.concat(parts,total);if(raw.at(-1)!==10||raw.indexOf(10)!==raw.length-1){finish('INVALID_EVIDENCE');return}
+    try{finish(null,new TextDecoder('utf-8',{fatal:true}).decode(raw))}catch{finish('INVALID_EVIDENCE')}
+  })
+  socket.once('close',()=>{if(!settled)finish('IPC_ERROR')})
+ })
+}
 export async function openEvidenceReader(options){
  if(!obj(options)||!Array.isArray(options.runs)||options.runs.length<1||options.runs.length>4||!options.runs.every(x=>Number.isSafeInteger(x)&&x>0)||new Set(options.runs).size!==options.runs.length)stop('INVALID_CONFIG')
  if(options.allowProjectedValues!==undefined&&typeof options.allowProjectedValues!=='boolean')stop('INVALID_CONFIG');const allowValues=options.allowProjectedValues===true
+ const transport=options.transport??'ipc';if(!['ipc','cli'].includes(transport))stop('INVALID_CONFIG')
  const programs=new Map();if(options.programs!==undefined){if(!obj(options.programs)||Object.keys(options.programs).length>8)stop('INVALID_CONFIG');for(const [name,recipe] of Object.entries(options.programs)){if(!recipeName(name)||!obj(recipe)||!Array.isArray(recipe.let)||!Object.hasOwn(recipe,'return'))stop('INVALID_CONFIG');const text=JSON.stringify(recipe);if(Buffer.byteLength(text)>8192)stop('INVALID_CONFIG');programs.set(name,text)}}
  const granted=new Set(options.runs),input=options.executable;if(typeof input!=='string'||!isAbsolute(input)||input.startsWith('\\\\')||input.startsWith('//')||typeof options.sha256!=='string'||!/^[a-f0-9]{64}$/.test(options.sha256))stop('INVALID_CONFIG')
  let token=options.session;if(typeof token!=='string'||!/^\d{1,5}\.[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(token)||Number(token.split('.')[0])<1||Number(token.split('.')[0])>65535)stop('INVALID_CONFIG')
  let exe;try{const st=await lstat(input);if(!st.isFile()||st.size>64*1024*1024||st.size===0)stop('INVALID_BINARY');exe=await realpath(input);const hash=createHash('sha256');for await(const chunk of createReadStream(exe))hash.update(chunk);if(hash.digest('hex')!==options.sha256)stop('BINARY_MISMATCH')}catch(e){if(e instanceof EvidenceError)throw e;stop('INVALID_BINARY')}
  let closed=false,inFlight=0
  async function call(args,assertReport=false){
-  let code=0,raw='';try{const r=await fileExec(exe,args,{encoding:'utf8',windowsHide:true,timeout:6500,maxBuffer:8192,env:{SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,TRACEGLINT_SESSION:token}});raw=r.stdout}
-  catch(e){if(typeof e.code!=='number'||e.killed)stop('EXECUTION_FAILED');code=e.code;raw=e.stdout??''}
+  let code=0,raw=''
+  if(transport==='ipc')raw=await localRequest(token,args)
+  else{try{const r=await fileExec(exe,args,{encoding:'utf8',windowsHide:true,timeout:6500,maxBuffer:8192,env:{SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,TRACEGLINT_SESSION:token}});raw=r.stdout}
+    catch(e){if(typeof e.code!=='number'||e.killed)stop('EXECUTION_FAILED');code=e.code;raw=e.stdout??''}}
   const out=json(raw);if(out?.error)stop(errors.has(out.error.code)?out.error.code:'CLI_ERROR')
-  if(!['ok','partial'].includes(out?.status))stop('INVALID_EVIDENCE');if(!(assertReport&&code===1&&out.verdict==='fail')&&(![0,5].includes(code)||(code===5)!==(out.status==='partial')))stop('INVALID_EVIDENCE');return out
+  if(!['ok','partial'].includes(out?.status))stop('INVALID_EVIDENCE')
+  if(transport==='cli'&&!(assertReport&&code===1&&out.verdict==='fail')&&(![0,5].includes(code)||(code===5)!==(out.status==='partial')))stop('INVALID_EVIDENCE')
+  if(!assertReport&&out.verdict==='fail'||out.verdict==='unknown'&&out.status!=='partial')stop('INVALID_EVIDENCE')
+  return out
  }
  const guard=async(ids,fn)=>{if(closed)stop('CLOSED');if(ids.some(id=>!granted.has(id)))stop('RUN_NOT_GRANTED');if(inFlight>=4)stop('READER_BUSY');inFlight++;try{return await fn()}finally{inFlight--}}
  const snapshot=async id=>{const r=summary(await call(['export',String(id)]));if(r.run!==id)stop('INVALID_EVIDENCE');return r}
  return frozen({
   summary:id=>guard([id],()=>snapshot(id)),
-  runProgram:(id,name)=>guard([id],async()=>{if(!programs.has(name))stop('PROGRAM_NOT_GRANTED');await snapshot(id);const v=await call(['program',String(id),programs.get(name)],true);
+  runProgram:(id,name)=>guard([id],async()=>{if(!programs.has(name))stop('PROGRAM_NOT_GRANTED');
+    // Unlike generic plan, the native program endpoint atomically requires this run to be sealed.
+    // A separate export would create a redundant round-trip and a possible intervening eviction.
+    let v;try{v=await call(['program',String(id),programs.get(name)],true)}catch(e){if(e instanceof EvidenceError&&e.code==='SEAL_FIRST')stop('CONTROL_BUSY');throw e}
     if(v.schema!=='traceglint.frozen-program.v1'||v.run!==id||!Array.isArray(v.assertions)||v.assertions.length>4||![null,'pass','fail','unknown'].includes(v.verdict)||!Object.hasOwn(v,'result')||!Number.isSafeInteger(v.unavailableReturnedFields)||v.unavailableReturnedFields<0)stop('INVALID_EVIDENCE');
     if(v.assertions.some(c=>!obj(c)||!recipeName(c.name)||!['pass','fail','unknown'].includes(c.verdict)))stop('INVALID_EVIDENCE');return frozen({run:id,program:name,status:v.status,verdict:v.verdict,assertions:immutableResult(v.assertions),result:immutableResult(v.result),unavailableReturnedFields:v.unavailableReturnedFields})}),
   projectedResponse:id=>guard([id],async()=>{if(!allowValues)stop('VALUES_NOT_GRANTED');const s=await snapshot(id);if(!s.scope.extended?.responseValueRequested)stop('NOT_CAPTURED');const x=await call(['projected-response',String(id)]);if(x.schema!=='traceglint.projected-response.v1'||x.run!==id||typeof x.observed!=='boolean'||(!x.observed&&x.projection!==null)||x.status==='ok'&&(!x.observed||x.projection?.complete!==true||s.status!=='ok'))stop('INVALID_EVIDENCE');return frozen({run:id,status:x.status,observed:x.observed,projection:x.observed?valueProjection(x.projection):null,coverage:s.coverage,businessVerdict:'unknown'})}),

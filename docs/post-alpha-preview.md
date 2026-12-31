@@ -8,6 +8,8 @@ v0.1.0-alpha on GitHub is unchanged. These changes are in development, not an np
 
 [Compose frozen evidence and wait for new observations](agent-recipes.md) with bounded programs, typed references and tri-state assertions.
 
+[Compare independent save/persistence workflows and local SDK transports](task-comparison.md) against pinned Chrome DevTools MCP on a deterministic fixture. The SDK now defaults to the existing daemon's authenticated IPC rather than spawning the CLI for each read.
+
 | Surface | Ready to try locally | Deliberate boundary |
 |---|---|---|
 | Rust scope comparisons | Compare now refuses a direct-worker capture vs a two-level one, transport-only vs an application ledger, or two different ledger operations. The comparison stamps `traceglint.bound-scope.v2`. | Alpha lacks this contract; results from its compare command do **not** establish compatibility on these axes. The SDK refuses to compare with that binary. |
