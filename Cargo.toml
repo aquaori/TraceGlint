@@ -11,7 +11,7 @@ description = "Programmable browser DevTools for AI agents"
 # Already in the locked WebSocket stack; decodes a bounded, explicitly selected binary JSON frame.
 data-encoding = "=2.12.0"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 tungstenite = "0.30"
 uuid = { version = "1", features = ["v4"] }
 url = "2"

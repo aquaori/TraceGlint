@@ -1,0 +1,348 @@
+//! Large-scene CPU projection. Never imports trace rows, all sampled stacks or file paths into RAM.
+//! A first pass bounds profile node dictionaries and builds per-chunk clocks; a second retains
+//! only samples in the requested window and the earliest succeeding endpoint.
+use crate::{INPUT, Result, artifacts::LIMIT, large_input, trace::FORMAT};
+use serde::{
+    Deserialize, Deserializer,
+    de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor},
+};
+use serde_json::{Value, json, value::RawValue};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt,
+    fs::File,
+};
+const ROWS: usize = 8_000_000;
+const MAX_CHUNKS: usize = 65536;
+const MAX_NODES: usize = 131072;
+const MAX_POINTS: usize = 262144;
+fn safe(s: &str, n: usize) -> bool {
+    !s.is_empty()
+        && s.len() <= n
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._$-".contains(&b))
+}
+fn tick(v: f64) -> Option<u64> {
+    (v.is_finite() && (0.0..=(1u64 << 53) as f64).contains(&v)).then(|| v.round() as u64)
+}
+#[derive(Deserialize)]
+struct Row {
+    pid: Option<u32>,
+    tid: Option<u32>,
+    ts: Option<f64>,
+    ph: Option<String>,
+    name: Option<String>,
+    id: Option<Value>,
+    args: Option<Box<RawValue>>,
+}
+#[derive(Default, Deserialize)]
+struct Frame {
+    #[serde(default, rename = "functionName")]
+    name: String,
+}
+#[derive(Deserialize)]
+struct Node {
+    id: u32,
+    #[serde(default)]
+    parent: u32,
+    #[serde(default, rename = "callFrame")]
+    frame: Frame,
+}
+#[derive(Default, Deserialize)]
+struct Cpu {
+    #[serde(default)]
+    nodes: Vec<Node>,
+    #[serde(default)]
+    samples: Vec<u32>,
+}
+#[derive(Default, Deserialize)]
+struct Data {
+    #[serde(rename = "startTime")]
+    start: Option<f64>,
+    #[serde(rename = "cpuProfile")]
+    cpu: Option<Cpu>,
+    #[serde(default, rename = "timeDeltas")]
+    deltas: Vec<i64>,
+}
+#[derive(Deserialize)]
+struct Args {
+    data: Data,
+}
+impl Row {
+    fn key(&self) -> Option<(u32, &str)> {
+        if self.ph.as_deref() != Some("P")
+            || !matches!(self.name.as_deref(), Some("Profile" | "ProfileChunk"))
+        {
+            return None;
+        }
+        let s = self.id.as_ref()?.as_str()?;
+        safe(s, 32).then_some((self.pid?, s))
+    }
+    fn data(&self) -> Result<Data> {
+        let raw = self.args.as_ref().ok_or(FORMAT)?;
+        serde_json::from_str::<Args>(raw.get())
+            .map(|d| d.data)
+            .map_err(|_| FORMAT)
+    }
+}
+struct Events<'a, F>(&'a mut F);
+struct Root<'a, F>(&'a mut F);
+impl<'de, F: FnMut(Row, usize) -> Result<()>> DeserializeSeed<'de> for Events<'_, F> {
+    type Value = ();
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> std::result::Result<(), D::Error> {
+        d.deserialize_seq(self)
+    }
+}
+impl<'de, F: FnMut(Row, usize) -> Result<()>> Visitor<'de> for Events<'_, F> {
+    type Value = ();
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("events")
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> std::result::Result<(), A::Error> {
+        let mut i = 0;
+        while let Some(row) = a.next_element::<Row>()? {
+            i += 1;
+            if i > ROWS {
+                return Err(de::Error::custom("ARTIFACT_LIMIT"));
+            }
+            (self.0)(row, i).map_err(|e| de::Error::custom(e.0))?
+        }
+        Ok(())
+    }
+}
+impl<'de, F: FnMut(Row, usize) -> Result<()>> Visitor<'de> for Root<'_, F> {
+    type Value = ();
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("trace")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> std::result::Result<(), A::Error> {
+        let mut seen = false;
+        while let Some(k) = a.next_key::<String>()? {
+            if k == "traceEvents" {
+                if seen {
+                    return Err(de::Error::duplicate_field("traceEvents"));
+                }
+                seen = true;
+                a.next_value_seed(Events(self.0))?
+            } else {
+                a.next_value::<IgnoredAny>()?;
+            }
+        }
+        if !seen {
+            return Err(de::Error::missing_field("traceEvents"));
+        }
+        Ok(())
+    }
+}
+fn rows(f: &mut File, mut fun: impl FnMut(Row, usize) -> Result<()>) -> Result<()> {
+    large_input::rewind(f)?;
+    let mut d = serde_json::Deserializer::from_reader(large_input::reader(f));
+    d.deserialize_map(Root(&mut fun))
+        .map_err(large_input::error)?;
+    d.end().map_err(large_input::error)
+}
+pub fn list(path: &str) -> Result<Value> {
+    let (mut file, bytes) = large_input::open(path)?;
+    let mut all = BTreeMap::<(u32, String), (Option<u32>, u64, u64)>::new();
+    rows(&mut file, |r, _| {
+        if let Some((p, id)) = r.key() {
+            let key = (p, id.to_owned());
+            if !all.contains_key(&key) && all.len() >= 128 {
+                return Err(LIMIT);
+            }
+            let e = all.entry(key).or_default();
+            if r.name.as_deref() == Some("Profile") {
+                e.0 = r.tid;
+                e.1 += 1
+            } else {
+                e.2 += 1
+            }
+        }
+        Ok(())
+    })?;
+    let complete = all.values().all(|v| v.0.is_some() && v.1 == 1 && v.2 > 0);
+    Ok(
+        json!({"status":if complete&&!all.is_empty(){"ok"}else{"partial"},"fileBytes":bytes,"profileCount":all.len(),"listed":all.iter().take(32).map(|((p,id),(t,n,c))|json!({"pid":p,"recordedThread":t,"profile":id,"starts":n,"chunks":c})).collect::<Vec<_>>(),"truncated":all.len()>32,"scope":"Profile identifiers originate in this file, not a browser connection."}),
+    )
+}
+pub fn window(
+    path: &str,
+    pid: u32,
+    tid: u32,
+    id: &str,
+    lo: u64,
+    hi: u64,
+    symbol: &str,
+) -> Result<Value> {
+    if !safe(id, 32) || !safe(symbol, 64) || hi <= lo || hi - lo > 120_000_000 {
+        return Err(INPUT);
+    }
+    let (mut f, bytes) = large_input::open(path)?;
+    let before = f
+        .metadata()
+        .map_err(|_| FORMAT)?
+        .modified()
+        .map_err(|_| FORMAT)?;
+    let mut origin = None;
+    let mut owner = None;
+    let mut gap = false;
+    let mut chunks = Vec::new();
+    let mut nodes = HashMap::<u32, (u32, bool)>::new();
+    let mut all_samples = 0u64;
+    let mut negative = 0u64;
+    rows(&mut f, |r, ord| {
+        if r.key() != Some((pid, id)) {
+            return Ok(());
+        }
+        let d = r.data()?;
+        if r.name.as_deref() == Some("Profile") {
+            if origin.is_some() {
+                gap = true
+            }
+            origin = d.start.and_then(tick);
+            owner = r.tid;
+            return Ok(());
+        }
+        let Some(stamp) = r.ts.and_then(tick) else {
+            gap = true;
+            return Ok(());
+        };
+        if chunks.len() >= MAX_CHUNKS {
+            return Err(LIMIT);
+        }
+        let cpu = d.cpu.unwrap_or_default();
+        for n in cpu.nodes {
+            if nodes.len() >= MAX_NODES {
+                return Err(LIMIT);
+            }
+            if n.id == 0
+                || nodes
+                    .insert(n.id, (n.parent, n.frame.name == symbol))
+                    .is_some()
+            {
+                gap = true
+            }
+        }
+        if cpu.samples.len() != d.deltas.len() {
+            gap = true;
+            return Ok(());
+        }
+        all_samples = all_samples
+            .checked_add(cpu.samples.len() as u64)
+            .ok_or(LIMIT)?;
+        if all_samples > 32_000_000 {
+            return Err(LIMIT);
+        }
+        let mut delta = 0i64;
+        for v in d.deltas {
+            if v < 0 {
+                negative += 1
+            }
+            delta = delta.checked_add(v).ok_or(FORMAT)?
+        }
+        chunks.push((stamp, ord, delta));
+        Ok(())
+    })?;
+    let unknown = |why: &str| json!({"status":"partial","reason":why,"profile":id,"pid":pid,"tid":tid,"fileBytes":bytes,"symbolSelfEstimatedUs":null,"symbolInclusiveEstimatedUs":null,"weightedIntervalUs":null});
+    let Some(start) = origin else {
+        return Ok(unknown("missing usable profile start"));
+    };
+    if owner != Some(tid) {
+        return Ok(unknown(
+            "profile not bound to the requested recorded thread",
+        ));
+    }
+    if gap {
+        return Ok(unknown(
+            "duplicate/invalid profile header, node or chunk; clock not reliable",
+        ));
+    }
+    chunks.sort_unstable_by_key(|(s, o, _)| (*s, *o));
+    let mut times = HashMap::new();
+    let mut clk = start;
+    for (i, (_, ord, delta)) in chunks.iter().enumerate() {
+        times.insert(*ord, (clk, i));
+        clk = clk.checked_add_signed(*delta).ok_or(FORMAT)?
+    }
+    let mut points = Vec::<(u64, usize, usize, u32)>::new();
+    let mut later = None;
+    rows(&mut f, |r, ord| {
+        let Some(&(mut clk, rank)) = times.get(&ord) else {
+            return Ok(());
+        };
+        let d = r.data()?;
+        let cpu = d.cpu.unwrap_or_default();
+        for (j, (&leaf, &delta)) in cpu.samples.iter().zip(&d.deltas).enumerate() {
+            clk = clk.checked_add_signed(delta).ok_or(FORMAT)?;
+            if clk < start {
+                gap = true;
+                continue;
+            }
+            if clk <= lo {
+                continue;
+            }
+            let x = (clk, rank, j, leaf);
+            if clk <= hi {
+                if points.len() >= MAX_POINTS {
+                    return Err(LIMIT);
+                }
+                points.push(x)
+            } else if later.is_none_or(|t| x < t) {
+                later = Some(x)
+            }
+        }
+        Ok(())
+    })?;
+    if let Some(x) = later {
+        points.push(x)
+    }
+    points.sort_unstable();
+    let mut boundary = lo.max(start);
+    let mut total = 0;
+    let mut self_us = 0;
+    let mut inclusive = 0;
+    let mut count = 0u64;
+    let mut bins = BTreeMap::<u32, u64>::new();
+    for (end, _, _, leaf) in points {
+        let d = end.min(hi).saturating_sub(boundary);
+        boundary = boundary.max(end);
+        if d == 0 {
+            continue;
+        }
+        total += d;
+        count += 1;
+        *bins.entry(leaf).or_default() += d;
+        let (mut cur, mut hit, mut steps) = (leaf, false, 0);
+        while cur != 0 && steps < 256 {
+            let Some(&(parent, matches)) = nodes.get(&cur) else {
+                gap = true;
+                break;
+            };
+            if matches {
+                hit = true;
+                if cur == leaf {
+                    self_us += d
+                }
+            }
+            cur = parent;
+            steps += 1
+        }
+        if cur != 0 || leaf == 0 {
+            gap = true
+        }
+        if hit {
+            inclusive += d
+        }
+    }
+    let mut hot = bins.into_iter().collect::<Vec<_>>();
+    hot.sort_unstable_by_key(|(node, cost)| (std::cmp::Reverse(*cost), *node));
+    let hot=hot.into_iter().take(8).map(|(leaf,cost)|{let mut path=Vec::new();let mut cur=leaf;while cur!=0&&path.len()<16{path.push(cur);let Some(n)=nodes.get(&cur)else{break};cur=n.0}json!({"leafNode":leaf,"weightedUs":cost,"leafToRootNodeIds":path,"pathIncomplete":cur!=0})}).collect::<Vec<_>>();
+    let meta = f.metadata().map_err(|_| FORMAT)?;
+    if meta.len() != bytes || meta.modified().map_err(|_| FORMAT)? != before {
+        return Err(FORMAT);
+    }
+    let usable = !gap && count > 0;
+    Ok(
+        json!({"schema":"traceglint.streaming-cpu-window.v1","status":if usable{"ok"}else{"partial"},"fileBytes":bytes,"pid":pid,"tid":tid,"profile":id,"fromUs":lo,"toUs":hi,"clockOriginUs":start,"chunks":chunks.len(),"profileNodes":nodes.len(),"allProfileSamples":all_samples,"weightedSamplesInWindow":count,"negativeDeltas":negative,"weightedIntervalUs":(count>0).then_some(total),"symbol":symbol,"symbolSelfEstimatedUs":usable.then_some(self_us),"symbolInclusiveEstimatedUs":usable.then_some(inclusive),"hottestSampledStacks":hot,"meaning":"Sample-weighted interval estimate, not instrumented wall time. Stack IDs are local to this profile; only the requested exact symbol is matched. Unknown stack/clock prevents a symbol cost claim."}),
+    )
+}

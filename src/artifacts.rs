@@ -28,7 +28,7 @@ pub const FILE: Error = Error(
 );
 pub const LIMIT: Error = Error(
     "ARTIFACT_LIMIT",
-    "Artifact exceeds this version's bounded analysis/recording budget; use a shorter isolated sample.",
+    "Artifact exceeds the selected budget. For large offline files try trace-scan, trace-slice or heap-census (512 MiB cap); retained/call-tree and live recording limits are separate.",
 );
 const CAP: usize = 32 << 20;
 struct Spool {
@@ -207,6 +207,39 @@ fn chrome() -> Result<(PrivateChrome, Browser, (u16, Uuid))> {
         thread::sleep(Duration::from_millis(40));
     }
     Err(TIMEOUT)
+}
+/// Framed, explicit handoff from the application-owned Playwright performance session.
+pub fn store_existing_trace(out: &str) -> Result<Value> {
+    use std::io::Read;
+    let mut d = guard::Recorder::external_trace(out)?;
+    let mut input = std::io::stdin().lock();
+    let mut m = [0; 8];
+    input.read_exact(&mut m).map_err(|_| FILE)?;
+    if &m != b"TGTRACE1" {
+        return Err(FILE);
+    }
+    let mut buf = vec![0; 65536];
+    loop {
+        let mut n = [0; 4];
+        input.read_exact(&mut n).map_err(|_| FILE)?;
+        let n = u32::from_le_bytes(n) as usize;
+        if n == 0 {
+            let mut extra = [0; 1];
+            if input.read(&mut extra).map_err(|_| FILE)? != 0 {
+                return Err(FILE);
+            };
+            break;
+        }
+        if n > buf.len() {
+            return Err(LIMIT);
+        }
+        input.read_exact(&mut buf[..n]).map_err(|_| FILE)?;
+        d.push(&buf[..n])?;
+    }
+    let bytes = d.publish()?;
+    Ok(
+        json!({"status":"ok","kind":"chrome-trace-json","bytes":bytes,"scope":"explicit local framed input; browser identity and capture scope are verified separately by the owner-side recorder","parsedBeforePublish":true}),
+    )
 }
 pub fn record_trace(raw: &str, secs: u64, out: &str) -> Result<Value> {
     let url = local(raw)?;

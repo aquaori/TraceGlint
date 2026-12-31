@@ -41,6 +41,27 @@ function countPlan(q){
   steps.push({where:[w.field,w.op,w.value]})
  }steps.push('count');return {source:q.source,steps}
 }
+function aggregatePlan(q){
+ if(!obj(q)||Object.keys(q).some(k=>!['source','where','window','group','summarize'].includes(k))||Number(Object.hasOwn(q,'group'))+Number(Object.hasOwn(q,'summarize'))!==1)stop('INVALID_PLAN')
+ const checked=countPlan({source:q.source,...(q.where===undefined?{}:{where:q.where})});checked.steps.pop()
+ if(q.window!==undefined){const w=q.window;if(!Array.isArray(w)||w.length!==2||w.some(v=>!Number.isSafeInteger(v)||v<0||v>300000)||w[0]>=w[1])stop('INVALID_PLAN');checked.steps.push({window:[...w]})}
+ if(q.group!==undefined){const permitted=q.source==='network.requests'?['statusClass','outcome','method']:['level'];if(!permitted.includes(q.group))stop('INVALID_PLAN');checked.steps.push({group:q.group})}
+ else if(q.source==='network.requests'&&['bytes','durationMs'].includes(q.summarize))checked.steps.push({summarize:q.summarize})
+ else stop('INVALID_PLAN')
+ return checked
+}
+function aggregateResult(q,x,s){
+ if(x.run!==s.run||x.source!==q.source||x.state!==s.state||!Array.isArray(x.rows)||x.truncated!==false||x.offset!==0||x.returned!==x.rows.length||x.viewRows!==x.rows.length)stop('INVALID_EVIDENCE')
+ const unknown=int(x.unknown),matched=int(x.matched),base={run:s.run,source:q.source,matched,unknown,status:s.status==='ok'&&x.status==='ok'&&!unknown?'ok':'partial',coverage:s.coverage,businessVerdict:'unknown'}
+ if(q.group!==undefined){const labelsFor=q.group==='statusClass'?['1xx','2xx','3xx','4xx','5xx']:labels[q.group],allowed=new Set([...labelsFor,'unknown','other']);let total=0,last=''
+  const buckets=x.rows.map(r=>{if(!obj(r)||!allowed.has(r.bucket)||r.bucket<=last)stop('INVALID_EVIDENCE');last=r.bucket;const count=int(r.count,true);total+=count;return frozen({bucket:r.bucket,count})})
+  if(total!==matched)stop('INVALID_EVIDENCE');return frozen({...base,kind:'group',field:q.group,buckets:frozen(buckets)})
+ }
+ const r=x.rows[0];if(x.rows.length!==1||!obj(r)||r.field!==q.summarize)stop('INVALID_EVIDENCE')
+ const observed=int(r.observed),missing=int(r.missing);if(observed+missing!==matched||unknown<missing)stop('INVALID_EVIDENCE')
+ if(observed===0?!(r.min===null&&r.max===null&&r.mean===null):![r.min,r.mean,r.max].every(n=>Number.isFinite(n)&&n>=0)||r.min>r.mean||r.mean>r.max)stop('INVALID_EVIDENCE')
+ return frozen({...base,kind:'statistics',field:r.field,observed,missing,min:r.min,max:r.max,mean:r.mean})
+}
 const errors=new Set(['CONTROL_BUSY','NOT_CAPTURED','STALE_REF','EVICTED','INCOMPARABLE_SCOPE','DISCONNECTED','IPC_ERROR','TIMEOUT','CAPTURE_GAP','PERMISSION_DENIED','INPUT_ERROR','TYPE_ERROR','EVIDENCE_GAP','OUTPUT_LIMIT'])
 export async function openEvidenceReader(options){
  if(!obj(options)||!Array.isArray(options.runs)||options.runs.length<1||options.runs.length>4||!options.runs.every(x=>Number.isSafeInteger(x)&&x>0)||new Set(options.runs).size!==options.runs.length)stop('INVALID_CONFIG')
@@ -63,6 +84,7 @@ export async function openEvidenceReader(options){
   projectedConsole:id=>guard([id],async()=>{if(!allowValues)stop('VALUES_NOT_GRANTED');const s=await snapshot(id);if(!s.scope.extended?.consoleValueRequested)stop('NOT_CAPTURED');const x=await call(['projected-console',String(id)]);if(x.schema!=='traceglint.projected-console.v1'||x.run!==id||!Array.isArray(x.entries)||x.entries.length>3||int(x.matched)<x.entries.length||x.status==='ok'&&(s.status!=='ok'||!x.entries.length||x.matched!==x.entries.length))stop('INVALID_EVIDENCE');const entries=x.entries.map(e=>{if(!obj(e)||x.status==='ok'&&e.projection?.complete!==true||!['log','info','warning','error','debug'].includes(e.level))stop('INVALID_EVIDENCE');return frozen({seq:int(e.seq,true),level:e.level,projection:valueProjection(e.projection)})});return frozen({run:id,status:x.status,matched:x.matched,entries:frozen(entries),coverage:s.coverage,businessVerdict:'unknown'})}),
   count:(id,q)=>guard([id],async()=>{const plan=countPlan(q),sealed=await snapshot(id);const data=await call(['plan',String(id),JSON.stringify(plan)]);if(data.run!==id||data.source!==plan.source||data.state!==sealed.state||!Array.isArray(data.rows)||data.rows.length!==1)stop('INVALID_EVIDENCE')
    const observed=int(data.rows[0].count),unknown=int(data.unknown);return frozen({run:id,source:plan.source,observed,unknownPredicateRows:unknown,status:sealed.status==='ok'&&data.status==='ok'&&!unknown?'ok':'partial',coverage:sealed.coverage,businessVerdict:'unknown'})}),
+  aggregate:(id,q)=>guard([id],async()=>{const plan=aggregatePlan(q),sealed=await snapshot(id);if(!sealed.scope.extended)stop('UNSUPPORTED_AGGREGATES');return aggregateResult({source:plan.source,...plan.steps.at(-1)},await call(['plan',String(id),JSON.stringify(plan)]),sealed)}),
   compare:(before,after)=>guard([before,after],async()=>{const x=await call(['compare',String(before),String(after)]);if(!['traceglint.bound-scope.v2','traceglint.bound-scope.v3','traceglint.bound-scope.v4'].includes(x.comparisonContract))stop('UNSUPPORTED_COMPARISON_CONTRACT')
    if(x.schema!=='traceglint.compare.v1')stop('INVALID_EVIDENCE');const a=summary(x.before),b=summary(x.after);if(a.run!==before||b.run!==after||!a.scope.extended||!b.scope.extended||x.status!==(a.status==='ok'&&b.status==='ok'?'ok':'partial'))stop('INVALID_EVIDENCE')
    if(a.scope.extended.responseMatchRequested!==b.scope.extended.responseMatchRequested||a.scope.extended.responseValueRequested!==b.scope.extended.responseValueRequested||a.scope.extended.consoleValueRequested!==b.scope.extended.consoleValueRequested||a.scope.extended.responseMatchRequested!==(x.comparisonContract==='traceglint.bound-scope.v3')||(a.scope.extended.responseValueRequested||a.scope.extended.consoleValueRequested)!==(x.comparisonContract==='traceglint.bound-scope.v4'))stop('INVALID_EVIDENCE')

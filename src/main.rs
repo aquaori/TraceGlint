@@ -30,6 +30,11 @@ query <run> 'network.requests | where status >= 400 | sort durationMs desc | tak
 query <run> 'console.events | where level == \"error\" | count'
 query <run> 'network.requests | where method == \"PUT\" | expect status == 200'
 export <sealed-run> | compare <sealed-run> <sealed-run> (redacted aggregate JSON; no file write)\ninspect <ref> [offset] | plan <run> <JSON> | batch <run> <JSON-array>
+trace-scan <local.trace.json> | trace-slice <local.trace.json> <pid> <tid> <from-us> <to-us> (streaming timeline, up to 512 MiB)
+trace-profiles <local.trace.json> | trace-cpu <local.trace.json> <pid> <tid> <profile-id> <from-us> <to-us> --symbol <name>
+heap-census <local.heapsnapshot> --class <constructor> (streamed counts and shallow bytes, not retained sizes)
+heap-class-cut <local.heapsnapshot> --class <constructor> --memory-mib <16..384> (rooted reachability with/without the whole class)
+trace-store-stdin <new.trace.json> --local-raw (framed input from opt-in Playwright performance recorder; never attach or navigate)
 trace-record <loopback-url> <1..10 seconds> <new.trace.json> --local-raw (new clean browser)
 trace-index <trace.json> | trace-window <trace.json> <pid> <tid> <fromUs> <toUs> [--symbol name]
 heap-record <own-lease> <new.heapsnapshot> --local-raw [--gc] | heap-inspect <snapshot> --class Name
@@ -305,6 +310,37 @@ fn cli() -> Result<Value> {
             &rest.iter().map(|p| p.to_string()).collect::<Vec<_>>(),
             name,
         ),
+        ["trace-scan", path] => traceglint::large_trace::inspect(path, None),
+        ["trace-slice", path, p, t, a, b] => traceglint::large_trace::inspect(
+            path,
+            Some((
+                p.parse().map_err(|_| INPUT)?,
+                t.parse().map_err(|_| INPUT)?,
+                a.parse().map_err(|_| INPUT)?,
+                b.parse().map_err(|_| INPUT)?,
+            )),
+        ),
+        [
+            "heap-class-cut",
+            path,
+            "--class",
+            name,
+            "--memory-mib",
+            budget,
+        ] => traceglint::large_heap::group(path, name, budget.parse().map_err(|_| INPUT)?),
+        ["trace-profiles", path] => traceglint::trace_cpu_stream::list(path),
+        ["trace-cpu", path, p, t, id, a, b, "--symbol", symbol] => {
+            traceglint::trace_cpu_stream::window(
+                path,
+                p.parse().map_err(|_| INPUT)?,
+                t.parse().map_err(|_| INPUT)?,
+                id,
+                a.parse().map_err(|_| INPUT)?,
+                b.parse().map_err(|_| INPUT)?,
+                symbol,
+            )
+        }
+        ["heap-census", path, "--class", name] => traceglint::large_heap::census(path, name),
         ["trace-index", path] => traceglint::trace::index(path),
         ["trace-window", path, pid, tid, lo, hi]
         | ["trace-window", path, pid, tid, lo, hi, "--symbol", _] => traceglint::trace::window(
@@ -315,6 +351,9 @@ fn cli() -> Result<Value> {
             hi.parse().map_err(|_| INPUT)?,
             args.get(7).map(String::as_str),
         ),
+        ["trace-store-stdin", out, "--local-raw"] => {
+            traceglint::artifacts::store_existing_trace(out)
+        }
         ["trace-record", raw, secs, out, "--local-raw"] => {
             traceglint::artifacts::record_trace(raw, secs.parse().map_err(|_| INPUT)?, out)
         }

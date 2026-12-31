@@ -1,0 +1,116 @@
+//! Large local JSON artifacts only. Lexical admission bounds individual tokens and nested
+//! records before serde can allocate them. Flat top-level tables may be hundreds of MB.
+use crate::{
+    Result,
+    artifacts::{FILE, LIMIT},
+    trace::FORMAT,
+};
+use std::{
+    fs::{File, OpenOptions},
+    io::{self, BufReader, Read, Seek, SeekFrom},
+};
+pub const BYTES: u64 = 512 * 1024 * 1024;
+pub fn open(path: &str) -> Result<(File, u64)> {
+    if path.starts_with(r"\\") || path.starts_with("//") {
+        return Err(FILE);
+    }
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        opts.share_mode(1);
+    }
+    let f = opts.open(path).map_err(|_| FILE)?;
+    let m = f.metadata().map_err(|_| FILE)?;
+    if !m.is_file() {
+        return Err(FILE);
+    }
+    if m.len() > BYTES {
+        return Err(LIMIT);
+    }
+    Ok((f, m.len()))
+}
+pub fn rewind(f: &mut File) -> Result<()> {
+    f.seek(SeekFrom::Start(0)).map_err(|_| FILE)?;
+    Ok(())
+}
+pub fn error(e: serde_json::Error) -> crate::Error {
+    if e.to_string().contains("ARTIFACT_LIMIT") {
+        LIMIT
+    } else {
+        FORMAT
+    }
+}
+pub struct Lex<R> {
+    src: R,
+    quoted: bool,
+    esc: bool,
+    token: usize,
+    depth: usize,
+    nested: Option<(usize, u64)>,
+    pos: u64,
+}
+pub fn reader(f: &mut File) -> BufReader<Lex<&mut File>> {
+    BufReader::with_capacity(
+        65536,
+        Lex {
+            src: f,
+            quoted: false,
+            esc: false,
+            token: 0,
+            depth: 0,
+            nested: None,
+            pos: 0,
+        },
+    )
+}
+impl<R: Read> Read for Lex<R> {
+    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+        let n = self.src.read(b)?;
+        let limit = || io::Error::new(io::ErrorKind::InvalidData, "ARTIFACT_LIMIT");
+        for &c in &b[..n] {
+            self.pos += 1;
+            if self.pos > BYTES || self.nested.is_some_and(|(_, p)| self.pos - p > 512 * 1024) {
+                return Err(limit());
+            }
+            if self.quoted {
+                self.token += 1;
+                if self.token > 256 * 1024 {
+                    return Err(limit());
+                }
+                if self.esc {
+                    self.esc = false
+                } else if c == b'\\' {
+                    self.esc = true
+                } else if c == b'"' {
+                    self.quoted = false
+                }
+                continue;
+            }
+            match c {
+                b'"' => {
+                    self.quoted = true;
+                    self.token = 0
+                }
+                b'{' | b'[' => {
+                    self.depth += 1;
+                    if self.depth > 96 {
+                        return Err(limit());
+                    }
+                    if c == b'{' && self.depth > 1 && self.nested.is_none() {
+                        self.nested = Some((self.depth, self.pos))
+                    }
+                }
+                b'}' | b']' => {
+                    if self.nested.is_some_and(|(d, _)| d == self.depth) {
+                        self.nested = None
+                    }
+                    self.depth = self.depth.saturating_sub(1)
+                }
+                _ => {}
+            }
+        }
+        Ok(n)
+    }
+}

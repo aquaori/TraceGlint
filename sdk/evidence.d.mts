@@ -12,6 +12,9 @@ type TextFilter<F extends string,V extends string>={field:F;op:'=='|'!=';value:V
 export type CountPlan =
  | {source:'network.requests';where?:NumberFilter<'seq'|'epoch'|'atMs'|'status'|'wireStatus'|'durationMs'|'bytes'|'hop'> | {field:'responseMatches';op:'=='|'!=';value:boolean} | TextFilter<'outcome','finished'|'failed'|'cancelled'|'redirect'|'pending'> | TextFilter<'method','GET'|'POST'|'PUT'|'PATCH'|'DELETE'|'HEAD'|'OPTIONS'> | TextFilter<'failureKind','cancelled'|'browser-policy'|'offline'|'connection-refused'|'name-resolution'|'network-changed'|'connection-interrupted'|'timeout'|'unknown'>}
  | {source:'console.events';where?:NumberFilter<'seq'|'epoch'|'atMs'> | TextFilter<'level','log'|'info'|'warning'|'error'|'debug'|'exception'>};
+export type AggregatePlan=(Extract<CountPlan,{source:'network.requests'}>&({group:'method'|'statusClass'|'outcome';summarize?:never}|{summarize:'durationMs'|'bytes';group?:never})|Extract<CountPlan,{source:'console.events'}>&{group:'level';summarize?:never})&{window?:readonly [number,number]};
+type AggregateBase={readonly run:number;readonly source:CountPlan['source'];readonly matched:number;readonly unknown:number;readonly status:EvidenceStatus;readonly coverage:Coverage;readonly businessVerdict:'unknown'};
+export type AggregateResult=AggregateBase&({readonly kind:'group';readonly field:'statusClass'|'method'|'outcome'|'level';readonly buckets:readonly Readonly<{bucket:string;count:number}>[]}|{readonly kind:'statistics';readonly field:'bytes'|'durationMs';readonly observed:number;readonly missing:number;readonly min:number|null;readonly max:number|null;readonly mean:number|null});
 export interface ObservedCount {readonly run:number;readonly source:CountPlan['source'];readonly observed:number;readonly unknownPredicateRows:number;readonly status:EvidenceStatus;readonly coverage:Coverage;readonly businessVerdict:'unknown'}
 export type DiagnosticValue=null|boolean|number|string|readonly DiagnosticValue[]|{readonly [field:string]:DiagnosticValue};
 export interface ValueProjection {readonly value:DiagnosticValue;readonly complete:boolean;readonly issues:readonly Readonly<{path:string;reason:string}>[];readonly issueCount:number}
@@ -19,5 +22,6 @@ export interface Comparison {readonly before:Summary;readonly after:Summary;read
 export class EvidenceError extends Error {readonly code:string;constructor(code:string)}
 export function parseSealedSummary(raw:string):Summary;
 export function openEvidenceReader(options:{executable:string;sha256:string;session:string;runs:readonly number[];allowProjectedValues?:boolean}):Promise<Readonly<{
+ aggregate(run:number,plan:AggregatePlan):Promise<AggregateResult>;
  projectedConsole(run:number):Promise<Readonly<{run:number;status:EvidenceStatus;matched:number;entries:readonly Readonly<{seq:number;level:string;projection:ValueProjection}>[];coverage:Coverage;businessVerdict:'unknown'}>>; projectedResponse(run:number):Promise<Readonly<{run:number;status:EvidenceStatus;observed:boolean;projection:ValueProjection|null;coverage:Coverage;businessVerdict:'unknown'}>>; summary(run:number):Promise<Summary>; count(run:number,plan:CountPlan):Promise<ObservedCount>; compare(before:number,after:number):Promise<Comparison>; close():void;
 }>>;

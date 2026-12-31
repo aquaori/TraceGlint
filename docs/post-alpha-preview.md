@@ -2,6 +2,8 @@
 
 v0.1.0-alpha on GitHub is unchanged. These changes are in development, not an npm release, stable SDK, broad DevTools replacement, or support statement for untested operating systems.
 
+[Record an existing Playwright page](../adapters/playwright/README.md) · [Offline large Trace/Heap analysis](large-imports.md).
+
 [Walk through structured HTTP, Console and source-level diagnostics](structured-observations.md). These are three independently scoped data paths, not a generic browser session exposed to an agent.
 
 | Surface | Ready to try locally | Deliberate boundary |

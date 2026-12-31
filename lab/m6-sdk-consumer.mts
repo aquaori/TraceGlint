@@ -4,6 +4,9 @@ export async function example(opts:Parameters<typeof openEvidenceReader>[0],run:
  const reader=await openEvidenceReader(opts)
  const checked:CountPlan={source:'network.requests',where:{field:'status',op:'>=',value:400}}
  if(opts.allowProjectedValues){const log=await reader.projectedConsole(run);const selected:DiagnosticValue=log.entries[0]?.projection.value??null;void selected}
+ const g=await reader.aggregate(run,{source:'network.requests',window:[0,500],group:'statusClass'});if(g.kind==='group')g.buckets.forEach(b=>void b.count)
+ // @ts-expect-error Only network records have byte statistics.
+ if(false)await reader.aggregate(run,{source:'console.events',summarize:'bytes'})
  const res=await reader.count(run,checked);const s:EvidenceStatus=res.status
  // @ts-expect-error No general browser execution on an evidence reader.
  if(false)await reader.evaluate('1+1')
