@@ -202,6 +202,20 @@ pub fn hit_test(
     selector: &str,
     suspect: Option<&str>,
 ) -> Result<Value> {
+    hit_test_stamped(b, sid, origin, selector, suspect).map(|o| o.value)
+}
+pub(crate) struct Stamped {
+    pub value: Value,
+    pub frame: String,
+    pub loader: String,
+}
+pub(crate) fn hit_test_stamped(
+    b: &mut Browser,
+    sid: &str,
+    origin: &str,
+    selector: &str,
+    suspect: Option<&str>,
+) -> Result<Stamped> {
     if !simple(selector) || suspect.is_some_and(|s| !simple(s)) {
         return Err(INPUT);
     }
@@ -329,9 +343,11 @@ pub fn hit_test(
         return Err(STALE);
     }
     let kind = relation(&a.parents, root, want, hit_id);
-    Ok(
-        json!({"status":if kind=="unknown"{"partial"}else{"ok"},"scope":"main-document/center-point","point":{"x":x,"y":y},"targetBorderQuad":box1["model"]["border"],"hitTag":tag,"relation":kind,"suspectIsHit":suspect_id.map(|id|id==hit_id),"computed":computed,"candidateRules":rules,"truncatedRules":more,"caveat":"Matched candidates, not definite cascade winners. This point-in-time observation is not a click or business postcondition."}),
-    )
+    Ok(Stamped {
+        value: json!({"status":if kind=="unknown"{"partial"}else{"ok"},"scope":"main-document/center-point","point":{"x":x,"y":y},"targetBorderQuad":box1["model"]["border"],"hitTag":tag,"relation":kind,"suspectIsHit":suspect_id.map(|id|id==hit_id),"computed":computed,"candidateRules":rules,"truncatedRules":more,"caveat":"Matched candidates, not definite cascade winners. This point-in-time observation is not a click or business postcondition."}),
+        frame: start.0,
+        loader: start.1,
+    })
 }
 #[cfg(test)]
 mod tests {

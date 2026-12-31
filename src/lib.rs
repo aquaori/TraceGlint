@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 pub mod accessibility;
 pub mod artifacts;
+mod boundary;
 mod capture;
 pub mod casefile;
 mod cdp;

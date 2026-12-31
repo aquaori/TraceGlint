@@ -257,7 +257,7 @@ pub fn execute(
                 return Err(BUDGET);
             }
             partial |= !b.known;
-            stages.push(json!({"name":d.name,"source":b.source,"rows":b.rows.len(),"state":if b.known{"observed"}else{"partial"},"origin":"frozen-view"}));
+            stages.push(json!({"name":d.name,"source":b.source,"rows":b.rows.len(),"state":if b.known{"observed"}else{"partial"},"origin":if b.source==crate::boundary::SOURCE{"boundary-snapshot"}else{"frozen-view"}}));
             env.insert(
                 d.name,
                 Bound {

@@ -130,6 +130,7 @@ pub struct Runtime {
     storage_views: VecDeque<StorageView>,
     storage_serial: u64,
     watches: crate::watches::Watches,
+    element_snapshots: crate::boundary::Snapshots,
     view_charged: usize,
     view_limit: usize,
     run_limit: usize,
@@ -155,6 +156,7 @@ impl Runtime {
             storage_views: VecDeque::new(),
             storage_serial: 0,
             watches: Default::default(),
+            element_snapshots: Default::default(),
             view_charged: 0,
             view_limit: budget("TRACEGLINT_VIEW_BYTES", MAX_VIEW_BYTES, 8192)?,
             run_limit: budget("TRACEGLINT_RUN_BYTES", MAX_RUN_BYTES, 4096)?,
@@ -227,6 +229,43 @@ impl Runtime {
         answer["target"] = json!(target);
         answer["cleanup"] = json!(true);
         Ok(answer)
+    }
+    fn element_snapshot(
+        &mut self,
+        label: &str,
+        selector: &str,
+        suspect: Option<&str>,
+    ) -> Result<Value> {
+        if !crate::boundary::valid_label(label) {
+            return Err(INPUT);
+        }
+        if self.active.is_some() {
+            return Err(BUSY);
+        }
+        let (target, origin) = self.binding.clone().ok_or(TARGET)?;
+        let begin = Instant::now();
+        let mut answer=self.inspect_bound(|b,s,o|{
+            let stamp=crate::inspect::hit_test_stamped(b,s,o,selector,suspect)?;
+            Ok(json!({"observation":stamp.value,"privateFrame":stamp.frame,"privateLoader":stamp.loader}))
+        })?;
+        let end = Instant::now();
+        // Stamps are solely private association keys, never returned to the caller.
+        let frame = answer["privateFrame"].as_str().ok_or(SCHEMA)?.to_owned();
+        let loader = answer["privateLoader"].as_str().ok_or(SCHEMA)?.to_owned();
+        let observation = std::mem::take(&mut answer["observation"]);
+        self.element_snapshots.store(
+            &self.prefix,
+            label,
+            crate::boundary::Evidence {
+                target,
+                origin,
+                frame,
+                loader,
+                begin,
+                end,
+                observation,
+            },
+        )
     }
     fn storage_snapshot(&mut self, kind: &str, key: &str, number: bool) -> Result<Value> {
         crate::storage::valid(kind, key, number)?;
@@ -482,6 +521,12 @@ impl Runtime {
         let final_tree = self.call(Some(sid), "Page.getFrameTree", json!({}))?;
         let r = self.active.as_mut().ok_or(MISSING)?;
         arm_boundary(frame, &final_tree["frameTree"]["frame"], &origin, r)?;
+        r.initial_loader = Some(
+            final_tree["frameTree"]["frame"]["loaderId"]
+                .as_str()
+                .ok_or(SCHEMA)?
+                .to_owned(),
+        );
         r.byte_limit = self.run_limit;
         r.state = "armed";
         r.code_path = code_path.map(str::to_owned);
@@ -493,11 +538,26 @@ impl Runtime {
 
     fn finish(&mut self, reason: &'static str) -> Result<Value> {
         let sid = self.active.as_ref().ok_or(MISSING)?.sid.clone();
-        let flushed = reason != "done"
-            || self
-                .call(Some(&sid), "Page.getFrameTree", json!({}))
-                .is_ok();
+        let final_tree = if reason == "done" {
+            self.call(Some(&sid), "Page.getFrameTree", json!({})).ok()
+        } else {
+            None
+        };
+        let flushed = reason != "done" || final_tree.is_some();
         let mut r = self.active.take().ok_or(MISSING)?;
+        r.same_document_stop = r.epoch == 1
+            && r.state == "armed"
+            && final_tree.as_ref().is_some_and(|t| {
+                let f = &t["frameTree"]["frame"];
+                f["id"] == r.frame
+                    && f["loaderId"]
+                        .as_str()
+                        .is_some_and(|l| Some(l) == r.initial_loader.as_deref())
+                    && f["url"]
+                        .as_str()
+                        .and_then(|u| local(u).ok())
+                        .is_some_and(|u| u.origin().ascii_serialization() == r.origin)
+            });
         r.end = Some(r.start.elapsed());
         if r.state == "armed" {
             r.state = if !flushed {
@@ -842,6 +902,10 @@ impl Runtime {
             ["hit-test", selector, "--suspect", suspect] => self.inspect_bound(|b, s, o| {
                 crate::inspect::hit_test(b, s, o, selector, Some(suspect))
             }),
+            ["element-snapshot", label, selector] => self.element_snapshot(label, selector, None),
+            ["element-snapshot", label, selector, "--suspect", suspect] => {
+                self.element_snapshot(label, selector, Some(suspect))
+            }
             ["storage-snapshot", kind, key] => self.storage_snapshot(kind, key, false),
             ["storage-snapshot", kind, key, "--integer"] => self.storage_snapshot(kind, key, true),
             ["storage-diff", a, b] => self.storage_diff(a, b),
@@ -922,6 +986,11 @@ impl Runtime {
                         Ok((v.rows, v.meta["status"] == "ok"))
                     },
                     |key| {
+                        if let Some(imported) =
+                            self.element_snapshots.import(&self.prefix, key, run)
+                        {
+                            return imported;
+                        }
                         let n = key
                             .strip_prefix(&self.prefix)
                             .and_then(|s| s.parse::<u64>().ok())

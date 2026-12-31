@@ -47,3 +47,43 @@ Run `lab/m8-agent-task.ts` with the release executable selected in `TRACEGLINT_B
 Each sealed capture is reused for three alternating repetitions of both a frozen native program and an efficient native plan+batch with local JavaScript assertions. No separate browser run per syntax, artificial single-query baseline, or model is used. Reports contain CLI argument bytes, raw stdout bytes, tool process-spawn wall time, call counts, exact version hash, results and independent server facts. The comparison measures a narrow deterministic dataflow, not human usability, AI correctness, cost, or tokens. Program requests contain the whole recipe; do not hide this cost when comparing against the shorter batch input. Named registered recipes can avoid re-authoring but were not measured in this comparison.
 
 A temporal association is not causation. HTTP success, warnings, and SSE evidence are not themselves proof of a saved application state or of a particular operation reaching the presentation layer. Observe the actual application postcondition separately.
+
+## Compose DOM boundary observations with a sealed capture
+
+A center-point inspection explains what the browser hit at that **specific observation**, not an actual future click. Do not inspect during a capture: `hit-test` and `element-snapshot` deliberately refuse then, avoiding separate CDP inspection traffic interfering with capture.
+
+```text
+element-snapshot Before #save --suspect #shield
+start 30
+# Your own test driver or operator clicks once, independently checks the outcome.
+stop RUN
+element-snapshot After #save --suspect #shield
+```
+
+Use the actual returned refs in a frozen program (the following are placeholders, not reusable handles):
+
+```json
+{
+  "let": [
+    {"name":"pre","view":"@REPLACE_WITH_BEFORE_REF"},
+    {"name":"post","view":"@REPLACE_WITH_AFTER_REF"},
+    {"name":"sends","query":{"source":"network.requests","steps":[
+      {"where":["method","==","POST"]},"count"]}}
+  ],
+  "return":{
+    "before":{"from":"pre","row":0,"field":"relation"},
+    "after":{"from":"post","row":0,"field":"relation"},
+    "requests":{"from":"sends","row":0,"field":"count"},
+    "beforeGapMs":{"from":"pre","row":0,"field":"gapMs"},
+    "afterGapMs":{"from":"post","row":0,"field":"gapMs"}
+  }
+}
+```
+
+Each boundary snapshot is one bounded scalar row: label, relation (`self`, `descendant`, `other`, or `unknown`), safe tag, optional suspect hit, point coordinates, opacity, pointer-events, and snapshot duration. On import it also has `phase` before/after and the observed gap in milliseconds to the run boundary. Inspect the scalar row or use it in typed assertions/refs.
+
+The daemon verifies that the snapshot completed at most five seconds before arming, or began at most five seconds after sealing, with a maximum two-second inspection. A matching main-document target/origin, private frame and loader stamps, capture epoch 1, normal completion, confirmed cleanup, and same document at the actual stop boundary are required. A same-URL peer, reload, changed epoch, cancelled/expired/abandoned run, overlapping inspection, invalid/stale/evicted ref or out-of-window observation is rejected. A partial capture or uncertain hit relation propagates partial evidence. There are eight retained snapshots; old refs can be evicted. The snapshot contains no raw selector, loader, candidate CSS rules, attributes, text, or handles. The label is a short explicit identifier, not proof that two selectors denote the same DOM object.
+
+A matching document and near timestamp reduce ambiguity, but they do not guarantee that the DOM, scroll position or business state was unchanged between inspections. In the actual independent fixture the test driver separately observed `document.elementFromPoint`, made a real mouse click, verified the target click, counted backend POST requests and checked the resulting UI. A transparent overlay intercepted the first click (zero sends/idle); after the **test driver** changed its pointer behavior, a second run sent one POST 204 and showed saved. TraceGlint did not mutate the page. The evidence program can summarize the independent observations/transport; only the driver or application oracle proves the postcondition. Temporal matching alone must not be declared causation.
+
+Run `node lab/m12-boundary.ts` on the optimized preview executable. Set `TRACEGLINT_TEST_MCP=1` to additionally exercise the operator-granted named programs through the already-installed independent official MCP client (see adapter README). This is a local real-browser fixture, not a full layout/panel or blind Agent benchmark.
