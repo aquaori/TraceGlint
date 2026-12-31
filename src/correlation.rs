@@ -31,6 +31,9 @@ impl Ledger {
             lost: false,
         }
     }
+    pub(crate) fn scope_operation(&self) -> u32 {
+        self.op
+    }
     pub fn observe(&mut self, p: &Value, budget: usize) -> usize {
         let Some(a) = p["args"].as_array() else {
             return 0;

@@ -80,6 +80,10 @@ Each invocation prints one JSON object. Inspect `status`, `coverage` and `verdic
 ## Real-app and withheld-case qualification
 See the [release validation guide](docs/release-validation.md) and [explicit S01–S13 support matrix](docs/m5-capabilities.md). These distinguish unmodified local Vue UI, compiler-generated Preact/TypeScript maps, independent trace/heap checks and abnormal recording shutdown. Windows x64 and the recorded Chromium build were exercised, not all browsers/platforms. This alpha is not a stable SDK, a signed installer, an MCP server or a replacement for every DevTools panel.
 
+## Development branch preview
+
+The released alpha and locally tested post-alpha work are not interchangeable. See [the preview guide](docs/post-alpha-preview.md) for the Rust comparison fixes, Glint group/summary/window operators, optional read-only TypeScript/MCP interfaces and unpublished native npm rehearsal. Published alpha users should not rely on cross-run comparisons across different worker depths or correlation-operation selections.
+
 ## License
 
 TraceGlint source is [MIT](LICENSE), copyright 2026 Aquaori. Third-party components retain their respective licenses; packets include a generated `THIRD-PARTY-NOTICES.txt`. Chromium and optional lab packages are separate installations.

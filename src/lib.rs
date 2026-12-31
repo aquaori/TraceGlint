@@ -2,6 +2,7 @@
 pub mod accessibility;
 pub mod artifacts;
 mod capture;
+pub mod casefile;
 mod cdp;
 mod correlation;
 mod debugger;

@@ -47,12 +47,12 @@ const CONSOLE: &[&str] = &[
 
 pub fn capabilities() -> Value {
     json!({"status":"ok","sources":{"network.requests":NETWORK,"console.events":CONSOLE,"transport.messages":crate::streams::FIELDS,"targets.events":crate::generations::FIELDS},
-    "inspection":{"accessibility":"role, selected states, accessible-name presence and current box for one node; optional one open shadow host; no text or values","hit-test":"center point on the bound main document, same-origin candidate CSS only","storage-snapshot":"named local/session/visible-cookie/indexed-db/cache/service-worker entry; no raw values","storage-diff":"same key, projection, origin and target; eight fixed snapshots"},
+    "fieldTypes":field_catalog(), "inspection":{"accessibility":"role, selected states, accessible-name presence and current box for one node; optional one open shadow host; no text or values","hit-test":"center point on the bound main document, same-origin candidate CSS only","storage-snapshot":"named local/session/visible-cookie/indexed-db/cache/service-worker entry; no raw values","storage-diff":"same key, projection, origin and target; eight fixed snapshots"},
     "controls":{"sandbox-open":"new, expiring, empty Chromium context; never take over bound pages","sandbox":"offline, throttle latencyMs kbps, cache-off, viewport, clear, close or numeric probe-style only on own lease"},
     "debugger":{"source-map":"pinned ordinary v3 map on owned lease, exact position only","debug-arm":"owned one-shot typed local; debug-status and debug-cancel","correlate":"opt-in page ledger; delivery, application and visible paint are distinct"},
     "offlineArtifacts":{"trace-record":"new local raw file in separately launched browser","trace-index":"Chrome Trace Event object with traceEvents","trace-window":"one OS process/thread and bounded microsecond window, nested/CPU/frame data when present","heap-record":"new local raw V8 snapshot only in fresh owned context","heap-inspect":"named constructor counts and rooted strong projected retained graph","heap-compare":"ordered snapshot series; never infers a leak solely from growth"},
     "additional":{"record-snapshot":"one named numeric IDB record or small cached JSON projection","transport.messages":"explicit --stream route and optional --json-id field","targets.events":"--targets defaults to main/frame/direct workers; --nested opts into second-level same-origin dedicated worker lifetimes, no payloads; foreign frames and pre-arm past are excluded"},
-    "operators":["where","sort","select","take","count","expect"],"comparisons":["==","!=",">",">=","<","<="],
+    "aggregates":{"group":"terminal categorical counts: network statusClass/method/outcome or console level; bounded other/unknown, excludes raw request values","summarize":"terminal network durationMs/bytes: observed, missing, min, max, mean; null for no observations","window":"half-open interval [fromMs,toMs) using run-relative atMs, 0..300000"},"operators":["where","window","sort","select","take","count","group","summarize","expect"],"comparisons":["==","!=",">",">=","<","<="],
     "scope":"Isolated loopback page, main frame. Bind by targetId. Start before actions.",
     "omitted":["headers","bodies","URL queries","console arguments","object handles"],
     "optIn":"start 60 --read-code /path reads one small JSON response at stop. Only integer code retained.",
@@ -75,6 +75,9 @@ pub enum Step {
     Select(Vec<String>),
     Take(usize),
     Count,
+    Window(u64, u64),
+    Group(String),
+    Summarize(String),
     Expect(String, String, Value),
 }
 
@@ -131,6 +134,12 @@ pub fn parse(input: &str) -> Result<Plan> {
         steps.push(match &words[..] {
             ["take", n] => Step::Take(n.parse().map_err(|_| SYNTAX)?),
             ["count"] => Step::Count,
+            ["window", a, b] => Step::Window(
+                a.parse().map_err(|_| SYNTAX)?,
+                b.parse().map_err(|_| SYNTAX)?,
+            ),
+            ["group", k] => Step::Group((*k).into()),
+            ["summarize", k] => Step::Summarize((*k).into()),
             ["select", ..] => {
                 Step::Select(part[6..].split(',').map(|s| s.trim().to_owned()).collect())
             }
@@ -156,28 +165,49 @@ pub fn parse(input: &str) -> Result<Plan> {
     Ok(plan)
 }
 
-fn numeric(key: &str) -> bool {
-    matches!(
-        key,
-        "seq"
-            | "epoch"
-            | "atMs"
-            | "hop"
-            | "status"
-            | "wireStatus"
-            | "durationMs"
-            | "bytes"
-            | "timestamp"
-            | "code"
-            | "instance"
-            | "generation"
-            | "channel"
-            | "repeatGroup"
-    )
+fn field_kind(key: &str) -> &'static str {
+    match key {
+        "seq" | "epoch" | "atMs" | "hop" | "status" | "wireStatus" | "durationMs" | "bytes"
+        | "timestamp" | "code" | "instance" | "generation" | "channel" | "repeatGroup"
+        | "depth" | "parentInstance" => "number",
+        "stackIncomplete" => "boolean",
+        "id" | "origin" | "path" | "method" | "outcome" | "failureKind" | "cacheSource"
+        | "codeState" | "preflightFor" | "preflightOrder" | "level" | "transport" | "direction"
+        | "format" | "decode" | "kind" | "event" | "phase" => "string",
+        _ => "projection",
+    }
+}
+fn fields_for(source: &str) -> Option<&'static [&'static str]> {
+    match source {
+        "network.requests" => Some(NETWORK),
+        "console.events" => Some(CONSOLE),
+        "transport.messages" => Some(crate::streams::FIELDS),
+        "targets.events" => Some(crate::generations::FIELDS),
+        _ => None,
+    }
+}
+const SOURCES: [&str; 4] = [
+    "network.requests",
+    "console.events",
+    "transport.messages",
+    "targets.events",
+];
+fn field_catalog() -> Value {
+    let mut all = json!({});
+    for src in SOURCES {
+        let mut fields = json!({});
+        for k in fields_for(src).unwrap_or_default() {
+            fields[*k] = json!(field_kind(k));
+        }
+        all[src] = fields;
+    }
+    all
 }
 fn compare(a: &Value, b: &Value) -> Option<Ordering> {
     if let Some(n) = a.as_f64() {
         n.partial_cmp(&b.as_f64()?)
+    } else if let Some(v) = a.as_bool() {
+        Some(v.cmp(&b.as_bool()?))
     } else {
         Some(a.as_str()?.cmp(b.as_str()?))
     }
@@ -194,6 +224,40 @@ fn test(a: &Value, op: &str, b: &Value) -> Option<bool> {
     })
 }
 
+fn group_field(source: &str, dimension: &str) -> Option<&'static str> {
+    match (source, dimension) {
+        ("network.requests", "statusClass") => Some("status"),
+        ("network.requests", "method") => Some("method"),
+        ("network.requests", "outcome") => Some("outcome"),
+        ("console.events", "level") => Some("level"),
+        _ => None,
+    }
+}
+fn category(dimension: &str, v: &Value) -> &'static str {
+    if v.is_null() {
+        return "unknown";
+    }
+    if dimension == "statusClass" {
+        return match v.as_u64() {
+            Some(100..=199) => "1xx",
+            Some(200..=299) => "2xx",
+            Some(300..=399) => "3xx",
+            Some(400..=499) => "4xx",
+            Some(500..=599) => "5xx",
+            _ => "unknown",
+        };
+    }
+    let allowed: &[&'static str] = match dimension {
+        "level" => &["log", "info", "warning", "error", "debug", "exception"],
+        "outcome" => &["finished", "failed", "cancelled", "redirect", "pending"],
+        "method" => &["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+        _ => &[],
+    };
+    v.as_str()
+        .map(|s| allowed.iter().copied().find(|k| *k == s).unwrap_or("other"))
+        .unwrap_or("unknown")
+}
+
 pub struct Output {
     pub rows: Vec<Value>,
     pub matched: usize,
@@ -203,27 +267,13 @@ pub struct Output {
 
 impl Plan {
     pub fn check(&self) -> Result<()> {
-        let mut fields = match self.source.as_str() {
-            "network.requests" => NETWORK.to_vec(),
-            "console.events" => CONSOLE.to_vec(),
-            "transport.messages" => crate::streams::FIELDS.to_vec(),
-            "targets.events" => crate::generations::FIELDS.to_vec(),
-            _ => {
-                return Err(Error(
-                    "UNKNOWN_SOURCE",
-                    "Use network.requests or console.events.",
-                ));
-            }
-        };
+        let mut fields=fields_for(&self.source).ok_or(Error("UNKNOWN_SOURCE","Use capabilities to select a supported source; transport and target sources require opt-in."))?.to_vec();
         if self.steps.len() > 16 {
             return Err(INPUT);
         }
         for (i, step) in self.steps.iter().enumerate() {
             let last = i + 1 == self.steps.len();
-            let scalar = |k: &String| {
-                fields.contains(&k.as_str())
-                    && !matches!(k.as_str(), "initiator" | "source" | "stack")
-            };
+            let scalar = |k: &String| fields.contains(&k.as_str()) && field_kind(k) != "projection";
             match step {
                 Step::Select(keys)
                     if !keys.is_empty()
@@ -232,16 +282,26 @@ impl Plan {
                 {
                     fields = keys.iter().map(String::as_str).collect()
                 }
+                Step::Window(a, b) if fields.contains(&"atMs") && a < b && *b <= 300000 => {}
+                Step::Group(k)
+                    if last
+                        && group_field(&self.source, k).is_some_and(|f| fields.contains(&f)) => {}
+                Step::Summarize(k)
+                    if last
+                        && self.source == "network.requests"
+                        && matches!(k.as_str(), "durationMs" | "bytes")
+                        && scalar(k) => {}
                 Step::Sort(k, d) if scalar(k) && matches!(d.as_str(), "asc" | "desc") => {}
                 Step::Take(_) | Step::Count if last => {}
                 Step::Where(k, op, v) | Step::Expect(k, op, v)
                     if scalar(k)
                         && (last || matches!(step, Step::Where(..)))
                         && matches!(op.as_str(), "==" | "!=" | ">" | ">=" | "<" | "<=")
-                        && (if numeric(k) {
-                            v.is_number()
-                        } else {
-                            v.is_string() && matches!(op.as_str(), "==" | "!=")
+                        && (match field_kind(k) {
+                            "number" => v.is_number(),
+                            "boolean" => v.is_boolean() && matches!(op.as_str(), "==" | "!="),
+                            "string" => v.is_string() && matches!(op.as_str(), "==" | "!="),
+                            _ => false,
                         }) => {}
                 _ => return Err(TYPE),
             }
@@ -275,6 +335,63 @@ impl Plan {
                         if d == "desc" { c.reverse() } else { c }
                     }
                 }),
+                Step::Window(a, b) => {
+                    rows.retain(|r| {
+                        r["atMs"]
+                            .as_f64()
+                            .map(|t| t >= *a as f64 && t < *b as f64)
+                            .unwrap_or_else(|| {
+                                unknown += 1;
+                                false
+                            })
+                    });
+                    matched = rows.len();
+                }
+                Step::Group(k) => {
+                    let field = group_field(&self.source, k).ok_or(TYPE)?;
+                    let mut buckets = std::collections::BTreeMap::new();
+                    for row in rows {
+                        let key = category(k, &row[field]);
+                        if key == "unknown" {
+                            unknown += 1
+                        }
+                        *buckets.entry(key).or_insert(0_usize) += 1;
+                    }
+                    return Ok(Output {
+                        rows: buckets
+                            .into_iter()
+                            .map(|(bucket, count)| json!({"bucket":bucket,"count":count}))
+                            .collect(),
+                        matched,
+                        unknown,
+                        verdict,
+                    });
+                }
+                Step::Summarize(k) => {
+                    let total = rows.len();
+                    let mut n = 0;
+                    let mut lo = f64::INFINITY;
+                    let mut hi = f64::NEG_INFINITY;
+                    let mut mean = 0.0;
+                    for r in rows {
+                        if let Some(x) = r[k].as_f64().filter(|x| x.is_finite() && *x >= 0.0) {
+                            n += 1;
+                            lo = lo.min(x);
+                            hi = hi.max(x);
+                            mean += (x - mean) / (n as f64);
+                        }
+                    }
+                    let missing = total - n;
+                    unknown += missing;
+                    return Ok(Output {
+                        rows: vec![
+                            json!({"field":k,"observed":n,"missing":missing,"min":(n>0).then_some(lo),"max":(n>0).then_some(hi),"mean":(n>0).then_some(mean)}),
+                        ],
+                        matched,
+                        unknown,
+                        verdict,
+                    });
+                }
                 Step::Select(keys) => projection = Some(keys),
                 Step::Take(n) => rows.truncate(*n),
                 Step::Count => {
@@ -354,6 +471,93 @@ mod tests {
         let q = parse("network.requests | where path == \"/a|b\" | expect status == 200").unwrap();
         let rows = [json!({"path":"/a|b","status":200}), json!({"path":null})];
         assert_eq!(q.execute(&rows, true).unwrap().verdict, Some("unknown"))
+    }
+    #[test]
+    fn registered_types_are_machine_checkable() {
+        let c = capabilities();
+        for src in SOURCES {
+            for k in fields_for(src).unwrap() {
+                assert_eq!(c["fieldTypes"][src][k], field_kind(k));
+            }
+        }
+        for good in [
+            "targets.events | where depth >= 2",
+            "targets.events | where parentInstance == 3",
+            "console.events | where stackIncomplete == true",
+            "transport.messages | select operations",
+        ] {
+            assert!(parse(good).is_ok(), "{good}")
+        }
+        for bad in [
+            "targets.events | where parentInstance == \"3\"",
+            "console.events | where stackIncomplete == \"true\"",
+            "console.events | where stackIncomplete > true",
+            "transport.messages | sort operations asc",
+            "transport.messages | where operations == \"[]\"",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}")
+        }
+        let got = parse("console.events | where stackIncomplete == false | count")
+            .unwrap()
+            .execute(
+                &[
+                    json!({"stackIncomplete":false}),
+                    json!({"stackIncomplete":true}),
+                    json!({}),
+                ],
+                true,
+            )
+            .unwrap();
+        assert_eq!(got.rows[0]["count"], 1);
+        assert_eq!(got.unknown, 1);
+    }
+    #[test]
+    fn aggregate_boundaries() {
+        let r = [
+            json!({"atMs":0.25,"status":503,"bytes":8}),
+            json!({"atMs":2,"status":200,"bytes":4}),
+            json!({"atMs":2.5,"bytes":null}),
+            json!({"atMs":3,"status":204,"bytes":5}),
+            json!({}),
+        ];
+        let q = parse("network.requests | window 0 3 | group statusClass")
+            .unwrap()
+            .execute(&r, false)
+            .unwrap();
+        assert_eq!((q.matched, q.unknown), (3, 2));
+        assert_eq!(
+            q.rows,
+            [
+                json!({"bucket":"2xx","count":1}),
+                json!({"bucket":"5xx","count":1}),
+                json!({"bucket":"unknown","count":1})
+            ]
+        );
+        let s = parse("network.requests | summarize bytes")
+            .unwrap()
+            .execute(&r, true)
+            .unwrap();
+        assert_eq!(s.rows[0]["observed"], 3);
+        assert_eq!(s.rows[0]["missing"], 2);
+        assert_eq!(s.rows[0]["mean"].as_f64(), Some(17.0 / 3.0));
+        assert_eq!(
+            parse("network.requests | summarize bytes")
+                .unwrap()
+                .execute(&[], true)
+                .unwrap()
+                .rows[0]["mean"],
+            Value::Null
+        );
+        assert_eq!(category("method", &json!("PRIVATE-METHOD")), "other");
+        for bad in [
+            "network.requests | group path",
+            "network.requests | select id | group statusClass",
+            "console.events | summarize bytes",
+            "network.requests | window 0 300001",
+            "network.requests | window 1 1",
+        ] {
+            assert!(parse(bad).is_err());
+        }
     }
     #[test]
     fn stable_sort() {

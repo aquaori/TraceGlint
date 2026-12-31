@@ -577,7 +577,7 @@ impl Runtime {
         Ok(
             json!({"schema":"traceglint.summary.v1","status":if r.partial(){"partial"}else{"ok"},
             "run":id,"state":r.state,"cleanup":r.cleanup,"epochs":r.epoch,
-            "scope":{"mainFrame":true,"additionalOrigin":r.extra.is_some(),"integerCodeRequested":r.code_path.is_some()},
+            "scope":{"contract":2,"mainFrame":true,"additionalOrigin":r.extra.is_some(),"integerCodeRequested":r.code_path.is_some(),"targets":r.generations.is_some(),"nestedTargets":r.generations.as_ref().is_some_and(|g|g.nested),"stream":r.topic.is_some(),"scalarStreamProjection":r.topic.as_ref().is_some_and(|t|t.field.is_some()),"correlationLedger":r.ledger.is_some()},
             "coverage":{"dropped":coverage["dropped"],"gaps":coverage["gaps"],"pending":coverage["pending"],"excluded":coverage["excluded"]},
             "counts":{"requests":r.requests.len(),"console":r.logs.len(),"httpErrors":r.requests.iter().filter(|x|x["status"].as_u64().is_some_and(|n| n>=400)).count(),
             "finished":outcomes("finished"),"redirects":outcomes("redirect"),"cancelled":outcomes("cancelled"),"failed":outcomes("failed")},
@@ -589,7 +589,9 @@ impl Runtime {
         let (x, y) = (self.run(old)?, self.run(new)?);
         if x.target != y.target
             || x.origin != y.origin
-            || x.generations.is_some() != y.generations.is_some()
+            || x.generations.as_ref().map(|g| g.nested) != y.generations.as_ref().map(|g| g.nested)
+            || x.ledger.as_ref().map(|l| l.scope_operation())
+                != y.ledger.as_ref().map(|l| l.scope_operation())
             || x.extra != y.extra
             || x.topic.as_ref().map(|t| (&t.route, &t.field))
                 != y.topic.as_ref().map(|t| (&t.route, &t.field))
@@ -617,12 +619,12 @@ impl Runtime {
             );
         }
         Ok(
-            json!({"schema":"traceglint.compare.v1","status":if x.partial() || y.partial(){"partial"}else{"ok"},
+            json!({"schema":"traceglint.compare.v1","comparisonContract":"traceglint.bound-scope.v2","status":if x.partial() || y.partial(){"partial"}else{"ok"},
             "before":a,"after":b,"delta":delta,"businessVerdict":"unknown","next":"Check expected action and independently persisted application state."}),
         )
     }
 
-    fn query(&mut self, id: u64, plan: Plan) -> Result<Value> {
+    fn prepare_view(&self, id: u64, plan: Plan, serial: u64) -> Result<(Value, View, usize)> {
         let r = self.run(id)?;
         let data = if plan.source == "network.requests" {
             &r.requests
@@ -643,8 +645,7 @@ impl Runtime {
         if unknown > 0 || verdict == Some("unknown") {
             meta["status"] = json!("partial")
         }
-        self.serial += 1;
-        meta["ref"] = json!(format!("{}{}", self.prefix, self.serial));
+        meta["ref"] = json!(format!("{}{}", self.prefix, serial));
         meta["source"] = json!(plan.source);
         meta["matched"] = json!(matched);
         meta["unknown"] = json!(unknown);
@@ -659,16 +660,25 @@ impl Runtime {
                 "Narrow the projection or take fewer rows.",
             ));
         }
-        while self.views.len() >= 8 || self.view_charged + charge > self.view_limit {
+        Ok((result, view, charge))
+    }
+    fn install_views(&mut self, views: Vec<View>, charge: usize) {
+        debug_assert!(views.len() <= 8 && charge <= self.view_limit);
+        while self.views.len() + views.len() > 8 || self.view_charged + charge > self.view_limit {
             if let Some(old) = self.views.pop_front() {
-                self.view_charged -= old.charge();
+                self.view_charged -= old.charge()
             } else {
                 break;
             }
         }
+        self.serial += views.len() as u64;
         self.view_charged += charge;
-        self.views.push_back(view);
-        Ok(result)
+        self.views.extend(views);
+    }
+    fn query(&mut self, id: u64, plan: Plan) -> Result<Value> {
+        let (page, view, charge) = self.prepare_view(id, plan, self.serial + 1)?;
+        self.install_views(vec![view], charge);
+        Ok(page)
     }
 
     fn batch(&mut self, id: u64, mut plans: Vec<Plan>) -> Result<Value> {
@@ -678,8 +688,19 @@ impl Runtime {
         }
         let mut output = self.run(id)?.summary();
         let mut results = Vec::new();
+        let mut staged = Vec::with_capacity(plans.len());
+        let mut charge = 0usize;
         for plan in plans {
-            let page = self.query(id, plan)?;
+            let (page, view, bytes) =
+                self.prepare_view(id, plan, self.serial + 1 + staged.len() as u64)?;
+            charge = charge.checked_add(bytes).ok_or(INPUT)?;
+            if charge > self.view_limit {
+                return Err(Error(
+                    "VIEW_BUDGET",
+                    "The whole batch must fit together. Reduce projected fields, rows, or the number of queries.",
+                ));
+            }
+            staged.push(view);
             if page["status"] == "partial" {
                 output["status"] = json!("partial")
             }
@@ -702,6 +723,10 @@ impl Runtime {
                 result["truncated"] = json!(result["viewRows"].as_u64().unwrap_or(0) > 0);
             }
         }
+        if output.to_string().len() >= 8192 {
+            return Err(Error("OUTPUT_LIMIT", "Narrow batch query projections."));
+        }
+        self.install_views(staged, charge);
         Ok(output)
     }
 

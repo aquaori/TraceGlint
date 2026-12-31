@@ -30,6 +30,7 @@ trace-record <loopback-url> <1..10 seconds> <new.trace.json> --local-raw (new cl
 trace-index <trace.json> | trace-window <trace.json> <pid> <tid> <fromUs> <toUs> [--symbol name]
 heap-record <own-lease> <new.heapsnapshot> --local-raw [--gc] | heap-inspect <snapshot> --class Name
 heap-compare --class Name <older> <newer> [up to 8 ordered files] (no automatic leak verdict)
+case-bundle <sealed-run> <local-checks.json> | case-replay <local-case.json> (portable count assertions only, no action replay)
 Separate up to four queries with blank lines in a .glint file.
 Read-only page metadata. Wait for armed before acting. All responses are JSON.";
 
@@ -330,6 +331,13 @@ fn cli() -> Result<Value> {
             line.to_string(),
             col.to_string(),
         ]),
+        ["case-bundle", id, path] => {
+            let criteria = traceglint::casefile::input(path)?;
+            let _ = id.parse::<u64>().ok().filter(|n| *n > 0).ok_or(INPUT)?;
+            let summary = send(&["export".into(), id.to_string()])?;
+            traceglint::casefile::bundle(&summary, &criteria)
+        }
+        ["case-replay", path] => traceglint::casefile::replay(&traceglint::casefile::input(path)?),
         ["check", path] => {
             Ok(json!({"status":"ok","pipelines":glint::program(&file(path)?)?.len()}))
         }

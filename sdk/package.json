@@ -1,0 +1,23 @@
+{
+  "name": "traceglint-evidence-sdk",
+  "version": "0.1.0-dev.0",
+  "private": true,
+  "type": "module",
+  "description": "Local preview of the typed, bounded reader for sealed TraceGlint evidence",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./evidence.d.mts",
+      "import": "./evidence.mjs"
+    }
+  },
+  "files": [
+    "evidence.mjs",
+    "evidence.d.mts",
+    "README.md",
+    "LICENSE"
+  ]
+}
