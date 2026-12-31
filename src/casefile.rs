@@ -128,7 +128,7 @@ fn sanitize(s: &Value) -> Result<Value> {
         return Err(BAD);
     }
     if let Some(c) = scope.get("contract") {
-        if c != 2 {
+        if c != 2 && c != 3 && c != 4 {
             return Err(BAD);
         };
         let ext = bools(scope, &FLAGS)?;
@@ -138,7 +138,29 @@ fn sanitize(s: &Value) -> Result<Value> {
         {
             return Err(BAD);
         }
-        scopes["contract"] = json!(2);
+        scopes["contract"] = c.clone();
+        if (c != 3 && scope["responseMatchRequested"] == true)
+            || (c != 4
+                && (scope["responseValueRequested"] == true
+                    || scope["consoleValueRequested"] == true))
+        {
+            return Err(BAD);
+        }
+        if c == 4 {
+            let h = scope["responseValueRequested"] == true;
+            let con = scope["consoleValueRequested"] == true;
+            if h == con || scopes["integerCodeRequested"] != false {
+                return Err(BAD);
+            }
+            scopes["responseValueRequested"] = json!(h);
+            scopes["consoleValueRequested"] = json!(con);
+        }
+        if c == 3 {
+            if scope["responseMatchRequested"] != true || scopes["integerCodeRequested"] != false {
+                return Err(BAD);
+            }
+            scopes["responseMatchRequested"] = json!(true);
+        }
         for k in FLAGS {
             scopes[k] = ext[k].clone();
         }

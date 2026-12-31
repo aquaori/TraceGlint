@@ -19,6 +19,10 @@ const HELP: &str = "traceglint attach --port <isolated Chromium port>   (loopbac
 Keep the returned session secret in TRACEGLINT_SESSION. Expires after 15 idle minutes.
 pages [offset] | bind <targetId> | start [seconds:1..300] | status
 start 60 --targets [--nested] (local same-origin frame/direct worker lifetimes; optional 2nd worker level, never pauses)\nstart 60 --stream /endpoint [--json-id field] (isolated single-frame page; numeric JSON operation keys only)\nstart 60 --read-code /path   (opt in to read one JSON response, retain integer code only)
+debug-project <own-lease> <manifest> <source> <line> <column> <named-local> <seconds> <operator-shape.json> (one bounded own-data snapshot, no object enumeration)
+console-project <own-lease> <1..30 seconds> <local-tagged-args-schema.json> (up to three declared console messages/arguments)
+response-project <own-lease> <1..30 seconds> <loopback route> <local-shape.json> (opt-in, one typed projection in fresh test context only)
+start 60 --response-match /path result.state enum:saved (opt in: only equality boolean, check state; int:N and bool:true/false also available)
 start 60 --include-origin http://127.0.0.1:3001   (one additional test API, metadata only)
 storage-snapshot local|session|cookie|indexed-db|cache|service-worker <key> [--integer]\nrecord-snapshot idb <db> <store> <key> [--field name] | record-snapshot cache <cache> </path> --field name\nstorage-diff <old-ref> <new-ref> (same key, scope and projection)\nsource-map <own-lease> <build-manifest.json> <original-source> <line:1-based> <column:1-based>\ndebug-arm <own-lease> <manifest> <source> <line> <column> <local-name> <seconds:1..20>\nsandbox <own-lease> debug-status | debug-cancel\nstart <seconds> --correlate </endpoint> <numeric-op> | correlate <sealed-run>\nsandbox-open <same-origin-test-URL> <TTL:2..180> (new empty temporary context)\nsandbox <own-lease> offline | throttle <latencyMs> <kilobitsPerSec> | cache-off | viewport <w> <h> | probe-style <selector> <px-property> | clear | close (never on borrowed pages)\naccessibility <simple-selector> [--in-open-shadow <host-selector>] (bounded role/state/box, no name text)\nhit-test <simple-selector> [--suspect <simple-selector>] (read-only center point)\nstop <run> | cancel <run> | detach
 capabilities | check <file.glint> | run <run> <file.glint>
@@ -322,6 +326,43 @@ fn cli() -> Result<Value> {
             }
             traceglint::artifacts::record_heap(&permit, out, args.len() == 5)
         }
+        [
+            "debug-project",
+            lease,
+            manifest,
+            source,
+            line,
+            col,
+            local,
+            seconds,
+            schema,
+        ] => send(&[
+            "sandbox".into(),
+            lease.to_string(),
+            "debug-project".into(),
+            file(manifest)?,
+            source.to_string(),
+            line.to_string(),
+            col.to_string(),
+            local.to_string(),
+            seconds.to_string(),
+            traceglint::casefile::input(schema)?,
+        ]),
+        ["console-project", lease, seconds, schema] => send(&[
+            "sandbox".into(),
+            lease.to_string(),
+            "console-project".into(),
+            seconds.to_string(),
+            traceglint::casefile::input(schema)?,
+        ]),
+        ["response-project", lease, seconds, route, schema] => send(&[
+            "sandbox".into(),
+            lease.to_string(),
+            "response-project".into(),
+            seconds.to_string(),
+            route.to_string(),
+            traceglint::casefile::input(schema)?,
+        ]),
         ["source-map", lease, manifest, source, line, col] => send(&[
             "sandbox".into(),
             lease.to_string(),

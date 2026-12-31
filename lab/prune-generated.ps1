@@ -53,6 +53,22 @@ if($activeRunners.Count -eq 0){
    if($safe){Include ('output/'+$d.Name) ('identical '+$family+' files verified against newest canonical '+$dirs[0].Name)}
   }
  }
+ # Keep all verified tarballs and compact ledgers, only remove their recreatable
+ # synthetic consumers once both the report and package integrity match.
+ foreach($d in Get-ChildItem -LiteralPath $out -Directory -Filter 'm6 SDK consumer *'){
+  if($d.Name -cnotmatch '^m6 SDK consumer (?<id>[0-9]{13})$' -or $d.CreationTimeUtc -gt $cutoff){continue}
+  $id=$Matches.id;$receipt=Join-Path $out ('m6-npm-'+$id+'.json');$con=Join-Path $d.FullName 'consumer';$pack=Join-Path $d.FullName 'pack'
+  if(!(Test-Path -LiteralPath $receipt -PathType Leaf) -or !(Test-Path -LiteralPath $con -PathType Container) -or !(Test-Path -LiteralPath $pack -PathType Container)){continue}
+  AssertSafe $receipt;AssertSafe $con;AssertSafe $pack;$doc=Get-Content -Raw -LiteralPath $receipt|ConvertFrom-Json
+  $t=@(Get-ChildItem -File -Force -LiteralPath $pack);if($t.Count -ne 1 -or !$doc.offlineInstall -or !$doc.publicTypecheck -or $doc.published -or $doc.package -ne 'traceglint-evidence-sdk'){continue}
+  AssertSafe $t[0].FullName;$check='sha512-'+[Convert]::ToBase64String([Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes($t[0].FullName)))
+  if($check -ne $doc.integrity){continue}
+  $expected=@('consumer.mts','package.json','node_modules/.package-lock.json','node_modules/traceglint-evidence-sdk/LICENSE','node_modules/traceglint-evidence-sdk/README.md','node_modules/traceglint-evidence-sdk/evidence.d.mts','node_modules/traceglint-evidence-sdk/evidence.mjs','node_modules/traceglint-evidence-sdk/package.json')
+  $actual=@(Get-ChildItem -File -Force -Recurse -LiteralPath $con|ForEach-Object {$_.FullName.Substring($con.Length+1).Replace('\','/')})
+  if(@(Compare-Object ($actual|Sort-Object) ($expected|Sort-Object)).Count -ne 0){continue}
+  $fixture=Get-Content -Raw -LiteralPath (Join-Path $con 'package.json')|ConvertFrom-Json
+  if($fixture.name -eq 'synthetic-consumer' -and $fixture.private){Include ('output/'+$d.Name+'/consumer') 'completed project-owned temporary SDK consumer; verified tarball and test receipt kept'}
+ }
  foreach($family in @('m5-cancel','m5-scale','m6-mcp-case')){
   foreach($d in Get-ChildItem -LiteralPath $out -Directory -Filter ($family+'-*')){
    if($d.Name -cnotmatch ('^'+$family+'-[A-Za-z0-9]{6}$') -or $d.CreationTimeUtc -gt $cutoff){continue}

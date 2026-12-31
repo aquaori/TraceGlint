@@ -13,7 +13,7 @@ cdp.on('Network.loadingFinished',e=>{if(ids.has(e.requestId))totals.push(e.encod
 try{await cdp.send('Network.enable');const cli=attach(lab.port)
  try{cli.call(['bind',(await target(lab.page)).targetId]);const first=cli.call(['start','45']).result.run;const observed=[]
   for(let i=0;i<defs.length;i++){if(i===2)await delay(140);const [path,status,method]=defs[i];let st=await lab.page.evaluate(async({path,method})=>{const res=await fetch(path,{method});await res.arrayBuffer();return res.status},{path,method});assert.equal(st,status);observed.push(st)}
-  for(let i=0;i<30;i++){const c=cli.call(['status']).result;if(totals.length===4&&c.coverage?.pending===0)break;await delay(35)}cli.call(['stop',String(first)])
+  for(let i=0;i<30;i++){const c=cli.call(['status']).result.runs.find((r:any)=>r.run===first)?.coverage;if(totals.length===4&&c?.requests===4&&c?.pending===0)break;await delay(35)}cli.call(['stop',String(first)])
   const q=(txt:string,id=first,code=0)=>cli.call(['query',String(id),'network.requests | '+txt],code).result
   const gs=q('group statusClass'),gm=q('group method');assert.deepEqual(gs.rows,[{bucket:'2xx',count:2},{bucket:'4xx',count:1},{bucket:'5xx',count:1}]);assert.deepEqual(gm.rows,[{bucket:'GET',count:2},{bucket:'POST',count:2}])
   const x=q('summarize bytes').rows[0],expected=totals.reduce((a,b)=>a+b,0)/totals.length;assert.equal(totals.length,4);assert.equal(x.observed,4);assert.equal(x.missing,0);assert.equal(x.min,Math.min(...totals));assert.equal(x.max,Math.max(...totals));assert.ok(Math.abs(x.mean-expected)<1e-6)

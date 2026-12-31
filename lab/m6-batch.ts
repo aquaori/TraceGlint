@@ -13,7 +13,7 @@ const env={...process.env,TRACEGLINT_VIEW_BYTES:'8192',TRACEGLINT_SESSION:''}
 const go=(args:string[])=>{const p=spawnSync(bin,args,{encoding:'utf8',windowsHide:true,timeout:6000,env});if(p.error)throw p.error;return {code:p.status,v:JSON.parse(p.stdout)}}
 try{const x=go(['attach','--port',String(f.port)]);assert.equal(x.code,0);env.TRACEGLINT_SESSION=x.v.session
  try{assert.equal(go(['bind',(await target(f.page)).targetId]).code,0);const id=String(go(['start','40']).v.run)
-  await f.page.evaluate(()=>{for(let i=0;i<32;i++)console.info('local fixture')});for(let i=0;i<40;i++){if(go(['status']).v.coverage?.console===32)break;await delay(25)}assert.equal(go(['stop',id]).code,0)
+  await f.page.evaluate(()=>{for(let i=0;i<32;i++)console.info('local fixture')});for(let i=0;i<40;i++){if(go(['status']).v.runs.find((r:any)=>String(r.run)===id)?.coverage?.console===32)break;await delay(25)}assert.equal(go(['stop',id]).code,0)
   const ref=go(['query',id,'console.events | count']).v.ref;const inspect=(r:string)=>go(['inspect',r])
   const plan=(n:number)=>['seq','epoch','atMs','level'].map(k=>({source:'console.events',steps:[{select:[k]},{take:n}]}))
   const over=go(['batch',id,JSON.stringify(plan(28))]);let staleBeforeReply=0;let refused=false;let priorKept=false

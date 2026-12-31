@@ -15,7 +15,7 @@ const lab=await fixture((q,res)=>{if(q.url==='/status'){h++;res.writeHead(503).e
 let before:any,after:any
 try{const x=attach(lab.port);try{x.call(['bind',(await target(lab.page)).targetId]);const first=x.call(['start','60']).result.run
  assert.equal(await lab.page.evaluate(async()=>{const r=await fetch('/status');await r.arrayBuffer();return r.status}),503);assert.equal(h,1)
- for(let i=0;i<30;i++){const state=x.call(['status']).result;if(state.coverage?.requests===1&&state.coverage?.pending===0)break;await new Promise(r=>setTimeout(r,40))}
+ for(let i=0;i<30;i++){const state=x.call(['status']).result.runs.find((r:any)=>r.run===first)?.coverage;if(state?.requests===1&&state?.pending===0)break;await new Promise(r=>setTimeout(r,40))}
  x.call(['stop',String(first)]);before=x.call(['export',String(first)]).result
  const second=x.call(['start','60']).result.run;x.call(['cancel',String(second)],5);after=x.call(['export',String(second)],5).result
  }finally{x.call(['detach'])}}finally{await lab.close()}

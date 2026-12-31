@@ -16,7 +16,7 @@ const bundles:any[]=[]
 try{
  try{const ctl=attach(lab.port);try{ctl.call(['bind',(await target(lab.page)).targetId]);const id=ctl.call(['start','30']).result.run
  assert.equal(await lab.page.evaluate(async()=>{const r=await fetch('/test');await r.text();return r.status}),503)
- for(let i=0;i<40;i++){const s=ctl.call(['status']).result;if(s.coverage?.pending===0&&s.coverage?.requests===1)break;await delay(25)}ctl.call(['stop',String(id)])
+ for(let i=0;i<40;i++){const s=ctl.call(['status']).result.runs.find((r:any)=>r.run===id)?.coverage;if(s?.pending===0&&s?.requests===1)break;await delay(25)}ctl.call(['stop',String(id)])
  for(const p of [okSpec,maxSpec])bundles.push(ctl.call(['case-bundle',String(id),p]).result)
  const cancelled=ctl.call(['start','30']).result.run;ctl.call(['cancel',String(cancelled)],5);bundles.push(ctl.call(['case-bundle',String(cancelled),okSpec],5).result)
  }finally{ctl.call(['detach'])}}finally{await lab.close()}

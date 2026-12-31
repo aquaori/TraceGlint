@@ -5,17 +5,19 @@ export type Coverage = Readonly<Record<'dropped'|'gaps'|'pending'|'excluded',num
 export interface Summary {
  readonly schema:'traceglint.summary.v1'; readonly run:number; readonly epochs:number; readonly state:SealedState; readonly status:EvidenceStatus; readonly cleanup:boolean;
  readonly counts:Counts; readonly coverage:Coverage; readonly businessVerdict:'unknown';
- readonly scope:{readonly mainFrame:true;readonly additionalOrigin:boolean;readonly integerCodeRequested:boolean;readonly extended:Readonly<Record<'targets'|'nestedTargets'|'stream'|'scalarStreamProjection'|'correlationLedger',boolean>>|null};
+ readonly scope:{readonly mainFrame:true;readonly additionalOrigin:boolean;readonly integerCodeRequested:boolean;readonly extended:Readonly<Record<'targets'|'nestedTargets'|'stream'|'scalarStreamProjection'|'correlationLedger'|'responseMatchRequested'|'responseValueRequested'|'consoleValueRequested',boolean>>|null};
 }
 type NumberFilter<F extends string>={field:F;op:'=='|'!='|'<'|'>'|'<='|'>=';value:number};
 type TextFilter<F extends string,V extends string>={field:F;op:'=='|'!=';value:V};
 export type CountPlan =
- | {source:'network.requests';where?:NumberFilter<'seq'|'epoch'|'atMs'|'status'|'wireStatus'|'durationMs'|'bytes'|'hop'> | TextFilter<'outcome','finished'|'failed'|'cancelled'|'redirect'|'pending'> | TextFilter<'method','GET'|'POST'|'PUT'|'PATCH'|'DELETE'|'HEAD'|'OPTIONS'> | TextFilter<'failureKind','cancelled'|'browser-policy'|'offline'|'connection-refused'|'name-resolution'|'network-changed'|'connection-interrupted'|'timeout'|'unknown'>}
+ | {source:'network.requests';where?:NumberFilter<'seq'|'epoch'|'atMs'|'status'|'wireStatus'|'durationMs'|'bytes'|'hop'> | {field:'responseMatches';op:'=='|'!=';value:boolean} | TextFilter<'outcome','finished'|'failed'|'cancelled'|'redirect'|'pending'> | TextFilter<'method','GET'|'POST'|'PUT'|'PATCH'|'DELETE'|'HEAD'|'OPTIONS'> | TextFilter<'failureKind','cancelled'|'browser-policy'|'offline'|'connection-refused'|'name-resolution'|'network-changed'|'connection-interrupted'|'timeout'|'unknown'>}
  | {source:'console.events';where?:NumberFilter<'seq'|'epoch'|'atMs'> | TextFilter<'level','log'|'info'|'warning'|'error'|'debug'|'exception'>};
 export interface ObservedCount {readonly run:number;readonly source:CountPlan['source'];readonly observed:number;readonly unknownPredicateRows:number;readonly status:EvidenceStatus;readonly coverage:Coverage;readonly businessVerdict:'unknown'}
+export type DiagnosticValue=null|boolean|number|string|readonly DiagnosticValue[]|{readonly [field:string]:DiagnosticValue};
+export interface ValueProjection {readonly value:DiagnosticValue;readonly complete:boolean;readonly issues:readonly Readonly<{path:string;reason:string}>[];readonly issueCount:number}
 export interface Comparison {readonly before:Summary;readonly after:Summary;readonly delta:Counts;readonly status:EvidenceStatus;readonly businessVerdict:'unknown'}
 export class EvidenceError extends Error {readonly code:string;constructor(code:string)}
 export function parseSealedSummary(raw:string):Summary;
-export function openEvidenceReader(options:{executable:string;sha256:string;session:string;runs:readonly number[]}):Promise<Readonly<{
- summary(run:number):Promise<Summary>; count(run:number,plan:CountPlan):Promise<ObservedCount>; compare(before:number,after:number):Promise<Comparison>; close():void;
+export function openEvidenceReader(options:{executable:string;sha256:string;session:string;runs:readonly number[];allowProjectedValues?:boolean}):Promise<Readonly<{
+ projectedConsole(run:number):Promise<Readonly<{run:number;status:EvidenceStatus;matched:number;entries:readonly Readonly<{seq:number;level:string;projection:ValueProjection}>[];coverage:Coverage;businessVerdict:'unknown'}>>; projectedResponse(run:number):Promise<Readonly<{run:number;status:EvidenceStatus;observed:boolean;projection:ValueProjection|null;coverage:Coverage;businessVerdict:'unknown'}>>; summary(run:number):Promise<Summary>; count(run:number,plan:CountPlan):Promise<ObservedCount>; compare(before:number,after:number):Promise<Comparison>; close():void;
 }>>;

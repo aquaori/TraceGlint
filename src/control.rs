@@ -198,8 +198,11 @@ impl Runtime {
             | ["cache-off"]
             | ["throttle", _, _]
             | ["viewport", _, _]
+            | ["response-project", _, _, _]
+            | ["console-project", _, _]
             | ["probe-style", _, _]
             | ["debug-arm", _, _, _, _, _, _]
+            | ["debug-project", _, _, _, _, _, _, _]
             | ["heap-permit"]
             | ["debug-status"]
             | ["debug-cancel"]
@@ -226,7 +229,17 @@ impl Runtime {
         match &args[1..] {
             ["debug-status"] => return self.probe.as_ref().ok_or(crate::MISSING)?.status(),
             ["debug-cancel"] => return self.probe.as_mut().ok_or(crate::MISSING)?.stop(),
-            ["debug-arm", manifest, source, line, col, local, seconds] => {
+            ["debug-arm", manifest, source, line, col, local, seconds]
+            | [
+                "debug-project",
+                manifest,
+                source,
+                line,
+                col,
+                local,
+                seconds,
+                _,
+            ] => {
                 if self.probe.as_ref().is_some_and(|p| !p.done()) {
                     return Err(BUSY);
                 }
@@ -246,6 +259,11 @@ impl Runtime {
                     line: line.parse().map_err(|_| INPUT)?,
                     column: col.parse().map_err(|_| INPUT)?,
                     local: local.to_string(),
+                    shape: if let ["debug-project", _, _, _, _, _, _, schema] = &args[1..] {
+                        Some(crate::projection::Shape::parse(schema)?)
+                    } else {
+                        None
+                    },
                 };
                 self.probe = None;
                 let p = crate::probe::Job::arm(spec)?;
@@ -255,6 +273,32 @@ impl Runtime {
             }
             _ if self.probe.as_ref().is_some_and(|p| !p.done()) => return Err(BUSY),
             _ => {}
+        }
+        if let ["console-project", seconds, schema] = &args[1..] {
+            let ttl = seconds.parse::<u64>().map_err(|_| INPUT)?;
+            if !(1..=30).contains(&ttl)
+                || l.expiry.saturating_duration_since(Instant::now()) < Duration::from_secs(ttl)
+            {
+                return Err(INPUT);
+            }
+            let cfg = crate::console_values::Config::new(schema)?;
+            self.start_bound(ttl, None, None, (l.target.clone(), l.origin.clone()))?;
+            let r = self.active.as_mut().ok_or(SCHEMA)?;
+            r.declare_console_projection(cfg);
+            return Ok(r.summary());
+        }
+        if let ["response-project", seconds, route, schema] = &args[1..] {
+            let ttl = seconds.parse::<u64>().map_err(|_| INPUT)?;
+            if !(1..=30).contains(&ttl)
+                || l.expiry.saturating_duration_since(Instant::now()) < Duration::from_secs(ttl)
+            {
+                return Err(INPUT);
+            }
+            let shape = crate::projection::Shape::parse(schema)?;
+            self.start_bound(ttl, Some(route), None, (l.target.clone(), l.origin.clone()))?;
+            let r = self.active.as_mut().ok_or(SCHEMA)?;
+            r.declare_value_projection(shape);
+            return Ok(r.summary());
         }
         if let ["heap-permit"] = &args[1..] {
             return Ok(

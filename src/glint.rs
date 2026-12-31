@@ -29,6 +29,10 @@ const NETWORK: &[&str] = &[
     "initiator",
     "code",
     "codeState",
+    "responseCheckState",
+    "responseValueState",
+    "responseProjection",
+    "responseMatches",
     "origin",
     "preflightFor",
     "preflightOrder",
@@ -43,6 +47,8 @@ const CONSOLE: &[&str] = &[
     "repeatGroup",
     "stack",
     "stackIncomplete",
+    "consoleProjection",
+    "consoleValueState",
 ];
 
 pub fn capabilities() -> Value {
@@ -170,10 +176,11 @@ fn field_kind(key: &str) -> &'static str {
         "seq" | "epoch" | "atMs" | "hop" | "status" | "wireStatus" | "durationMs" | "bytes"
         | "timestamp" | "code" | "instance" | "generation" | "channel" | "repeatGroup"
         | "depth" | "parentInstance" => "number",
-        "stackIncomplete" => "boolean",
+        "stackIncomplete" | "responseMatches" => "boolean",
         "id" | "origin" | "path" | "method" | "outcome" | "failureKind" | "cacheSource"
-        | "codeState" | "preflightFor" | "preflightOrder" | "level" | "transport" | "direction"
-        | "format" | "decode" | "kind" | "event" | "phase" => "string",
+        | "codeState" | "consoleValueState" | "responseCheckState" | "responseValueState"
+        | "preflightFor" | "preflightOrder" | "level" | "transport" | "direction" | "format"
+        | "decode" | "kind" | "event" | "phase" => "string",
         _ => "projection",
     }
 }
@@ -424,7 +431,16 @@ impl Plan {
         let rows = rows
             .into_iter()
             .map(|r| match projection {
-                None => r.clone(),
+                // A granted capture is not an instruction to print values in every
+                // generic query, batch preview, or cached page. Require explicit select.
+                None => {
+                    let mut row = r.clone();
+                    if let Some(obj) = row.as_object_mut() {
+                        obj.remove("responseProjection");
+                        obj.remove("consoleProjection");
+                    }
+                    row
+                }
                 Some(keys) => Value::Object(
                     keys.iter()
                         .map(|key| (key.clone(), r[key].clone()))

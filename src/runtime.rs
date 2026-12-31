@@ -306,13 +306,23 @@ impl Runtime {
         )
     }
     fn start(&mut self, ttl: u64, code_path: Option<&str>, extra: Option<&str>) -> Result<Value> {
+        let target = self.binding.clone().ok_or(TARGET)?;
+        self.start_bound(ttl, code_path, extra, target)
+    }
+    fn start_bound(
+        &mut self,
+        ttl: u64,
+        code_path: Option<&str>,
+        extra: Option<&str>,
+        binding: (String, String),
+    ) -> Result<Value> {
         if self.active.is_some() {
             return Err(BUSY);
         }
         if !(1..=300).contains(&ttl) {
             return Err(INPUT);
         }
-        let (target, origin) = self.binding.clone().ok_or(TARGET)?;
+        let (target, origin) = binding;
         if let Some(s) = extra
             && local(s)?.origin().ascii_serialization() != s
         {
@@ -577,11 +587,48 @@ impl Runtime {
         Ok(
             json!({"schema":"traceglint.summary.v1","status":if r.partial(){"partial"}else{"ok"},
             "run":id,"state":r.state,"cleanup":r.cleanup,"epochs":r.epoch,
-            "scope":{"contract":2,"mainFrame":true,"additionalOrigin":r.extra.is_some(),"integerCodeRequested":r.code_path.is_some(),"targets":r.generations.is_some(),"nestedTargets":r.generations.as_ref().is_some_and(|g|g.nested),"stream":r.topic.is_some(),"scalarStreamProjection":r.topic.as_ref().is_some_and(|t|t.field.is_some()),"correlationLedger":r.ledger.is_some()},
+            "scope":{"contract":if r.value_projection.is_some()||r.console_projection.is_some(){4}else if r.response_match.is_some(){3}else{2},"mainFrame":true,"additionalOrigin":r.extra.is_some(),"integerCodeRequested":r.code_path.is_some()&&r.response_match.is_none()&&r.value_projection.is_none(),"responseMatchRequested":r.response_match.is_some(),"responseValueRequested":r.value_projection.is_some(),"consoleValueRequested":r.console_projection.is_some(),"targets":r.generations.is_some(),"nestedTargets":r.generations.as_ref().is_some_and(|g|g.nested),"stream":r.topic.is_some(),"scalarStreamProjection":r.topic.as_ref().is_some_and(|t|t.field.is_some()),"correlationLedger":r.ledger.is_some()},
             "coverage":{"dropped":coverage["dropped"],"gaps":coverage["gaps"],"pending":coverage["pending"],"excluded":coverage["excluded"]},
             "counts":{"requests":r.requests.len(),"console":r.logs.len(),"httpErrors":r.requests.iter().filter(|x|x["status"].as_u64().is_some_and(|n| n>=400)).count(),
             "finished":outcomes("finished"),"redirects":outcomes("redirect"),"cancelled":outcomes("cancelled"),"failed":outcomes("failed")},
             "meaning":"Observed aggregate counts only. No application success verdict."}),
+        )
+    }
+
+    fn projected_console(&self, id: u64) -> Result<Value> {
+        let r = self.run(id)?;
+        if r.end.is_none() {
+            return Err(BUSY);
+        }
+        if r.console_projection.is_none() {
+            return Err(MISSING);
+        }
+        let entries:Vec<_>=r.logs.iter().filter(|row|!row["consoleProjection"].is_null()).map(|row|json!({"seq":row["seq"],"level":row["level"],"projection":row["consoleProjection"]})).collect();
+        let compact = self.export(id)?;
+        Ok(
+            json!({"schema":"traceglint.projected-console.v1","run":id,"status":if !r.partial()&&!entries.is_empty(){"ok"}else{"partial"},"matched":r.console_projection_seen,"entries":entries,"coverage":compact["coverage"],"businessVerdict":"unknown"}),
+        )
+    }
+    fn projected_response(&self, id: u64) -> Result<Value> {
+        let r = self.run(id)?;
+        if r.end.is_none() {
+            return Err(BUSY);
+        }
+        if r.value_projection.is_none() {
+            return Err(MISSING);
+        }
+        let mut matches = r
+            .requests
+            .iter()
+            .filter(|row| !row["responseProjection"].is_null());
+        let value = matches.next().map(|row| row["responseProjection"].clone());
+        if matches.next().is_some() {
+            return Err(SCHEMA);
+        }
+        let present = value.is_some();
+        let compact = self.export(id)?;
+        Ok(
+            json!({"schema":"traceglint.projected-response.v1","run":id,"status":if !r.partial()&&present{"ok"}else{"partial"},"observed":present,"projection":value,"coverage":compact["coverage"],"businessVerdict":"unknown"}),
         )
     }
 
@@ -596,6 +643,9 @@ impl Runtime {
             || x.topic.as_ref().map(|t| (&t.route, &t.field))
                 != y.topic.as_ref().map(|t| (&t.route, &t.field))
             || x.code_path != y.code_path
+            || x.response_match != y.response_match
+            || x.value_projection != y.value_projection
+            || x.console_projection != y.console_projection
         {
             return Err(Error(
                 "INCOMPARABLE_SCOPE",
@@ -619,7 +669,7 @@ impl Runtime {
             );
         }
         Ok(
-            json!({"schema":"traceglint.compare.v1","comparisonContract":"traceglint.bound-scope.v2","status":if x.partial() || y.partial(){"partial"}else{"ok"},
+            json!({"schema":"traceglint.compare.v1","comparisonContract":if x.value_projection.is_some()||x.console_projection.is_some(){"traceglint.bound-scope.v4"}else if x.response_match.is_some(){"traceglint.bound-scope.v3"}else{"traceglint.bound-scope.v2"},"status":if x.partial() || y.partial(){"partial"}else{"ok"},
             "before":a,"after":b,"delta":delta,"businessVerdict":"unknown","next":"Check expected action and independently persisted application state."}),
         )
     }
@@ -800,6 +850,13 @@ impl Runtime {
             ["start"] => self.start(60, None, None),
             ["start", s] => self.start(number(s)?, None, None),
             ["start", s, "--read-code", path] => self.start(number(s)?, Some(path), None),
+            ["start", s, "--response-match", route, field, expected] => {
+                let check = crate::response_match::ResponseMatch::new(field, expected)?;
+                self.start(number(s)?, Some(route), None)?;
+                let r = self.active.as_mut().ok_or(MISSING)?;
+                r.response_match = Some(check);
+                Ok(r.summary())
+            }
             ["start", s, "--include-origin", origin] => self.start(number(s)?, None, Some(origin)),
             [op @ ("stop" | "cancel"), id] => {
                 let id = number(id)?;
@@ -814,6 +871,8 @@ impl Runtime {
                 "runByteLimit":self.run_limit,"connectionFailed":self.browser.broken,"runs":self.history.iter().chain(&self.active).map(Run::summary).collect::<Vec<_>>()}),
             ),
             ["export", id] => self.export(number(id)?),
+            ["projected-response", id] => self.projected_response(number(id)?),
+            ["projected-console", id] => self.projected_console(number(id)?),
             ["compare", old, new] => self.compare(number(old)?, number(new)?),
             ["query", id, q] => self.batch(number(id)?, glint::program(q)?),
             ["batch", id, q] => {

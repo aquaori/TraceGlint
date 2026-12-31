@@ -31,6 +31,7 @@ pub struct Spec {
     pub line: u32,
     pub column: u32,
     pub local: String,
+    pub shape: Option<crate::projection::Shape>,
 }
 pub struct Job {
     cancel: Arc<AtomicBool>,
@@ -169,6 +170,11 @@ fn run(s: Spec, c: &AtomicBool, state: &Mutex<Value>, ready: &mut Ready) -> Resu
                             .and_then(|v| v.iter().find(|s| s["type"] == "local"))
                             .and_then(|v| v["object"]["objectId"].as_str())
                             .ok_or(CLEAN)?;
+                        if let Some(shape) = &s.shape {
+                            return crate::debug_values::sample(
+                                &mut b, &sid, scope, &s.local, shape, s.due,
+                            );
+                        }
                         let js = "function(name){const d=Object.getOwnPropertyDescriptor(this,name);if(!d||!('value' in d))return 'unavailable';const v=d.value;return v===null?'null':typeof v==='boolean'?v:typeof v==='number'&&v>=-1000000&&v<=1000000?v:'unavailable'}";
                         let value=b.call(Some(&sid),"Runtime.callFunctionOn",json!({"objectId":scope,"functionDeclaration":js,"arguments":[{"value":s.local}],"silent":true,"throwOnSideEffect":true,"returnByValue":true}),|_|{})?;
                         if !value["exceptionDetails"].is_null() {
@@ -208,8 +214,11 @@ fn run(s: Spec, c: &AtomicBool, state: &Mutex<Value>, ready: &mut Ready) -> Resu
                     if !resumed {
                         return Err(CLEAN);
                     }
+                    let sample = sample?;
+                    let partial =
+                        sample["kind"] == "projected" && sample["projection"]["complete"] != true;
                     return Ok(
-                        json!({"status":"ok","phase":"sampled","source":r.report["original"],"generated":{"path":s.manifest.generated,"line":r.point.line+1,"column":loc["columnNumber"].as_u64().ok_or(CLEAN)?+1},"local":s.local,"sample":sample?,"resumed":true,"breakpointRemoved":true,"liveFrameExported":false}),
+                        json!({"status":if partial{"partial"}else{"ok"},"phase":"sampled","source":r.report["original"],"generated":{"path":s.manifest.generated,"line":r.point.line+1,"column":loc["columnNumber"].as_u64().ok_or(CLEAN)?+1},"local":s.local,"sample":sample,"resumed":true,"breakpointRemoved":true,"liveFrameExported":false}),
                     );
                 }
                 if let Some(p) = b.poll()? {

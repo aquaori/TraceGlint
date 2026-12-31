@@ -163,6 +163,10 @@ pub struct Run {
     excluded: u64,
     pub cleanup: bool,
     pub code_path: Option<String>,
+    pub response_match: Option<crate::response_match::ResponseMatch>,
+    pub value_projection: Option<crate::projection::Shape>,
+    pub console_projection: Option<crate::console_values::Config>,
+    pub console_projection_seen: usize,
     pub code_row: Option<usize>,
     pub extra: Option<String>,
 }
@@ -208,6 +212,10 @@ impl Run {
             excluded: 0,
             cleanup: false,
             code_path: None,
+            response_match: None,
+            value_projection: None,
+            console_projection: None,
+            console_projection_seen: 0,
             code_row: None,
             extra: None,
         }
@@ -237,6 +245,14 @@ impl Run {
                 .as_ref()
                 .is_some_and(|t| !t.fenced && t.drops == 0 && t.gaps == 0)
     }
+    pub fn declare_console_projection(&mut self, shape: crate::console_values::Config) {
+        self.charged += 2048;
+        self.console_projection = Some(shape);
+    }
+    pub fn declare_value_projection(&mut self, shape: crate::projection::Shape) {
+        self.charged += crate::projection::MAX_PROJECTION_BYTES + 2048;
+        self.value_projection = Some(shape);
+    }
     pub fn partial(&self) -> bool {
         self.ledger.as_ref().is_some_and(|l| l.damaged())
             || self
@@ -263,7 +279,7 @@ impl Run {
             "generations":self.generations.as_ref().map(|g|json!({"rows":g.rows.len(),"gaps":g.lost,"excluded":g.excluded,"earlierHistory":"unknown","targetScope":"bound page and explicitly selected same-origin lifecycle scope; optional related worker depth documented separately","nestedWorkerCoverage":if g.nested{"same-origin dedicated workers through depth 2; pre-subscription history unknown"}else{"not guaranteed"},"depth2Subscriptions":g.subscriptions,"foreignFrameContents":"excluded"})),"gaps":self.gaps+if self.end.is_some(){self.early.len() as u64}else{0}+self.generations.as_ref().map_or(0,|g|g.lost)+self.topic.as_ref().map_or(0,|t|t.gaps+u64::from(t.fenced)),"excluded":self.excluded,
             "chargedBytes":self.charged,"byteLimit":self.byte_limit,"byteDrops":self.byte_drops,
             "sourceDrops":{"console":self.console_drops,"network":self.network_drops,"transport":self.topic.as_ref().map_or(0,|t|t.drops)},"transport":self.topic.as_ref().map(|t|json!({"rows":t.rows.len(),"fenced":t.fenced,"gaps":t.gaps,"numericProjection":t.field.is_some()})),"requests":self.requests.len(),"console":self.logs.len(),
-            "codePath":self.code_path,
+            "codePath":self.code_path,"responseMatchRequested":self.response_match.is_some(),"responseValueRequested":self.value_projection.is_some(),"consoleValueRequested":self.console_projection.is_some(),"consoleValueMatches":self.console_projection_seen,
             "scope":"main frame HTTP, default world console metadata","origin":self.origin,"additionalOrigin":self.extra},
         "cleanup":if self.end.is_some(){Some(self.cleanup)}else{None}})
     }
@@ -457,6 +473,25 @@ impl Run {
             row["stack"] = json!(stack);
             row["stackIncomplete"] = json!(bounded);
         }
+        if let Some(cfg) = &self.console_projection {
+            if !exception && self.epoch == 1 && cfg.accepts(kind, &v["args"]) {
+                self.console_projection_seen += 1;
+                if self.console_projection_seen > cfg.max() {
+                    row["consoleValueState"] = json!("event-limit");
+                    self.gaps += 1;
+                } else {
+                    let projected = cfg.apply(&v["args"]);
+                    let complete = projected["complete"] == true;
+                    row["consoleValueState"] = json!(if complete { "captured" } else { "partial" });
+                    if !complete {
+                        self.gaps += 1
+                    }
+                    row["consoleProjection"] = projected;
+                }
+            } else {
+                row["consoleValueState"] = json!("not_selected");
+            }
+        }
         if self.admit(true, &row) {
             if let Some((k, n)) = key.zip(group) {
                 self.groups.entry(k).or_insert(n);
@@ -466,6 +501,13 @@ impl Run {
     }
 
     fn network(&mut self, id: &str, method: &str, v: &Value) {
+        let state_key = if self.value_projection.is_some() {
+            "responseValueState"
+        } else if self.response_match.is_some() {
+            "responseCheckState"
+        } else {
+            "codeState"
+        };
         if let Some(p) = self.early.get_mut(id) {
             if method != "Network.requestWillBeSent" {
                 p.event(method, v);
@@ -520,8 +562,8 @@ impl Run {
                 } else {
                     "unknown"
                 });
-                if row["codeState"] == "requested" {
-                    row["codeState"] = json!("redirect")
+                if row[state_key] == "requested" {
+                    row[state_key] = json!("redirect")
                 }
             }
             let r = &v["request"];
@@ -620,12 +662,28 @@ impl Run {
             if verb.is_none() {
                 self.gaps += 1;
             }
-            let row = json!({"seq":self.requests.len()+1,"id":id,"hop":hop,"epoch":self.epoch,
+            let mut row = json!({"seq":self.requests.len()+1,"id":id,"hop":hop,"epoch":self.epoch,
                 "origin":origin,"preflightFor":parent,
                 "atMs":self.start.elapsed().as_millis(),"path":path(&url),"method":verb,
                 "initiator":location(&v["initiator"]["stack"]["callFrames"][0],&self.origin),
                 "status":null,"wireStatus":null,"cacheSource":null,"durationMs":null,"bytes":null,"outcome":"pending","code":null,
-                "codeState":if selected{"requested"}else{"not_captured"}});
+                "codeState":if selected&&self.response_match.is_none()&&self.value_projection.is_none(){"requested"}else{"not_captured"}});
+            if self.value_projection.is_some() {
+                row["responseProjection"] = Value::Null;
+                row["responseValueState"] = json!(if selected {
+                    "requested"
+                } else {
+                    "not_captured"
+                });
+            }
+            if self.response_match.is_some() {
+                row["responseMatches"] = Value::Null;
+                row["responseCheckState"] = json!(if selected {
+                    "requested"
+                } else {
+                    "not_captured"
+                });
+            }
             if self.admit(false, &row) {
                 if ambiguous.is_none() && v["redirectResponse"].is_null() && hop == 0 {
                     self.wire.insert(
@@ -697,8 +755,8 @@ impl Run {
             } else if v["response"]["fromPrefetchCache"] == true {
                 row["cacheSource"] = json!("prefetch_cache")
             }
-            if row["codeState"] == "requested" && v["response"]["mimeType"] != "application/json" {
-                row["codeState"] = json!("unsupported_type");
+            if row[state_key] == "requested" && v["response"]["mimeType"] != "application/json" {
+                row[state_key] = json!("unsupported_type");
                 self.gaps += 1;
             }
             return;
@@ -714,18 +772,18 @@ impl Run {
                 self.gaps += 1;
             }
             row["bytes"] = json!(bytes);
-            if row["codeState"] == "requested" {
+            if row[state_key] == "requested" {
                 if self.code_row.is_some() {
                     self.gaps += 1;
-                    row["codeState"] = json!("limit");
+                    row[state_key] = json!("limit");
                 } else {
                     self.code_row = Some(index);
                 }
             }
             row["outcome"] = json!("finished")
         } else {
-            if row["codeState"] == "requested" {
-                row["codeState"] = json!("failed");
+            if row[state_key] == "requested" {
+                row[state_key] = json!("failed");
                 self.gaps += 1;
             }
             row["failureKind"] = json!(
@@ -753,19 +811,41 @@ impl Run {
         }
     }
     pub fn extract_code(&mut self, index: usize, reply: Option<Value>) {
-        let code = reply
-            .filter(|v| v["base64Encoded"] == false)
-            .and_then(|v| {
-                v["body"]
-                    .as_str()
-                    .filter(|s| s.len() <= 65536)
-                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
-            })
-            .and_then(|body| body["code"].as_i64())
-            .and_then(|n| i32::try_from(n).ok());
+        let body = reply.filter(|v| v["base64Encoded"] == false).and_then(|v| {
+            v["body"]
+                .as_str()
+                .filter(|s| s.len() <= 65536)
+                .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        });
         let row = &mut self.requests[index];
-        row["code"] = json!(code);
-        row["codeState"] = json!(if code.is_some() {
+        if let Some(shape) = &self.value_projection {
+            if let Some(value) = &body {
+                let out = shape.apply(value);
+                let complete = out["complete"] == true;
+                row["responseProjection"] = out;
+                row["responseValueState"] = json!(if complete { "captured" } else { "partial" });
+                if !complete {
+                    self.gaps += 1
+                }
+            } else {
+                row["responseValueState"] = json!("unavailable");
+                self.gaps += 1
+            }
+            return;
+        }
+        let (present, state_key) = if let Some(sel) = &self.response_match {
+            let observed = body.as_ref().and_then(|v| sel.matches(v));
+            row["responseMatches"] = json!(observed);
+            (observed.is_some(), "responseCheckState")
+        } else {
+            let code = body
+                .as_ref()
+                .and_then(|v| v["code"].as_i64())
+                .and_then(|n| i32::try_from(n).ok());
+            row["code"] = json!(code);
+            (code.is_some(), "codeState")
+        };
+        row[state_key] = json!(if present {
             "captured"
         } else {
             self.gaps += 1;
