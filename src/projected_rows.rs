@@ -2,7 +2,7 @@
 //! No new CDP calls, raw bodies, log contents or debugger handles. All rows are derived on demand.
 use crate::{Error, MISSING, Result, capture::Run};
 use serde_json::{Value, json};
-const LIMIT: usize = 192; // At most three retained console events, each capped at 64 schema nodes.
+const LIMIT: usize = 192; // Per source: at most three retained events, each capped at 64 schema nodes.
 pub const SOURCE: &str = "diagnostics.projected";
 pub const FIELDS: &[&str] = &[
     "sourceName",
@@ -136,28 +136,37 @@ pub fn derive(run: &Run) -> Result<(Vec<Value>, bool)> {
             "Stop the explicitly granted projection run before querying derived values.",
         ));
     }
+    if run.projection_count() == 0 {
+        return Err(MISSING);
+    }
+    let mut all = Vec::new();
+    let mut known = true;
     if run.value_projection.is_some() {
         let (rows, complete, events) =
             derive_rows(&run.requests, "responseProjection", "network.requests")?;
-        return Ok((rows, complete && events == 1));
+        known &= complete && events == 1;
+        all.extend(rows);
     }
     if run.console_projection.is_some() {
         let (rows, complete, events) =
             derive_rows(&run.logs, "consoleProjection", "console.events")?;
-        return Ok((
-            rows,
-            complete && events > 0 && events == run.console_projection_seen,
-        ));
+        known &= complete && events > 0 && events == run.console_projection_seen;
+        all.extend(rows);
     }
     if let Some(t) = run.topic.as_ref().filter(|t| t.projection.is_some()) {
         let (rows, complete, events) =
             derive_rows(&t.rows, "streamProjection", "transport.messages")?;
-        return Ok((
-            rows,
-            complete && events > 0 && events == t.projection_seen && t.projection_drops == 0,
+        known &= complete && events > 0 && events == t.projection_seen && t.projection_drops == 0;
+        all.extend(rows);
+    }
+    // One HTTP and at most three events in each other source; sourceName+eventSeq is identity.
+    if all.len() > 7 * 64 {
+        return Err(Error(
+            "PROJECTION_LIMIT",
+            "Narrow the authorized projection schemas.",
         ));
     }
-    Err(MISSING)
+    Ok((all, known))
 }
 #[cfg(test)]
 mod tests {

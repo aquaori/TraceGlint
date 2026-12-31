@@ -201,6 +201,7 @@ impl Runtime {
             | ["response-project", _, _, _]
             | ["console-project", _, _]
             | ["stream-project", _, _, _, _]
+            | ["project-capture", _, _]
             | ["probe-style", _, _]
             | ["debug-arm", _, _, _, _, _, _]
             | ["debug-project", _, _, _, _, _, _, _]
@@ -275,6 +276,16 @@ impl Runtime {
             _ if self.probe.as_ref().is_some_and(|p| !p.done()) => return Err(BUSY),
             _ => {}
         }
+        if let ["project-capture", seconds, manifest] = &args[1..] {
+            let ttl = seconds.parse::<u64>().map_err(|_| INPUT)?;
+            if !(1..=30).contains(&ttl)
+                || l.expiry.saturating_duration_since(Instant::now()) < Duration::from_secs(ttl)
+            {
+                return Err(INPUT);
+            }
+            let grants = crate::projected_capture::Grants::parse(manifest)?;
+            return self.start_granted(ttl, (l.target, l.origin), grants);
+        }
         if let ["stream-project", seconds, route, direction, schema] = &args[1..] {
             let ttl = seconds.parse::<u64>().map_err(|_| INPUT)?;
             if !(1..=30).contains(&ttl)
@@ -298,10 +309,14 @@ impl Runtime {
                 return Err(INPUT);
             }
             let cfg = crate::console_values::Config::new(schema)?;
-            self.start_bound(ttl, None, None, (l.target.clone(), l.origin.clone()))?;
-            let r = self.active.as_mut().ok_or(SCHEMA)?;
-            r.declare_console_projection(cfg);
-            return Ok(r.summary());
+            return self.start_granted(
+                ttl,
+                (l.target, l.origin),
+                crate::projected_capture::Grants {
+                    console: Some(cfg),
+                    ..Default::default()
+                },
+            );
         }
         if let ["response-project", seconds, route, schema] = &args[1..] {
             let ttl = seconds.parse::<u64>().map_err(|_| INPUT)?;
@@ -311,10 +326,14 @@ impl Runtime {
                 return Err(INPUT);
             }
             let shape = crate::projection::Shape::parse(schema)?;
-            self.start_bound(ttl, Some(route), None, (l.target.clone(), l.origin.clone()))?;
-            let r = self.active.as_mut().ok_or(SCHEMA)?;
-            r.declare_value_projection(shape);
-            return Ok(r.summary());
+            return self.start_granted(
+                ttl,
+                (l.target, l.origin),
+                crate::projected_capture::Grants {
+                    http: Some((route.to_string(), shape)),
+                    ..Default::default()
+                },
+            );
         }
         if let ["heap-permit"] = &args[1..] {
             return Ok(

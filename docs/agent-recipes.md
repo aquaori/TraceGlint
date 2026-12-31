@@ -152,3 +152,29 @@ The explicit grant observes the first three matching-direction JSON messages (WS
 After sealing, a frozen program may bind an explicitly selected leaf of diagnostics.projected (filter valuePath, then select eventSeq and a typed value field). Use that eventSeq as the seq predicate in transport.messages to get the *same* message's channel, direction, transport or timing. The sourceName is transport.messages; eventSeq is run- and source-local, not an operation ID or message UUID. A same-sequence join is evidence identity, not causation or proof of application acknowledgment. The program's allowProjectedValues:true and an explicit SDK/MCP reader grant remain independently required. No values are returned from a generic transport query, default projection list, portable summary/export or MCP metadata tool. Use application/backend instrumentation or actual user-visible outcomes when asserting applied state.
 
 Transport value summaries/comparison are scope contract v5 and compare only like origin, target, route, direction and schema; earlier readers without v5 support fail closed. Existing numeric --json-id, ordinary metadata, v2–v4 summaries and older sealed program controls remain unchanged.
+
+
+## One operation, multiple authorized projections
+
+The local post-alpha command project-capture LEASE 20 grants.json arms two or three existing value policies together after target/document verification, before any selected observation. The operator supplies a local JSON file of at most 4096 bytes, e.g.:
+
+    {
+      "http": {
+        "route":"/commit",
+        "shape":{"fields":{"op":{"fields":{"id":{"text":24}}},"stored":"boolean"}}
+      },
+      "console": {
+        "level":"info","prefix":"apply:","maxEvents":1,"jsonArgs":[1],
+        "fields":{"arg1":{"fields":{"op":{"fields":{"id":{"text":24}}}}}}
+      },
+      "stream": {
+        "route":"/events","direction":"received",
+        "shape":{"fields":{"op":{"fields":{"id":{"text":24}}}}}
+      }
+    }
+
+Omit a policy you do not need; two are sufficient. HTTP still reads one bounded selected response when the run is sealed. Console and transport keep their existing event, input and output caps. The manifest grants no arbitrary evaluator or raw access; a sensitive shape, unknown property, invalid destination, unavailable budget, wrong lease or ambiguous framed stream scope refuses the whole arm. None of the otherwise valid policies is silently armed on failure. The three single-source commands also share this preparation boundary without changing their authorization scope.
+
+Drive the action once with your test driver and seal. Query diagnostics.projected with a sourceName predicate and valuePath (the same path can appear in different sources). For example, bind arrival from transport.messages at $.op.id; bind HTTP from network.requests at $.op.id; bind a tagged log from console.events at $.arg1.op.id. Select textValue/eventSeq explicitly. In a frozen program, compare the business-key values via scalar references, then return results and independent postconditions. eventSeq identifies an event only within its source and run; the two sources may both have seq=1. Leaves are grouped by source, not implicitly ordered as a timeline; do not use sequence or time proximity to infer causality. The same event can be joined to its own network/console/transport metadata by source and sequence.
+
+A missing or partial granted source cannot yield an all-source pass. In the independent local fixture, a 200 HTTP result and "stored":true still fail when SSE references a different operation key than the actual persisted identifier. A successfully persisted key with an omitted matching diagnostic log is unknown for the declared three-source assertion, not a capture failure disguised as success. A selected business claim and independent application truth remain distinct. Scope contract v6 and comparisons include the exact set of policies and their immutable route/shape/direction/prefix; old summary consumers can refuse v6 while current readers still accept v1–v5. Normal summaries omit actual values, and the separate recipe/reader permissions remain mandatory.

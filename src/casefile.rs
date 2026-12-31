@@ -128,7 +128,7 @@ fn sanitize(s: &Value) -> Result<Value> {
         return Err(BAD);
     }
     if let Some(c) = scope.get("contract") {
-        if c != 2 && c != 3 && c != 4 && c != 5 {
+        if c != 2 && c != 3 && c != 4 && c != 5 && c != 6 {
             return Err(BAD);
         };
         let ext = bools(scope, &FLAGS)?;
@@ -141,9 +141,10 @@ fn sanitize(s: &Value) -> Result<Value> {
         scopes["contract"] = c.clone();
         if (c != 3 && scope["responseMatchRequested"] == true)
             || (c != 4
+                && c != 6
                 && (scope["responseValueRequested"] == true
                     || scope["consoleValueRequested"] == true))
-            || (c != 5 && scope["streamValueRequested"] == true)
+            || (c != 5 && c != 6 && scope["streamValueRequested"] == true)
         {
             return Err(BAD);
         }
@@ -166,6 +167,24 @@ fn sanitize(s: &Value) -> Result<Value> {
                 return Err(BAD);
             }
             scopes["streamValueRequested"] = json!(true);
+        }
+        if c == 6 {
+            let h = scope["responseValueRequested"].as_bool().ok_or(BAD)?;
+            let con = scope["consoleValueRequested"].as_bool().ok_or(BAD)?;
+            let stream = scope["streamValueRequested"].as_bool().ok_or(BAD)?;
+            if usize::from(h) + usize::from(con) + usize::from(stream) < 2
+                || scopes["integerCodeRequested"] != false
+                || ext["stream"] != stream
+                || ext["scalarStreamProjection"] != false
+                || ext["correlationLedger"] != false
+                || ext["targets"] != false
+                || scopes["additionalOrigin"] != false
+            {
+                return Err(BAD);
+            }
+            scopes["responseValueRequested"] = json!(h);
+            scopes["consoleValueRequested"] = json!(con);
+            scopes["streamValueRequested"] = json!(stream);
         }
         if c == 3 {
             if scope["responseMatchRequested"] != true || scopes["integerCodeRequested"] != false {

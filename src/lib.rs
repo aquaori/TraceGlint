@@ -21,6 +21,7 @@ mod layout;
 mod preflight;
 mod probe;
 mod program;
+mod projected_capture;
 mod projected_rows;
 mod projection;
 mod records;

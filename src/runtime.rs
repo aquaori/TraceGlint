@@ -123,6 +123,11 @@ struct StorageView {
     origin: String,
     report: Value,
 }
+struct CaptureSetup {
+    route: Option<String>,
+    extra: Option<String>,
+    grants: crate::projected_capture::Grants,
+}
 pub struct Runtime {
     browser: Browser,
     owned: Option<control::Lease>,
@@ -470,9 +475,50 @@ impl Runtime {
         extra: Option<&str>,
         binding: (String, String),
     ) -> Result<Value> {
+        self.start_config(
+            ttl,
+            binding,
+            CaptureSetup {
+                route: code_path.map(str::to_owned),
+                extra: extra.map(str::to_owned),
+                grants: Default::default(),
+            },
+        )
+    }
+    fn start_granted(
+        &mut self,
+        ttl: u64,
+        binding: (String, String),
+        grants: crate::projected_capture::Grants,
+    ) -> Result<Value> {
+        let route = grants.http.as_ref().map(|(route, _)| route.clone());
+        self.start_config(
+            ttl,
+            binding,
+            CaptureSetup {
+                route,
+                extra: None,
+                grants,
+            },
+        )
+    }
+    fn start_config(
+        &mut self,
+        ttl: u64,
+        binding: (String, String),
+        setup: CaptureSetup,
+    ) -> Result<Value> {
         if self.active.is_some() {
             return Err(BUSY);
         }
+        if setup.grants.charge() > self.run_limit {
+            return Err(Error(
+                "PROJECTION_LIMIT",
+                "Use a larger explicitly configured capture budget or fewer selected sources.",
+            ));
+        }
+        let code_path = setup.route.as_deref();
+        let extra = setup.extra.as_deref();
         if !(1..=300).contains(&ttl) {
             return Err(INPUT);
         }
@@ -501,7 +547,7 @@ impl Runtime {
             json!({"targetId":target,"flatten":true}),
         )?;
         let sid = reply["sessionId"].as_str().ok_or(SCHEMA)?.to_owned();
-        let result = self.prepare(&sid, target, origin, ttl, code_path, extra);
+        let result = self.prepare(&sid, target, origin, ttl, setup);
         if result.is_err() {
             self.active = None;
             if self
@@ -569,10 +615,15 @@ impl Runtime {
         schema: &str,
         binding: (String, String),
     ) -> Result<Value> {
-        let mut topic = crate::streams::Topic::new(path, None)?;
-        topic.projection = Some(crate::streams::Projection::new(direction, schema)?);
-        self.start_bound(ttl, None, None, binding)?;
-        self.arm_stream(topic, None)
+        let stream = crate::projected_capture::Grants::stream(path, direction, schema)?;
+        self.start_granted(
+            ttl,
+            binding,
+            crate::projected_capture::Grants {
+                stream: Some(stream),
+                ..Default::default()
+            },
+        )
     }
     fn arm_stream(&mut self, topic: crate::streams::Topic, op: Option<u32>) -> Result<Value> {
         let sid = self.active.as_ref().ok_or(MISSING)?.sid.clone();
@@ -614,8 +665,7 @@ impl Runtime {
         target: String,
         origin: String,
         ttl: u64,
-        code_path: Option<&str>,
-        extra: Option<&str>,
+        setup: CaptureSetup,
     ) -> Result<Value> {
         self.call(Some(sid), "Page.enable", json!({}))?;
         let tree = self.call(Some(sid), "Page.getFrameTree", json!({}))?;
@@ -635,7 +685,7 @@ impl Runtime {
             frame["id"].as_str().ok_or(SCHEMA)?.to_owned(),
             Duration::from_secs(ttl),
         ));
-        let network = if code_path.is_some() {
+        let network = if setup.route.is_some() {
             json!({"maxPostDataSize":0,"maxResourceBufferSize":65536,"maxTotalBufferSize":1048576})
         } else {
             json!({"maxPostDataSize":0})
@@ -645,6 +695,16 @@ impl Runtime {
         let final_tree = self.call(Some(sid), "Page.getFrameTree", json!({}))?;
         let r = self.active.as_mut().ok_or(MISSING)?;
         arm_boundary(frame, &final_tree["frameTree"]["frame"], &origin, r)?;
+        if setup.grants.stream.is_some()
+            && final_tree["frameTree"]["childFrames"]
+                .as_array()
+                .is_some_and(|v| !v.is_empty())
+        {
+            return Err(Error(
+                "UNSUPPORTED",
+                "Stream attribution currently requires a single-frame document.",
+            ));
+        }
         r.initial_frame = Some(
             final_tree["frameTree"]["frame"]["id"]
                 .as_str()
@@ -658,10 +718,11 @@ impl Runtime {
                 .to_owned(),
         );
         r.byte_limit = self.run_limit;
-        r.state = "armed";
-        r.code_path = code_path.map(str::to_owned);
-        r.extra = extra.map(str::to_owned);
+        r.code_path = setup.route;
+        r.extra = setup.extra;
+        setup.grants.install(r);
         r.start = Instant::now();
+        r.state = "armed";
         self.next += 1;
         Ok(r.summary())
     }
@@ -795,7 +856,7 @@ impl Runtime {
         Ok(
             json!({"schema":"traceglint.summary.v1","status":if r.partial(){"partial"}else{"ok"},
             "run":id,"state":r.state,"cleanup":r.cleanup,"epochs":r.epoch,
-            "scope":{"contract":if r.topic.as_ref().is_some_and(|t|t.projection.is_some()){5}else if r.value_projection.is_some()||r.console_projection.is_some(){4}else if r.response_match.is_some(){3}else{2},"mainFrame":true,"additionalOrigin":r.extra.is_some(),"integerCodeRequested":r.code_path.is_some()&&r.response_match.is_none()&&r.value_projection.is_none(),"responseMatchRequested":r.response_match.is_some(),"responseValueRequested":r.value_projection.is_some(),"consoleValueRequested":r.console_projection.is_some(),"streamValueRequested":r.topic.as_ref().is_some_and(|t|t.projection.is_some()),"targets":r.generations.is_some(),"nestedTargets":r.generations.as_ref().is_some_and(|g|g.nested),"stream":r.topic.is_some(),"scalarStreamProjection":r.topic.as_ref().is_some_and(|t|t.field.is_some()),"correlationLedger":r.ledger.is_some()},
+            "scope":{"contract":r.scope_contract(),"mainFrame":true,"additionalOrigin":r.extra.is_some(),"integerCodeRequested":r.code_path.is_some()&&r.response_match.is_none()&&r.value_projection.is_none(),"responseMatchRequested":r.response_match.is_some(),"responseValueRequested":r.value_projection.is_some(),"consoleValueRequested":r.console_projection.is_some(),"streamValueRequested":r.topic.as_ref().is_some_and(|t|t.projection.is_some()),"targets":r.generations.is_some(),"nestedTargets":r.generations.as_ref().is_some_and(|g|g.nested),"stream":r.topic.is_some(),"scalarStreamProjection":r.topic.as_ref().is_some_and(|t|t.field.is_some()),"correlationLedger":r.ledger.is_some()},
             "coverage":{"dropped":coverage["dropped"],"gaps":coverage["gaps"],"pending":coverage["pending"],"excluded":coverage["excluded"]},
             "counts":{"requests":r.requests.len(),"console":r.logs.len(),"httpErrors":r.requests.iter().filter(|x|x["status"].as_u64().is_some_and(|n| n>=400)).count(),
             "finished":outcomes("finished"),"redirects":outcomes("redirect"),"cancelled":outcomes("cancelled"),"failed":outcomes("failed")},
@@ -881,7 +942,7 @@ impl Runtime {
             );
         }
         Ok(
-            json!({"schema":"traceglint.compare.v1","comparisonContract":if x.topic.as_ref().is_some_and(|t|t.projection.is_some()){"traceglint.bound-scope.v5"}else if x.value_projection.is_some()||x.console_projection.is_some(){"traceglint.bound-scope.v4"}else if x.response_match.is_some(){"traceglint.bound-scope.v3"}else{"traceglint.bound-scope.v2"},"status":if x.partial() || y.partial(){"partial"}else{"ok"},
+            json!({"schema":"traceglint.compare.v1","comparisonContract":match x.scope_contract(){6=>"traceglint.bound-scope.v6",5=>"traceglint.bound-scope.v5",4=>"traceglint.bound-scope.v4",3=>"traceglint.bound-scope.v3",_=>"traceglint.bound-scope.v2"},"status":if x.partial() || y.partial(){"partial"}else{"ok"},
             "before":a,"after":b,"delta":delta,"businessVerdict":"unknown","next":"Check expected action and independently persisted application state."}),
         )
     }
