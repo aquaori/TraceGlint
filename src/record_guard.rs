@@ -32,6 +32,9 @@ impl Recorder {
     pub fn external_trace(path: &str) -> Result<Self> {
         Self::open_mode(path, 2)
     }
+    pub fn external_heap(path: &str) -> Result<Self> {
+        Self::open_mode(path, 3)
+    }
     fn open_mode(path: &str, mode: u8) -> Result<Self> {
         let trace = mode == 1;
         if path.is_empty() || path.len() > 4096 {
@@ -127,7 +130,7 @@ pub(super) fn serve() -> Result<Value> {
         .read_exact(&mut magic)
         .and_then(|_| input.read_exact(&mut mode))
         .map_err(|_| FILE)?;
-    if &magic != MAGIC || mode[0] > 2 {
+    if &magic != MAGIC || mode[0] > 3 {
         return Err(FILE);
     }
     let n = read32(&mut input)? as usize;
@@ -138,7 +141,7 @@ pub(super) fn serve() -> Result<Value> {
     input.read_exact(&mut p).map_err(|_| FILE)?;
     let mut spool = Spool::new(
         std::str::from_utf8(&p).map_err(|_| FILE)?,
-        if mode[0] != 0 {
+        if matches!(mode[0], 1 | 2) {
             ".trace.json"
         } else {
             ".heapsnapshot"
@@ -161,14 +164,42 @@ pub(super) fn serve() -> Result<Value> {
         loop {
             let n = read32(&mut input)? as usize;
             if n == 0 {
-                if mode[0] == 2 {
-                    spool.file.as_mut().ok_or(FILE)?.flush().map_err(|_| FILE)?;
-                    let checked = crate::trace::index(spool.tmp.to_str().ok_or(FILE)?)?;
-                    if checked["recordCount"].as_u64().unwrap_or(0) == 0 {
-                        return Err(FILE);
+                let bytes = if matches!(mode[0], 2 | 3) {
+                    // Close the writer before the guarded reader opens the
+                    // spool; Windows heap import disallows sharing with writers.
+                    spool.seal()?;
+                    let path = spool.tmp.to_str().ok_or(FILE)?;
+                    if mode[0] == 2 {
+                        let checked = crate::trace::index(path)?;
+                        if checked["recordCount"].as_u64().unwrap_or(0) == 0 {
+                            return Err(FILE);
+                        }
+                    } else {
+                        // canonicalize on Windows returns a trusted local
+                        // verbatim drive path. The public large-input reader
+                        // intentionally rejects all UNC/verbatim strings, so
+                        // normalize ONLY our verified local drive spool.
+                        #[cfg(windows)]
+                        let path = path
+                            .strip_prefix(r"\\?\")
+                            .filter(|p| {
+                                let b = p.as_bytes();
+                                b.len() >= 3
+                                    && b[0].is_ascii_alphabetic()
+                                    && b[1] == b':'
+                                    && b[2] == b'\\'
+                            })
+                            .unwrap_or(path);
+                        let checked = crate::large_heap::census(path, "TraceGlintValidationOnly")?;
+                        if checked["status"] != "ok" || checked["nodes"].as_u64().unwrap_or(0) == 0
+                        {
+                            return Err(FILE);
+                        }
                     }
-                }
-                let bytes = spool.publish()?;
+                    spool.publish_sealed()?
+                } else {
+                    spool.publish()?
+                };
                 writeln!(output, "{bytes}")
                     .and_then(|_| output.flush())
                     .map_err(|_| FILE)?;

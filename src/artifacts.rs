@@ -85,13 +85,23 @@ impl Spool {
         self.bytes += bytes.len();
         Ok(())
     }
-    fn publish(&mut self) -> Result<usize> {
+    fn seal(&mut self) -> Result<()> {
         self.file.take().ok_or(FILE)?.sync_all().map_err(|_| FILE)?;
         if self.bytes < 2 {
             return Err(FILE);
         }
+        Ok(())
+    }
+    fn publish_sealed(&self) -> Result<usize> {
+        if self.file.is_some() || self.bytes < 2 {
+            return Err(FILE);
+        }
         fs::hard_link(&self.tmp, &self.dest).map_err(|_| FILE)?;
         Ok(self.bytes)
+    }
+    fn publish(&mut self) -> Result<usize> {
+        self.seal()?;
+        self.publish_sealed()
     }
 }
 impl Drop for Spool {
@@ -208,16 +218,36 @@ fn chrome() -> Result<(PrivateChrome, Browser, (u16, Uuid))> {
     }
     Err(TIMEOUT)
 }
-/// Framed, explicit handoff from the application-owned Playwright performance session.
+/// Framed, explicit handoff from the application-owned Playwright recorder.
 pub fn store_existing_trace(out: &str) -> Result<Value> {
+    store_existing(out, None)
+}
+pub fn store_existing_heap(out: &str, budget_mib: u32) -> Result<Value> {
+    if !(1..=32).contains(&budget_mib) {
+        return Err(crate::INPUT);
+    }
+    store_existing(out, Some(budget_mib as usize * (1 << 20)))
+}
+fn store_existing(out: &str, heap_budget: Option<usize>) -> Result<Value> {
     use std::io::Read;
-    let mut d = guard::Recorder::external_trace(out)?;
+    let mut d = if heap_budget.is_some() {
+        guard::Recorder::external_heap(out)?
+    } else {
+        guard::Recorder::external_trace(out)?
+    };
     let mut input = std::io::stdin().lock();
     let mut m = [0; 8];
     input.read_exact(&mut m).map_err(|_| FILE)?;
-    if &m != b"TGTRACE1" {
+    if &m
+        != if heap_budget.is_some() {
+            b"TGHEAP01"
+        } else {
+            b"TGTRACE1"
+        }
+    {
         return Err(FILE);
     }
+    let mut charged = 0usize;
     let mut buf = vec![0; 65536];
     loop {
         let mut n = [0; 4];
@@ -230,13 +260,19 @@ pub fn store_existing_trace(out: &str) -> Result<Value> {
             };
             break;
         }
-        if n > buf.len() {
+        if n > buf.len() || n > heap_budget.unwrap_or(CAP).saturating_sub(charged) {
             return Err(LIMIT);
         }
         input.read_exact(&mut buf[..n]).map_err(|_| FILE)?;
         d.push(&buf[..n])?;
+        charged += n;
     }
     let bytes = d.publish()?;
+    if let Some(max_bytes) = heap_budget {
+        return Ok(
+            json!({"status":"ok","kind":"v8-heapsnapshot","bytes":bytes,"maxBytes":max_bytes,"scope":"explicit local framed input; browser identity and capture scope verified separately by owner-side recorder","parsedBeforePublish":true}),
+        );
+    }
     Ok(
         json!({"status":"ok","kind":"chrome-trace-json","bytes":bytes,"scope":"explicit local framed input; browser identity and capture scope are verified separately by the owner-side recorder","parsedBeforePublish":true}),
     )

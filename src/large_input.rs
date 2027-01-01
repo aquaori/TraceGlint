@@ -47,11 +47,20 @@ pub struct Lex<R> {
     quoted: bool,
     esc: bool,
     token: usize,
+    token_limit: usize,
     depth: usize,
     nested: Option<(usize, u64)>,
     pos: u64,
 }
 pub fn reader(f: &mut File) -> BufReader<Lex<&mut File>> {
+    reader_with_token_limit(f, 256 * 1024)
+}
+/// A real V8 string table can contain megabyte-scale script text. Admit one
+/// bounded token at a time for this specific reader, never retain/output it.
+pub fn heap_reader(f: &mut File) -> BufReader<Lex<&mut File>> {
+    reader_with_token_limit(f, 4 * 1024 * 1024)
+}
+fn reader_with_token_limit(f: &mut File, token_limit: usize) -> BufReader<Lex<&mut File>> {
     BufReader::with_capacity(
         65536,
         Lex {
@@ -59,6 +68,7 @@ pub fn reader(f: &mut File) -> BufReader<Lex<&mut File>> {
             quoted: false,
             esc: false,
             token: 0,
+            token_limit,
             depth: 0,
             nested: None,
             pos: 0,
@@ -76,7 +86,7 @@ impl<R: Read> Read for Lex<R> {
             }
             if self.quoted {
                 self.token += 1;
-                if self.token > 256 * 1024 {
+                if self.token > self.token_limit {
                     return Err(limit());
                 }
                 if self.esc {

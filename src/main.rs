@@ -43,7 +43,8 @@ trace-workbench <local.trace.json> --memory-mib <16..128> (one validated read; u
 trace-profiles <local.trace.json> | trace-cpu <local.trace.json> <pid> <tid> <profile-id> <from-us> <to-us> --symbol <name> | --hotspots (opt-in bounded function-name projection)
 heap-census <local.heapsnapshot> --class <constructor> (streamed counts and shallow bytes, not retained sizes)
 heap-class-cut <local.heapsnapshot> --class <constructor> --memory-mib <16..384> (rooted reachability with/without the whole class)
-trace-store-stdin <new.trace.json> --local-raw (framed input from opt-in Playwright performance recorder; never attach or navigate)
+trace-store-stdin <new.trace.json> --local-raw (framed owner capture; never attach)
+heap-store-stdin <new.heapsnapshot> --local-raw --max-mib <1..32> (framed verified owner capture; no browser access)
 trace-record <loopback-url> <1..10 seconds> <new.trace.json> --local-raw (new clean browser)
 trace-index <trace.json> | trace-window <trace.json> <pid> <tid> <fromUs> <toUs> [--symbol name]
 heap-record <own-lease> <new.heapsnapshot> --local-raw [--gc] | heap-inspect <snapshot> --class Name
@@ -425,6 +426,9 @@ fn cli() -> Result<Value> {
         ),
         ["trace-store-stdin", out, "--local-raw"] => {
             traceglint::artifacts::store_existing_trace(out)
+        }
+        ["heap-store-stdin", out, "--local-raw", "--max-mib", budget] => {
+            traceglint::artifacts::store_existing_heap(out, budget.parse().map_err(|_| INPUT)?)
         }
         ["trace-record", raw, secs, out, "--local-raw"] => {
             traceglint::artifacts::record_trace(raw, secs.parse().map_err(|_| INPUT)?, out)

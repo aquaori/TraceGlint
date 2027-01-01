@@ -25,4 +25,27 @@ const receipt = await captureOwnedPage({
 - Capture is intentionally shorter and smaller than offline import: inspect the adapter's time limits; Chromium uses an 8 MiB recording buffer, output is capped at 32 MiB. If Chromium indicates data loss, the recording receipt is partial. Actual scope, capture loss and analyzer gaps are three separate facts.
 - Analyze the saved file with `trace-index`, `trace-window` (fine-detail bounded), `trace-scan` or `trace-slice`. The adapter only coordinates capture; native Rust validates the trace before a new output becomes visible. Choose a fresh output even on retries. Keep a summary/checksum, then remove sensitive raw test material when no longer needed.
 
+## Snapshot the same existing page's heap
+
+Use the same independently verified BrowserServer and Page, not a CDP port or personal browser. On the caller-owned page, take a baseline, perform actual authorized test actions, then take another snapshot on that same page. No replacement page, automatic UI operation, reload, or GC call other than the explicit selection:
+
+```ts
+import { captureOwnedHeap } from './adapters/playwright/trace.mjs';
+const snapshotOptions = {
+  server, page, expectedOrigin: fixtureOrigin,
+  executable: absoluteTraceglintExe, sha256: expectedNativeReleaseHash,
+  syntheticLocalRaw: true as const,
+  gc: true, maxMiB: 16, maxCaptureMs: 15000
+};
+const baseline = await captureOwnedHeap({...snapshotOptions, output: baselinePath});
+// Existing test runner performs and independently verifies its real UI actions.
+const after = await captureOwnedHeap({...snapshotOptions, output: afterPath});
+```
+
+The main-page target must be the one verified dedicated temporary BrowserServer process, nonpersistent context, explicit local origin and unchanged document; no additional page or child frame. Worker heaps are not captured as a whole-process aggregate. Choose `gc` explicitly; false declines the additional CDP GC request, not a promise the V8 snapshot itself causes no GC. The capture deadline is 1–30s, with separate bounded identity/cleanup/native validation waits; the raw budget is 1–32 MiB, enforced both in the owner and native spool. The additional chunk queue is at most 8 MiB; it refuses excess rather than buffering without bound. Snapshot collection can itself substantially disturb Chromium memory/time; raw output budget is not a browser RSS bound. The owner must coordinate exclusive profiler use on this isolated test page.
+
+The native guard validates the complete heap schema, counts, indexes and unique node IDs before publishing a fresh file. No raw snapshot or script strings are returned through the API. On cancellation/invalid scope/budget/format it abandons the spool; it never closes the owner browser/page. An in-flight CDP snapshot is not forcefully canceled at the browser level; it waits a short grace for its own command and detaches its own sessions. If cleanup cannot be verified, it specifically fails with HEAP_CLEANUP_UNCONFIRMED. The verified capture boundary precedes the native commit marker; do not assume aborting after that marker undoes an already completed snapshot. Raw files are sensitive local artifacts. Analyze with `heap-census`, `heap-inspect` and `heap-compare`, then remove or protect the raw files.
+
+See [real existing-page memory investigation](../../docs/real-memory.md) for seeded retention on actual upstream TodoMVC, native and independent object counts, stream cancellation, and a real large script-string limit repair.
+
 See `lab/m7-existing-page.ts` for failure/foreign-owner recovery tests, `lab/m7-todomvc.ts` for an external, pinned app using synthetic records, and [complex real TodoMVC profiling](../../docs/real-performance.md) for actual larger-state bulk/clear UI tasks and independent profiler checks. Neither is evidence for Firefox, WebKit or a remote-browser tenancy.

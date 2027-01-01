@@ -318,7 +318,7 @@ fn analyze(path: &str, selected: &str, budget: Option<u32>) -> Result<Value> {
         graph: budget.is_some(),
     };
     let h = {
-        let mut d = serde_json::Deserializer::from_reader(large_input::reader(&mut f));
+        let mut d = serde_json::Deserializer::from_reader(large_input::heap_reader(&mut f));
         let h = d
             .deserialize_map(Header(&mut n))
             .map_err(large_input::error)?;
@@ -342,7 +342,7 @@ fn analyze(path: &str, selected: &str, budget: Option<u32>) -> Result<Value> {
         bytes: 0,
     };
     {
-        let mut d = serde_json::Deserializer::from_reader(large_input::reader(&mut f));
+        let mut d = serde_json::Deserializer::from_reader(large_input::heap_reader(&mut f));
         d.deserialize_map(Data(&s, &n, &mut t))
             .map_err(large_input::error)?;
         d.end().map_err(large_input::error)?

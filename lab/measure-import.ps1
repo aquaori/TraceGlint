@@ -1,5 +1,5 @@
 # Measures only the child CLI that imports an explicitly selected fixture.
-[CmdletBinding()]param([Parameter(Mandatory)][string]$Binary,[Parameter(Mandatory)][string]$InputFile,[ValidateSet('trace','heap','stream-trace','heap-census','heap-cut','stream-cpu','stream-hotspots')][string]$Kind,[int]$EndUs)
+[CmdletBinding()]param([Parameter(Mandatory)][string]$Binary,[Parameter(Mandatory)][string]$InputFile,[ValidateSet('trace','heap','stream-trace','heap-census','heap-cut','stream-cpu','stream-hotspots')][string]$Kind,[int]$EndUs,[ValidatePattern('^[A-Za-z0-9_$]{1,64}$')][string]$ClassName='Selected')
 $ErrorActionPreference='Stop'
 # Query process memory counters directly to avoid timing dominated by the
 # PowerShell Process.Refresh pipeline on a short import. Keep own process handle.
@@ -30,7 +30,7 @@ $si=[Diagnostics.ProcessStartInfo]::new()
 $si.FileName=(Resolve-Path -LiteralPath $Binary).Path
 $si.UseShellExecute=$false;$si.CreateNoWindow=$true
 $si.RedirectStandardOutput=$true;$si.RedirectStandardError=$true
-$argv=switch($Kind){'trace' {@('trace-window',$InputFile,'7','9','0',[string]$EndUs)} 'stream-trace' {@('trace-slice',$InputFile,'7','9','0',[string]$EndUs)} 'stream-cpu'{@('trace-cpu',$InputFile,'7','9','0xabc','0',[string]$EndUs,'--symbol','update')} 'stream-hotspots'{@('trace-cpu',$InputFile,'7','9','0xabc','0',[string]$EndUs,'--hotspots')} 'heap-cut'{@('heap-class-cut',$InputFile,'--class','Selected','--memory-mib','320')} 'heap-census'{@('heap-census',$InputFile,'--class','Selected')} default{@('heap-inspect',$InputFile,'--class','Selected')}}
+$argv=switch($Kind){'trace' {@('trace-window',$InputFile,'7','9','0',[string]$EndUs)} 'stream-trace' {@('trace-slice',$InputFile,'7','9','0',[string]$EndUs)} 'stream-cpu'{@('trace-cpu',$InputFile,'7','9','0xabc','0',[string]$EndUs,'--symbol','update')} 'stream-hotspots'{@('trace-cpu',$InputFile,'7','9','0xabc','0',[string]$EndUs,'--hotspots')} 'heap-cut'{@('heap-class-cut',$InputFile,'--class',$ClassName,'--memory-mib','320')} 'heap-census'{@('heap-census',$InputFile,'--class',$ClassName)} default{@('heap-inspect',$InputFile,'--class',$ClassName)}}
 foreach($a in $argv){$si.ArgumentList.Add($a)}
 $p=[Diagnostics.Process]::new();$p.StartInfo=$si
 try{
