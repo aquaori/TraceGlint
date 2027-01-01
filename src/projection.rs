@@ -13,7 +13,7 @@ pub enum Shape {
     List(usize, Box<Shape>),
 }
 pub const MAX_PROJECTION_BYTES: usize = 2048;
-fn key_ok(k: &str) -> bool {
+pub(crate) fn key_ok(k: &str) -> bool {
     let low = k.to_ascii_lowercase();
     !k.is_empty()
         && k.len() <= 24

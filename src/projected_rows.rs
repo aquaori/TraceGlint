@@ -129,6 +129,25 @@ fn derive_rows(
     }
     Ok((out, complete, events))
 }
+// Same leaf semantics for one already-authorized, retained JSON storage
+// projection. No new input access, and no event identity is implied.
+pub(crate) fn storage_leaves(projection: &Value) -> Result<Vec<Value>> {
+    let (mut rows, _, events) = derive_rows(
+        &[json!({"projection":projection})],
+        "projection",
+        crate::storage::JSON_BOUNDARY_SOURCE,
+    )?;
+    if events != 1 || rows.len() > 64 {
+        return Err(MISSING);
+    }
+    for row in &mut rows {
+        let map = row.as_object_mut().ok_or(MISSING)?;
+        for key in ["sourceName", "eventSeq", "epoch", "atMs"] {
+            map.remove(key);
+        }
+    }
+    Ok(rows)
+}
 pub fn derive(run: &Run) -> Result<(Vec<Value>, bool)> {
     if run.end.is_none() {
         return Err(Error(

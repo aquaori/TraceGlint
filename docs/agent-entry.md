@@ -237,8 +237,9 @@ Comparison returns a moved/not-moved witness for the selected projection
 only (not repeated value content) and always leaves `businessVerdict`
 unknown. True reload, server state and application state must be checked
 independently. JSON refs are not imported into the old numeric storage
-program boundary; legacy presence, integer and named record reads remain
-unchanged. No new default SDK/MCP or owned launch value permissions.
+program boundary; the separate exact JSON leaf view described below enables
+explicitly granted composition. Legacy presence, integer and named record
+reads remain unchanged. No new default SDK/MCP or owned launch value permissions.
 
 Actual pinned upstream [DUEL TodoMVC](https://github.com/tastejs/todomvc/tree/ff43b02e59dfa604386bb382034b2cd07c2bcd8a/examples/duel)
 static distribution in sandboxed Windows Chromium (no modification to the
@@ -261,3 +262,60 @@ Final optimized Windows binary SHA-256
 `4f1cc0fd2e77bb01d8484b2305c9cbeeb4b37ac8f208d469d5b0812fb2b763c3`
 (4,285,952 bytes); `lab/m50-storage-json.ts` uses exact locally available
 pinned Git blobs and no network, separate from the synthetic HTTP case.
+
+
+## Compose an exact JSON storage leaf with HTTP evidence (development source)
+
+For an explicit action hypothesis, take the authorized JSON snapshots
+immediately before arming a capture and immediately after normally sealing
+it, in the same local target/origin and the measured initial/final document.
+If testing persistence, include the actual same-origin reload inside the
+run rather than reload afterward. Then use a sealed Glint program such as:
+
+```glint
+allow projected values
+let old = view "@actual-before-ref" path "$.cfg.revision"
+let current = view "@actual-after-ref" path "$.cfg.revision"
+let reply = requests | where path == "/save" | where method == "PUT" | first status
+assert same: old.projectionId == current.projectionId
+assert after: current.phase == "after"
+assert http: reply.status == 204
+assert revision: current.numberValue == 11
+return {before: old.numberValue, restored: current.numberValue, kind: current.valueKind, http: reply.status}
+```
+
+Replace the exact authorized ref strings and the expected fields/values
+with those from your own test. This can also be expressed in the existing
+typed Program JSON by adding `viewPath` to a `view` binding; it is a single
+exact path of a leaf already retained under the chosen shape. No wildcard,
+new read, arbitrary script, getter or full-record import. The legacy numeric
+boundary is unchanged. Inspect available fields in `capabilities storage`.
+Use explicit `valueKind` for actual `null` or `empty-array`, not an unavailable
+null value; unselected/missing path or partial projection stays unknown.
+No field identity or other raw JSON is fetched. A program requires the
+additional `allow projected values` grant. The existing host's registered
+SDK program path can use a specific recipe under its explicit value grant;
+ad-hoc view import remains forbidden even with value permission. No new
+default MCP or launch authority. The exact existing five-second boundary,
+two-second observation, target/origin/frame/loader and normal sealed-run
+checks apply. Snapshot IDs do not prove which application code caused the
+state, and only user-defined hypotheses receive pass/fail/unknown.
+
+Actual sandboxed Chromium local save/reload test: three real PUT 204s and
+independent backend revision 11. In the stale case the app actually
+restored integer 7, and the selected persistence hypothesis failed. In the
+repaired case it restored integer 11 and passed. In the third case the
+app stored string "11" (UI displayed 11) despite the authorized expected
+number type, so the value stayed unavailable and the hypothesis unknown.
+In all three cases independent server reload reports and actual browser
+storage matched their corresponding UI. Text Glint, typed JSON program and
+explicitly registered SDK agreed; duplicate/wrong/unselected paths cannot
+expand authority. Actual wrong target, extra later reload, missing grant,
+unqualified old view and ad-hoc imports were rejected. Actual boolean false,
+text, null and empty-array leaves were distinguished. These tests support
+the specified bounded hypotheses, not a generic proof of business success
+or arbitrary causality.
+
+Final optimized Windows binary SHA-256
+`961affcf0f6514e96541a827416905b2d8f844de81b9c2b64b1334dc787a12b2`
+(4,318,720 bytes); `lab/m51-json-boundary.ts` actual test.

@@ -347,6 +347,9 @@ pub fn capability_topic(name: &str) -> Result<Value> {
     for key in topic.sections {
         copy_section(&mut sections, &overview, key);
     }
+    if name == "storage" {
+        sections["jsonBoundary"] = json!({"source":"storage.json.boundary","fields":crate::storage::json_boundary_columns(),"form":"operator-authorized sealed program view ref + exact viewPath; Glint view REF path PATH; allow projected values required","maxRetained":8,"maxGapMs":5000,"maxSnapshotMs":2000,"scope":"same bound target/origin and observed first/final document; absent/unavailable distinguished; no event time or causal guarantee"});
+    }
     if name == "issues" {
         sections["policyObservation"] = json!({"scope":"one fresh owned document, policy mode only","supported":"ContentSecurityPolicyIssue fixed violation enum/report-only and exact safe directive keyword (otherwise null)","maxNotifications":128,"maxGroups":16,"timing":"may replay; no exact event time, action correlation, unique issue count or missing-issue proof","forbidden":"borrowed page, additional target/frame, second document, raw URL/source/details, arbitrary audit"});
     }

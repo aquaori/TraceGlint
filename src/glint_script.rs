@@ -42,7 +42,7 @@ pub const HELP: &str = concat!(
     "let failures = network.requests | where status >= 500 | count\n",
     "assert oneFailure: failures.count == 1\n",
     "return {status: failed.status, failures: failures.count}\n",
-    "Refs: binding.field (row 0), binding[2].field, rows(binding, 4, status,method). Explicit scalar select+take or first fields; let name = view \"@actual-ref\" imports a frozen snapshot (types checked at run time). Add 'allow projected values' before lets for opt-in data leaves. Four lets/asserts; no loops or effects.\n",
+    "Refs: binding.field (row 0), binding[2].field, rows(binding, 4, status,method). Explicit scalar select+take or first fields; let name = view \"@actual-ref\" imports a frozen snapshot (types checked at run time). Add 'allow projected values' before lets for opt-in data leaves. JSON storage ref: view \"@actual-ref\" path \"$.field\" (one exact already-projected leaf, requires grant). Four lets/asserts; no loops or effects.\n",
     "Watch: watch network.requests within 5000ms | where status >= 500 | min 1 | select method,status | retain 1\n",
     "Open before your external test action; await WATCH 3000, watch-status WATCH, watch-cancel WATCH. Positive retained witnesses, not proof of absence. Use explicit ms/s; legacy bare watch within is milliseconds.\n",
     "Projection: project within 20s\nhttp \"/save\" {code: number, state: text(24)}\n",
@@ -569,7 +569,18 @@ impl<'a> Parser<'a> {
                 }
                 self.env.insert(name.clone(), None);
                 self.deferred = true;
-                lets.push(json!({"name":name,"view":key}));
+                let mut binding = json!({"name":name,"view":key});
+                if self.eat("path") {
+                    if !allow {
+                        return Err(self.err(crate::projected_rows::NO_GRANT));
+                    }
+                    let path = self.text()?;
+                    if !crate::storage::valid_leaf_path(&path) {
+                        return Err(self.err(REF));
+                    }
+                    binding["viewPath"] = json!(path);
+                }
+                lets.push(binding);
             } else {
                 let (q, cols) = self.plan(allow)?;
                 self.env.insert(name.clone(), Some(cols));

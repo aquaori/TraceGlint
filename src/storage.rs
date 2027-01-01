@@ -225,6 +225,82 @@ pub(crate) struct Stamped {
     pub loader: String,
 }
 pub const BOUNDARY_SOURCE: &str = "storage.boundary";
+pub const JSON_BOUNDARY_SOURCE: &str = "storage.json.boundary";
+// Only an exact scalar/empty-container leaf path in the same finite Shape
+// vocabulary; not general JSONPath, traversal or a browser instruction.
+pub fn valid_leaf_path(path: &str) -> bool {
+    let Some(mut rest) = path
+        .strip_prefix('$')
+        .filter(|_| path.is_ascii() && path.len() <= 128)
+    else {
+        return false;
+    };
+    let mut depth = 0;
+    while !rest.is_empty() {
+        depth += 1;
+        if depth > 4 {
+            return false;
+        }
+        if let Some(after) = rest.strip_prefix('.') {
+            let n = after
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                .count();
+            if !crate::projection::key_ok(&after[..n]) {
+                return false;
+            }
+            rest = &after[n..];
+        } else if let Some(after) = rest.strip_prefix('[') {
+            let b = after.as_bytes();
+            if b.len() < 2 || !matches!(b[0], b'0'..=b'7') || b[1] != b']' {
+                return false;
+            }
+            rest = &after[2..];
+        } else {
+            return false;
+        }
+    }
+    true
+}
+pub fn json_boundary_columns() -> crate::program::Columns {
+    [
+        ("phase", "string"),
+        ("gapMs", "number"),
+        ("snapshotMs", "number"),
+        ("projectionId", "number"),
+        ("storageKind", "string"),
+        ("present", "boolean"),
+        ("differentDocument", "boolean"),
+        ("boundaryEpoch", "number"),
+        ("valuePath", "string"),
+        ("valueKind", "string"),
+        ("textValue", "string"),
+        ("numberValue", "number"),
+        ("booleanValue", "boolean"),
+        ("unavailableReason", "string"),
+        ("projectionComplete", "boolean"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.into(), v))
+    .collect()
+}
+pub(crate) fn json_boundary_rows(report: &Value, meta: Value) -> Result<Vec<Value>> {
+    let mut rows = if report["projection"].is_object() {
+        crate::projected_rows::storage_leaves(&report["projection"])?
+    } else {
+        let absent = report["present"] == false;
+        vec![
+            json!({"valuePath":"$","valueKind":if absent{"absent"}else{"unavailable"},"projectionComplete":absent,
+            "textValue":null,"numberValue":null,"booleanValue":null,"unavailableReason":if absent{Value::Null}else{report["lookup"].clone()}}),
+        ]
+    };
+    let fields = meta.as_object().ok_or(INPUT)?;
+    for row in &mut rows {
+        row.as_object_mut().ok_or(INPUT)?.extend(fields.clone());
+    }
+    Ok(rows)
+}
+
 pub fn boundary_columns() -> crate::program::Columns {
     [
         ("phase", "string"),
@@ -299,6 +375,43 @@ pub fn observe(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exact_storage_leaf_paths_and_unavailable_states() {
+        for p in ["$", "$.rev", "$.list[0].done", "$.list[7].next"] {
+            assert!(valid_leaf_path(p));
+        }
+        for p in [
+            "",
+            "$.token",
+            "$.a[*]",
+            "$.a[8]",
+            "$..a",
+            "$.a[00]",
+            "$.a['b']",
+            "$.a.b.c.d.e",
+            "$.a[0]suffix",
+        ] {
+            assert!(!valid_leaf_path(p));
+        }
+        let shape=Shape::parse(r#"{"fields":{"actual":"null","red":{"text":32},"empty":{"items":"boolean","maxItems":2}}}"#).unwrap();
+        let report=json_projection(&json!({"present":true,"raw":r#"{"actual":null,"red":"name@example.invalid","empty":[]}"#}),&shape).unwrap();
+        let rows = json_boundary_rows(&report, json!({"projectionId":3})).unwrap();
+        let at = |p: &str| rows.iter().find(|r| r["valuePath"] == p).unwrap();
+        assert_eq!(at("$.actual")["valueKind"], "null");
+        assert_eq!(at("$.empty")["valueKind"], "empty-array");
+        assert_eq!(at("$.red")["valueKind"], "unavailable");
+        assert_eq!(at("$.red")["unavailableReason"], "redacted");
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.get("atMs").is_some() || r.to_string().contains("name@example.invalid"))
+        );
+        let missing = json_projection(&json!({"present":false}), &shape).unwrap();
+        assert_eq!(
+            json_boundary_rows(&missing, json!({})).unwrap()[0]["valueKind"],
+            "absent"
+        );
+    }
     #[test]
     fn json_projection_census_is_bounded_and_private() {
         let shape =

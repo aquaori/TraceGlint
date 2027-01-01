@@ -487,12 +487,6 @@ impl Runtime {
                 .iter()
                 .find(|x| x.serial == n)
                 .ok_or(EVICTED)?;
-            if matches!(v.mode, StorageProjection::Json(_)) {
-                return Err(Error(
-                    "UNSUPPORTED",
-                    "JSON storage refs require an explicit storage-diff; not importable to the numeric storage boundary.",
-                ));
-            }
             let mismatch = Error(
                 "SCOPE_MISMATCH",
                 "Storage boundary must match the exact target, origin and measured initial/final document, within five seconds of its normally sealed run.",
@@ -519,6 +513,19 @@ impl Runtime {
             let seen = (v.stamp.frame.as_str(), v.stamp.loader.as_str());
             if seen != expected {
                 return Err(mismatch);
+            }
+            if matches!(v.mode, StorageProjection::Json(_)) {
+                let rows = crate::storage::json_boundary_rows(
+                    &v.report,
+                    json!({"phase":phase,"gapMs":gap,"snapshotMs":elapsed,"projectionId":v.projection_id,"storageKind":v.kind,"present":v.report["present"],"differentDocument":seen!=initial,"boundaryEpoch":if phase=="before"{1}else{r.epoch}}),
+                )?;
+                return Ok(crate::program::Imported {
+                    source: crate::storage::JSON_BOUNDARY_SOURCE.into(),
+                    cols: crate::storage::json_boundary_columns(),
+                    rows,
+                    known: v.report["status"] == "ok" && !r.partial(),
+                    requires_values: true,
+                });
             }
             let row = json!({"phase":phase,"gapMs":gap,"snapshotMs":elapsed,"projectionId":v.projection_id,"storageKind":v.kind,
                 "present":v.report["present"],"integerRequested":v.mode==StorageProjection::Integer,"integer":v.report["integer"],"lookup":v.report["lookup"],

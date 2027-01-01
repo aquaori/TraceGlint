@@ -48,6 +48,8 @@ struct Decl {
     name: String,
     query: Option<Plan>,
     view: Option<String>,
+    #[serde(rename = "viewPath")]
+    view_path: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -246,9 +248,19 @@ pub fn execute(
             if d.query.is_some() || key.len() > 96 {
                 return Err(REF);
             }
-            let b = import(&key)?;
+            let mut b = import(&key)?;
             if b.requires_values && !p.allow_values {
                 return Err(crate::projected_rows::NO_GRANT);
+            }
+            if b.source == crate::storage::JSON_BOUNDARY_SOURCE {
+                let path=d.view_path.as_deref().filter(|s|crate::storage::valid_leaf_path(s)).ok_or(Error("PROGRAM_REF","Select one exact already-projected JSON leaf with viewPath (Glint: view REF path \"$.field\")."))?;
+                b.rows.retain(|r| r["valuePath"].as_str() == Some(path));
+                if b.rows.len() > 1 {
+                    return Err(REF);
+                }
+                b.known &= b.rows.len() == 1;
+            } else if d.view_path.is_some() {
+                return Err(REF);
             }
             bytes += b
                 .rows
@@ -259,7 +271,7 @@ pub fn execute(
                 return Err(BUDGET);
             }
             partial |= !b.known;
-            stages.push(json!({"name":d.name,"source":b.source,"rows":b.rows.len(),"state":if b.known{"observed"}else{"partial"},"origin":if b.source==crate::boundary::SOURCE||b.source==crate::storage::BOUNDARY_SOURCE{"boundary-snapshot"}else{"frozen-view"}}));
+            stages.push(json!({"name":d.name,"source":b.source,"rows":b.rows.len(),"state":if b.known{"observed"}else{"partial"},"origin":if b.source==crate::boundary::SOURCE||b.source==crate::storage::BOUNDARY_SOURCE||b.source==crate::storage::JSON_BOUNDARY_SOURCE{"boundary-snapshot"}else{"frozen-view"}}));
             env.insert(
                 d.name,
                 Bound {
@@ -270,6 +282,9 @@ pub fn execute(
                 },
             );
             continue;
+        }
+        if d.view_path.is_some() {
+            return Err(REF);
         }
         let mut q = d.query.ok_or(REF)?;
         if q.source == crate::projected_rows::SOURCE && !p.allow_values {
