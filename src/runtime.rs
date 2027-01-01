@@ -1142,7 +1142,7 @@ impl Runtime {
             (projection_rows, source_complete) = crate::projected_rows::derive(r)?;
             &projection_rows
         } else if plan.source == "run.coverage" {
-            coverage_rows = crate::program::coverage(&r.summary());
+            coverage_rows = crate::program::coverage(r);
             &coverage_rows
         } else if plan.source == "network.requests" {
             if !r.sources.network() {
@@ -1159,13 +1159,30 @@ impl Runtime {
             }
             &r.logs
         };
+        let basis = r.evidence_basis(&plan.source);
+        let evidence_complete = basis != "incomplete" && source_complete;
         let Output {
             rows,
             matched,
             unknown,
             verdict,
-        } = plan.execute(data, r.state == "done" && !r.partial() && source_complete)?;
+        } = plan.execute(data, evidence_complete)?;
         let mut meta = r.summary();
+        meta["runStatus"] = meta["status"].clone();
+        meta["sourceComplete"] = json!(evidence_complete);
+        meta["completenessBasis"] = json!(if evidence_complete {
+            basis
+        } else {
+            "incomplete"
+        });
+        meta["sourceStatus"] = json!(if evidence_complete
+            && unknown == 0
+            && verdict != Some("unknown")
+        {
+            "ok"
+        } else {
+            "partial"
+        });
         if unknown > 0 || verdict == Some("unknown") || !source_complete {
             meta["status"] = json!("partial")
         }
@@ -1239,7 +1256,7 @@ impl Runtime {
             }
             results.push(
                 json!({"ref":page["ref"],"source":page["source"],"matched":page["matched"],
-                "viewRows":page["viewRows"],"unknown":page["unknown"],"verdict":page["verdict"],
+                "viewRows":page["viewRows"],"unknown":page["unknown"],"verdict":page["verdict"],"sourceStatus":page["sourceStatus"],"sourceComplete":page["sourceComplete"],"completenessBasis":page["completenessBasis"],
                 "first":page["rows"][0],"truncated":page["viewRows"].as_u64().unwrap_or(0)>1}),
             );
         }
@@ -1424,13 +1441,13 @@ impl Runtime {
                         "Stop the capture before composing a frozen evidence program.",
                     ));
                 }
-                crate::program::execute(
+                let mut report = crate::program::execute(
                     id,
                     text,
                     self.view_limit,
                     |plan| {
                         let (_, v, _) = self.prepare_view(id, plan, self.serial + 1)?;
-                        Ok((v.rows, v.meta["status"] == "ok"))
+                        Ok((v.rows, v.meta["sourceStatus"] == "ok"))
                     },
                     |key| {
                         if let Some(imported) =
@@ -1467,11 +1484,21 @@ impl Runtime {
                             source: v.meta["source"].as_str().ok_or(INPUT)?.to_owned(),
                             cols,
                             rows: v.rows.clone(),
-                            known: v.meta["status"] == "ok" && v.meta["state"] == "done",
+                            known: v.meta["sourceStatus"] == "ok" && v.meta["state"] == "done",
                             requires_values: v.meta["source"] == crate::projected_rows::SOURCE,
                         })
                     },
-                )
+                )?;
+                report["runStatus"] = json!(if run.partial() { "partial" } else { "ok" });
+                report["metadataSourceBasis"] = json!({
+                    "network.requests":if run.sources.network(){run.evidence_basis("network.requests")}else{"not-captured"},
+                    "console.events":if run.sources.console(){run.evidence_basis("console.events")}else{"not-captured"},
+                    "transport.messages":if run.topic.is_some(){run.evidence_basis("transport.messages")}else{"not-captured"}
+                });
+                if run.partial() {
+                    report["status"] = json!("partial");
+                }
+                Ok(report)
             }
             ["query", id, q] => self.batch(number(id)?, glint::program(q)?),
             ["batch", id, q] => {

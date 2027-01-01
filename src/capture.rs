@@ -169,6 +169,7 @@ pub struct Run {
     pub final_document: Option<(String, String)>,
     pub same_document_stop: bool,
     pub context: Option<i64>,
+    pub context_stable: bool,
     pub epoch: u64,
     pub start: Instant,
     pub ttl: Duration,
@@ -223,6 +224,7 @@ impl Run {
             final_document: None,
             same_document_stop: false,
             context: None,
+            context_stable: true,
             epoch: 1,
             start: Instant::now(),
             ttl,
@@ -347,6 +349,59 @@ impl Run {
                     || !self.early.is_empty()
                     || !self.cleanup))
     }
+    // A narrowly proven metadata-source boundary. Do not relax global
+    // Run.partial: an unfinished HTTP request is not a known HTTP result.
+    // Only when *that alone* explains the partial run, a separately
+    // witnessed metadata source may be complete over the same document.
+    pub fn evidence_basis(&self, source: &str) -> &'static str {
+        if self.end.is_none() || self.state != "done" || !self.cleanup {
+            return "incomplete";
+        }
+        if !self.partial() {
+            return "whole-run";
+        }
+        if self.pending.is_empty()
+            || !self.early.is_empty()
+            || self.gaps != 0
+            || self.dropped != 0
+            || self.epoch != 1
+            || !self.same_document_stop
+            || !self.context_stable
+            || self.context.is_none()
+            || self.generations.is_some()
+            || self.ledger.is_some()
+            || self.code_path.is_some()
+            || self.response_match.is_some()
+            || self.projection_count() != 0
+            || self.extra.is_some()
+            || self.topic.as_ref().is_some_and(|t| {
+                t.fenced
+                    || t.gaps > 0
+                    || t.drops > 0
+                    || t.url_scope_excluded > 0
+                    || t.field.is_some()
+                    || t.projection.is_some()
+            })
+        {
+            return "incomplete";
+        }
+        match source {
+            "console.events"
+                if self.sources.console() && self.context.is_some() && self.context_stable =>
+            {
+                "isolated-pending-http"
+            }
+            "transport.messages"
+                if self
+                    .topic
+                    .as_ref()
+                    .is_some_and(|t| t.admitted_channels() > 0) =>
+            {
+                "isolated-pending-http"
+            }
+            _ => "incomplete",
+        }
+    }
     pub fn summary(&self) -> Value {
         json!({"run":self.id,"target":self.target,"epoch":self.epoch,"state":self.state,
         "status":if self.partial(){"partial"}else{"ok"},
@@ -354,7 +409,7 @@ impl Run {
             "ttlMs":self.ttl.as_millis(),"pending":self.pending.len(),"unresolvedPreflights":self.early.len(),"dropped":self.dropped+self.topic.as_ref().map_or(0,|t|t.drops),
             "generations":self.generations.as_ref().map(|g|json!({"rows":g.rows.len(),"gaps":g.lost,"excluded":g.excluded,"earlierHistory":"unknown","targetScope":"bound page and explicitly selected same-origin lifecycle scope; optional related worker depth documented separately","nestedWorkerCoverage":if g.nested{"same-origin dedicated workers through depth 2; pre-subscription history unknown"}else{"not guaranteed"},"depth2Subscriptions":g.subscriptions,"foreignFrameContents":"excluded"})),"gaps":self.gaps+if self.end.is_some(){self.early.len() as u64}else{0}+self.generations.as_ref().map_or(0,|g|g.lost)+self.topic.as_ref().map_or(0,|t|t.gaps+u64::from(t.fenced)),"excluded":self.excluded,
             "chargedBytes":self.charged,"byteLimit":self.byte_limit,"byteDrops":self.byte_drops,
-            "sourceEnabled":{"network":self.sources.network(),"console":self.sources.console()},"sourceDrops":{"console":self.sources.console().then_some(self.console_drops),"network":self.sources.network().then_some(self.network_drops),"transport":self.topic.as_ref().map_or(0,|t|t.drops)},"transport":self.topic.as_ref().map(|t|json!({"rows":t.rows.len(),"fenced":t.fenced,"gaps":t.gaps,"admittedChannels":t.admitted_channels(),"urlScopeExcludedChannels":t.url_scope_excluded,"queryMetadataAllowed":t.query_metadata,"numericProjection":t.field.is_some(),"valueProjection":t.projection.is_some(),"projectionMatches":t.projection_seen,"projectionDrops":t.projection_drops,"projectionIncomplete":t.projection_incomplete})),"requests":self.sources.network().then_some(self.requests.len()),"console":self.sources.console().then_some(self.logs.len()),
+            "sourceEnabled":{"network":self.sources.network(),"console":self.sources.console()},"defaultContextStable":self.sources.console().then_some(self.context_stable),"sourceDrops":{"console":self.sources.console().then_some(self.console_drops),"network":self.sources.network().then_some(self.network_drops),"transport":self.topic.as_ref().map_or(0,|t|t.drops)},"transport":self.topic.as_ref().map(|t|json!({"rows":t.rows.len(),"fenced":t.fenced,"gaps":t.gaps,"admittedChannels":t.admitted_channels(),"urlScopeExcludedChannels":t.url_scope_excluded,"queryMetadataAllowed":t.query_metadata,"numericProjection":t.field.is_some(),"valueProjection":t.projection.is_some(),"projectionMatches":t.projection_seen,"projectionDrops":t.projection_drops,"projectionIncomplete":t.projection_incomplete})),"requests":self.sources.network().then_some(self.requests.len()),"console":self.sources.console().then_some(self.logs.len()),
             "codePath":self.code_path,"valueGrantCount":self.projection_count(),"responseMatchRequested":self.response_match.is_some(),"responseValueRequested":self.value_projection.is_some(),"consoleValueRequested":self.console_projection.is_some(),"consoleValueMatches":self.console_projection_seen,
             "scope":match self.sources{Sources::Both=>"main frame HTTP, default world console metadata",Sources::Network=>"main frame HTTP only; console not collected",Sources::Console=>"default world console metadata only; network not collected"},"origin":self.origin,"additionalOrigin":self.extra},
         "cleanup":if self.end.is_some(){Some(self.cleanup)}else{None}})
@@ -415,14 +470,23 @@ impl Run {
             "Page.frameNavigated" if v["frame"]["parentId"].is_null() => {
                 self.epoch += 1;
                 self.context = None;
+                self.context_stable = false;
                 if !self.same(&v["frame"]["url"]) || v["frame"]["id"] != self.frame {
                     self.state = "scope_changed";
                 }
             }
-            "Runtime.executionContextsCleared" => self.context = None,
+            "Runtime.executionContextsCleared" => {
+                if self.state == "armed" {
+                    self.context_stable = false;
+                }
+                self.context = None;
+            }
             "Runtime.executionContextDestroyed"
                 if v["executionContextId"].as_i64() == self.context =>
             {
+                if self.state == "armed" {
+                    self.context_stable = false;
+                }
                 self.context = None
             }
             "Runtime.executionContextCreated" => {
@@ -431,7 +495,11 @@ impl Run {
                     && c["auxData"]["isDefault"] == true
                     && c["origin"] == self.origin
                 {
-                    self.context = c["id"].as_i64()
+                    let next = c["id"].as_i64();
+                    if self.state == "armed" && self.context != next {
+                        self.context_stable = false;
+                    }
+                    self.context = next
                 }
             }
             _ if self.state != "armed" => {}

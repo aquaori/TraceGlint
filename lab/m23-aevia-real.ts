@@ -268,6 +268,26 @@ try{
  }else{
   assert.equal(aRows,0);assert.equal(bRows,0);assert.ok(aseal.coverage.transport.urlScopeExcludedChannels>0&&bseal.coverage.transport.urlScopeExcludedChannels>0);assert.equal(aseal.status,'partial');assert.equal(bseal.status,'partial')
  }
+ // M24: independently witnessed transport metadata remains known only when
+ // unfinished main-frame HTTP alone caused the sealed run to be partial.
+ // Do not use this assertion to claim any decoded business operation.
+ let sourceCompleteness:any=null
+ if(process.env.TRACEGLINT_AEVIA_SOURCE_PROOF==='1'){
+  assert.equal(allow,true)
+  const local=async(api:ReturnType<typeof attach>,id:string,seal:any,n:number,requests:any[])=>{
+   assert.equal(seal.status,'partial');assert.equal(seal.state,'done');assert.equal(seal.cleanup,true)
+   assert.equal(seal.coverage.pending,1);assert.equal(seal.coverage.gaps,0);assert.equal(seal.coverage.dropped,0);assert.equal(seal.epoch,1);assert.equal(seal.coverage.defaultContextStable,true)
+   assert.equal(requests[0].method,'GET');assert.match(requests[0].path,/^\/assets\/canvasWorker-[A-Za-z0-9_-]+\.js$/);assert.equal(requests[0].status,null)
+   const t=await api.asyncCmd(['query',id,'transport.messages | count'],5)
+   assert.equal(t.runStatus,'partial');assert.equal(t.status,'partial');assert.equal(t.sourceStatus,'ok');assert.equal(t.sourceComplete,true);assert.equal(t.completenessBasis,'isolated-pending-http');assert.equal(t.rows[0].count,n)
+   const h=await api.asyncCmd(['query',id,'network.requests | where outcome == "pending" | count'],5)
+   assert.equal(h.sourceComplete,false)
+   const program=await api.asyncCmd(['glint-program',id,'metadata','let w = transport.messages | count\nlet h = network.requests | where outcome == "pending" | count\nassert transportObserved: w.count >= 1\nassert httpKnown: h.count == 1\nreturn {frames:w.count,pendingObserved:h.count}'],5)
+   assert.equal(program.status,'partial');assert.equal(program.runStatus,'partial');assert.equal(program.verdict,'unknown');assert.deepEqual(program.assertions.map((x:any)=>x.verdict),['pass','unknown']);assert.equal(program.metadataSourceBasis['transport.messages'],'isolated-pending-http');assert.equal(program.metadataSourceBasis['network.requests'],'incomplete')
+   return {transport:{count:t.rows[0].count,runStatus:t.runStatus,sourceStatus:t.sourceStatus,sourceComplete:t.sourceComplete,completenessBasis:t.completenessBasis},httpSourceComplete:h.sourceComplete,program}
+  }
+  sourceCompleteness={a:await local(a,ar,aseal,aRows,pendingRequests.a),b:await local(b,br,bseal,bRows,pendingRequests.b)}
+ }
  const realFrames={a:frameCounts(wa.frames.slice(startA)),b:frameCounts(wb.frames.slice(startB))}
  assert.ok(realFrames.a['sent:text']||realFrames.a['sent:binary']);assert.ok(realFrames.b['sent:text']||realFrames.b['sent:binary'])
  assert.ok(realFrames.a['received:text']||realFrames.a['received:binary']);assert.ok(realFrames.b['received:text']||realFrames.b['received:binary'])
@@ -279,8 +299,8 @@ try{
  const reloadedInk=await Promise.all(corridor.map(async(pt,i)=>{try{const v=await wait(()=>visible(pb,pt),v=>v.dark>blankB[i]+5,8000);await stable(pb,pt);const stableInk=await visible(pb,pt);return {blankDark:blankB[i],reloadedDark:stableInk.dark,inkPresent:stableInk.dark>blankB[i]+5,exactHashMatch:stableInk.hash===ref[i]}}catch{return {blankDark:blankB[i],reloadedDark:null,inkPresent:false,exactHashMatch:false}}}))
  const readBack=reloadedInk.map(x=>x.exactHashMatch)
  const committedHashes=new Set(persisted.cmds.map(c=>c.hash)),matchingWire=(s:typeof wa)=>s.frames.filter(f=>f.cmdHash&&committedHashes.has(f.cmdHash)).length
- const receipt={...mark(),nativeSHA256:nativeHash,backend:{head,sourceArchiveSHA256:sourceHash,binarySHA256:backendHash,offlineBuild:true,bytes:readFileSync(backendExe).length,goReal:true,goVersion:provenance.goVersion,freshDB:true,signedTestCatalog:catalog,apgPackageHashes:apgHashes,trustPolicy:'require-signed (fixture-only public key)',initial:before,after:persisted,outputBytes:backendOutputBytes},frontend:{artifactManifest:manifest,served:[...served],provenance:'Bytes snapshotted from existing ignored dist; not claimed to match committed backend source',userCheckoutStatusUnchanged:sha(git(['status','--short','--untracked-files=no']))===statusHash,realDualUI:stages,reloadStripHashMatches:readBack,reloadInk:reloadedInk},network:{sameOriginTransparentRealGoProxy:true,proxiedHttp,proxiedWs,servedHttpStatuses,unauthorized,deniedExternal,independentFrames:{a:frameCounts(wa.frames),b:frameCounts(wb.frames),duringStrokes:realFrames,socketQueryPresent:true,backendCommandIdMatches:{a:matchingWire(wa),b:matchingWire(wb)}},traceglint:{separateExactTargetDaemons:true,admission:{a:aAdmit,b:bAdmit},aRows,bRows,aSeal:aseal,bSeal:bseal,pendingRequests,parity,queryMetadataOptIn:allow,noBinaryAppDecoderClaim:true}}}
- const file='output/m23-aevia-real-'+Date.now()+'.json';writeFileSync(file,JSON.stringify(receipt,null,2)+'\n',{flag:'wx'});console.log(file,JSON.stringify({stages,readBack,reloadedInk,passivePending:pendingRequests,parity,realFrames,admissions:[aAdmit,bAdmit],streams:[aRows,bRows],transport:[aseal.coverage.transport,bseal.coverage.transport],guestCount:persisted.guests,dbCount:persisted.count}))
+ const receipt={...mark(),nativeSHA256:nativeHash,backend:{head,sourceArchiveSHA256:sourceHash,binarySHA256:backendHash,offlineBuild:true,bytes:readFileSync(backendExe).length,goReal:true,goVersion:provenance.goVersion,freshDB:true,signedTestCatalog:catalog,apgPackageHashes:apgHashes,trustPolicy:'require-signed (fixture-only public key)',initial:before,after:persisted,outputBytes:backendOutputBytes},frontend:{artifactManifest:manifest,served:[...served],provenance:'Bytes snapshotted from existing ignored dist; not claimed to match committed backend source',userCheckoutStatusUnchanged:sha(git(['status','--short','--untracked-files=no']))===statusHash,realDualUI:stages,reloadStripHashMatches:readBack,reloadInk:reloadedInk},network:{sameOriginTransparentRealGoProxy:true,proxiedHttp,proxiedWs,servedHttpStatuses,unauthorized,deniedExternal,independentFrames:{a:frameCounts(wa.frames),b:frameCounts(wb.frames),duringStrokes:realFrames,socketQueryPresent:true,backendCommandIdMatches:{a:matchingWire(wa),b:matchingWire(wb)}},traceglint:{separateExactTargetDaemons:true,admission:{a:aAdmit,b:bAdmit},aRows,bRows,aSeal:aseal,bSeal:bseal,pendingRequests,parity,queryMetadataOptIn:allow,sourceCompleteness,noBinaryAppDecoderClaim:true}}}
+ const file='output/m23-aevia-real-'+Date.now()+'.json';writeFileSync(file,JSON.stringify(receipt,null,2)+'\n',{flag:'wx'});console.log(file,JSON.stringify({stages,readBack,reloadedInk,passivePending:pendingRequests,parity,realFrames,admissions:[aAdmit,bAdmit],streams:[aRows,bRows],sourceCompleteness,transport:[aseal.coverage.transport,bseal.coverage.transport],guestCount:persisted.guests,dbCount:persisted.count}))
 }catch(error){
  // Only synthetic fixture views, no storage/session values and no raw network payload.
  if(attemptPages.length){

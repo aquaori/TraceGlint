@@ -70,9 +70,22 @@ function aggregatePlan(q){
  else stop('INVALID_PLAN')
  return checked
 }
+const bases=['whole-run','isolated-pending-http','incomplete','not-captured']
+function sourceProof(x,s){
+ const present=['sourceStatus','sourceComplete','completenessBasis','runStatus'].filter(k=>Object.hasOwn(x,k)).length
+ if(!present){const ok=s.status==='ok'&&x.status==='ok'&&!int(x.unknown);return {runStatus:s.status,sourceStatus:ok?'ok':'partial',sourceComplete:ok,completenessBasis:ok?'whole-run':'incomplete'}}
+ if(present!==4||x.runStatus!==s.status||!['ok','partial'].includes(x.sourceStatus)||typeof x.sourceComplete!=='boolean'||!bases.slice(0,3).includes(x.completenessBasis))stop('INVALID_EVIDENCE')
+ if(x.sourceComplete!==(x.completenessBasis!=='incomplete')||x.sourceStatus==='ok'&&(!x.sourceComplete||int(x.unknown)!==0))stop('INCONSISTENT_EVIDENCE')
+ if(x.completenessBasis==='whole-run'&&s.status!=='ok')stop('INCONSISTENT_EVIDENCE')
+ if(x.completenessBasis==='isolated-pending-http'){
+  const e=s.scope.extended
+  if(s.status!=='partial'||s.state!=='done'||!s.cleanup||s.epochs!==1||!s.coverage.pending||s.coverage.gaps||s.coverage.dropped||s.scope.additionalOrigin||s.scope.integerCodeRequested||!e||e.targets||e.correlationLedger||e.scalarStreamProjection||e.responseMatchRequested||e.responseValueRequested||e.consoleValueRequested||e.streamValueRequested||x.source!=='console.events'||x.coverage?.defaultContextStable!==true)stop('INCONSISTENT_EVIDENCE')
+ }
+ return {runStatus:x.runStatus,sourceStatus:x.sourceStatus,sourceComplete:x.sourceComplete,completenessBasis:x.completenessBasis}
+}
 function aggregateResult(q,x,s){
  if(x.run!==s.run||x.source!==q.source||x.state!==s.state||!Array.isArray(x.rows)||x.truncated!==false||x.offset!==0||x.returned!==x.rows.length||x.viewRows!==x.rows.length)stop('INVALID_EVIDENCE')
- const unknown=int(x.unknown),matched=int(x.matched),base={run:s.run,source:q.source,matched,unknown,status:s.status==='ok'&&x.status==='ok'&&!unknown?'ok':'partial',coverage:s.coverage,businessVerdict:'unknown'}
+ const unknown=int(x.unknown),matched=int(x.matched),base={run:s.run,source:q.source,matched,unknown,status:s.status==='ok'&&x.status==='ok'&&!unknown?'ok':'partial',...sourceProof(x,s),coverage:s.coverage,businessVerdict:'unknown'}
  if(q.group!==undefined){const labelsFor=q.group==='statusClass'?['1xx','2xx','3xx','4xx','5xx']:labels[q.group],allowed=new Set([...labelsFor,'unknown','other']);let total=0,last=''
   const buckets=x.rows.map(r=>{if(!obj(r)||!allowed.has(r.bucket)||r.bucket<=last)stop('INVALID_EVIDENCE');last=r.bucket;const count=int(r.count,true);total+=count;return frozen({bucket:r.bucket,count})})
   if(total!==matched)stop('INVALID_EVIDENCE');return frozen({...base,kind:'group',field:q.group,buckets:frozen(buckets)})
@@ -88,7 +101,15 @@ const recipeName=s=>typeof s==='string'&&/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(s)&
 function frozenResult(v,id,name){
  if(v.schema!=='traceglint.frozen-program.v1'||v.run!==id||!Array.isArray(v.assertions)||v.assertions.length>4||![null,'pass','fail','unknown'].includes(v.verdict)||!Object.hasOwn(v,'result')||!Number.isSafeInteger(v.unavailableReturnedFields)||v.unavailableReturnedFields<0)stop('INVALID_EVIDENCE');
  if(v.assertions.some(c=>!obj(c)||!recipeName(c.name)||!['pass','fail','unknown'].includes(c.verdict)))stop('INVALID_EVIDENCE');
- return frozen({run:id,program:name,status:v.status,verdict:v.verdict,assertions:immutableResult(v.assertions),result:immutableResult(v.result),unavailableReturnedFields:v.unavailableReturnedFields})
+ const runStatus=v.runStatus??null
+ if(runStatus!==null&&!['ok','partial'].includes(runStatus)||runStatus==='partial'&&v.status!=='partial')stop('INVALID_EVIDENCE')
+ let metadataSourceBasis=null
+ if(v.metadataSourceBasis!==undefined){
+  const keys=['network.requests','console.events','transport.messages'];if(!obj(v.metadataSourceBasis)||Object.keys(v.metadataSourceBasis).length!==3||runStatus===null||!keys.every(k=>bases.includes(v.metadataSourceBasis[k])))stop('INVALID_EVIDENCE')
+  if(keys.some(k=>runStatus==='partial'&&v.metadataSourceBasis[k]==='whole-run'||runStatus==='ok'&&v.metadataSourceBasis[k]==='isolated-pending-http'||k==='network.requests'&&v.metadataSourceBasis[k]==='isolated-pending-http'))stop('INCONSISTENT_EVIDENCE')
+  metadataSourceBasis=frozen(Object.fromEntries(keys.map(k=>[k,v.metadataSourceBasis[k]])))
+ }
+ return frozen({run:id,program:name,status:v.status,runStatus,metadataSourceBasis,verdict:v.verdict,assertions:immutableResult(v.assertions),result:immutableResult(v.result),unavailableReturnedFields:v.unavailableReturnedFields})
 }
 function glintSchema(x,id,allowValues){
  if(x.schema!=='traceglint.glint-catalog.v1'||x.allowProjectedValues!==allowValues||x.viewImports!==false||!obj(x.sources)||typeof x.example!=='string'||Buffer.byteLength(x.example)>1024||typeof x.syntax!=='string'||Buffer.byteLength(x.syntax)>1024)stop('INVALID_EVIDENCE')
@@ -164,7 +185,7 @@ export async function openEvidenceReader(options){
   projectedResponse:id=>guard([id],async()=>{if(!allowValues)stop('VALUES_NOT_GRANTED');const s=await snapshot(id);if(!s.scope.extended?.responseValueRequested)stop('NOT_CAPTURED');const x=await call(['projected-response',String(id)]);if(x.schema!=='traceglint.projected-response.v1'||x.run!==id||typeof x.observed!=='boolean'||(!x.observed&&x.projection!==null)||x.status==='ok'&&(!x.observed||x.projection?.complete!==true||s.status!=='ok'))stop('INVALID_EVIDENCE');return frozen({run:id,status:x.status,observed:x.observed,projection:x.observed?valueProjection(x.projection):null,coverage:s.coverage,businessVerdict:'unknown'})}),
   projectedConsole:id=>guard([id],async()=>{if(!allowValues)stop('VALUES_NOT_GRANTED');const s=await snapshot(id);if(!s.scope.extended?.consoleValueRequested)stop('NOT_CAPTURED');const x=await call(['projected-console',String(id)]);if(x.schema!=='traceglint.projected-console.v1'||x.run!==id||!Array.isArray(x.entries)||x.entries.length>3||int(x.matched)<x.entries.length||x.status==='ok'&&(s.status!=='ok'||!x.entries.length||x.matched!==x.entries.length))stop('INVALID_EVIDENCE');const entries=x.entries.map(e=>{if(!obj(e)||x.status==='ok'&&e.projection?.complete!==true||!['log','info','warning','error','debug'].includes(e.level))stop('INVALID_EVIDENCE');return frozen({seq:int(e.seq,true),level:e.level,projection:valueProjection(e.projection)})});return frozen({run:id,status:x.status,matched:x.matched,entries:frozen(entries),coverage:s.coverage,businessVerdict:'unknown'})}),
   count:(id,q)=>guard([id],async()=>{const plan=countPlan(q),sealed=await snapshot(id);const data=await call(['plan',String(id),JSON.stringify(plan)]);if(data.run!==id||data.source!==plan.source||data.state!==sealed.state||!Array.isArray(data.rows)||data.rows.length!==1)stop('INVALID_EVIDENCE')
-   const observed=int(data.rows[0].count),unknown=int(data.unknown);return frozen({run:id,source:plan.source,observed,unknownPredicateRows:unknown,status:sealed.status==='ok'&&data.status==='ok'&&!unknown?'ok':'partial',coverage:sealed.coverage,businessVerdict:'unknown'})}),
+   const observed=int(data.rows[0].count),unknown=int(data.unknown);return frozen({run:id,source:plan.source,observed,unknownPredicateRows:unknown,status:sealed.status==='ok'&&data.status==='ok'&&!unknown?'ok':'partial',...sourceProof(data,sealed),coverage:sealed.coverage,businessVerdict:'unknown'})}),
   aggregate:(id,q)=>guard([id],async()=>{const plan=aggregatePlan(q),sealed=await snapshot(id);if(!sealed.scope.extended)stop('UNSUPPORTED_AGGREGATES');return aggregateResult({source:plan.source,...plan.steps.at(-1)},await call(['plan',String(id),JSON.stringify(plan)]),sealed)}),
   compare:(before,after)=>guard([before,after],async()=>{const x=await call(['compare',String(before),String(after)]);if(!['traceglint.bound-scope.v2','traceglint.bound-scope.v3','traceglint.bound-scope.v4','traceglint.bound-scope.v5','traceglint.bound-scope.v6','traceglint.bound-scope.v7','traceglint.bound-scope.v8'].includes(x.comparisonContract))stop('UNSUPPORTED_COMPARISON_CONTRACT')
    if(x.schema!=='traceglint.compare.v1')stop('INVALID_EVIDENCE');const a=summary(x.before),b=summary(x.after);if(a.run!==before||b.run!==after||!a.scope.extended||!b.scope.extended||x.status!==(a.status==='ok'&&b.status==='ok'?'ok':'partial'))stop('INVALID_EVIDENCE')

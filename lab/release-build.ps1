@@ -11,7 +11,7 @@ $flags=@("-Clink-arg=/Brepro","--remap-path-prefix=$homeRoot=/user","--remap-pat
 Push-Location -LiteralPath $root
 try{
  $env:CARGO_ENCODED_RUSTFLAGS=$flags -join [char]31
- $argv=@('build','--release','--locked');if($Offline){$argv+='--offline'}
+ $argv=@('build','--release','--locked','-j','2');if($Offline){$argv+='--offline'}
  & cargo @argv
  if($LASTEXITCODE){throw 'Release build failed.'}
  $file=Join-Path $root 'target/release/traceglint.exe'

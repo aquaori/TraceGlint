@@ -1,6 +1,6 @@
 # M5: what is shipped, and where the boundary is
 
-This is a reconciliation with the four original design documents and S01–S13, **not** a count of DevTools panels. A passed small card proves the specified task on the named Chromium version, not that every sentence in a design row was shipped. Use `traceglint capabilities` and [qualification](release-validation.md). Metadata is preferred to exported arbitrary values; app truth is separate from protocol observation.
+This is a reconciliation with the four original design documents and S01–S13, **not** a count of DevTools panels. A passed small card proves the specified task on the named Chromium version, not that every sentence in a design row was shipped. Use `traceglint capabilities` and [qualification](release-validation.md). Metadata is preferred to exported arbitrary values; app truth is separate from protocol observation. The rows below describe the alpha-era M5 scope (with selected post-alpha notes), not every capability in the current development source. For later additions and their actual verification boundaries see [post-alpha development preview](post-alpha-preview.md), [source completeness](source-completeness.md), and [release validation](release-validation.md).
 
 | PRD area | Demonstrated usable now | Missing / recommendation |
 |---|---|---|

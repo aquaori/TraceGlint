@@ -30,7 +30,7 @@ try{
   let alive=true;for(let i=0;i<40&&alive;i++){try{process.kill(opened.pid,0);await delay(40)}catch{alive=false}}assert.equal(alive,false);assert.equal(await lab.page.getByRole('button',{name:'saved'}).count(),1)
  }finally{await lab.close()}
  // Build without the original target/, node_modules/ or development handoff.
- shell('cargo test --locked --offline; if($LASTEXITCODE){exit $LASTEXITCODE}; pwsh -NoProfile -NonInteractive -File ./lab/release-build.ps1 -Offline; exit $LASTEXITCODE',source)
+ shell('cargo test --locked --offline -j 2; if($LASTEXITCODE){exit $LASTEXITCODE}; pwsh -NoProfile -NonInteractive -File ./lab/release-build.ps1 -Offline; exit $LASTEXITCODE',source)
  const second=readFileSync(join(source,'target/release/traceglint.exe'));const rebuilt=sha(second);assert.equal(rebuilt,manifest.exe.sha256,'Exact same-host locked rebuild must match candidate bytes.');const pe=(b:Buffer)=>b.readUInt32LE(0x3c),stamp=pe(original)+8;let outsideStamp=0,insideStamp=0;if(original.length===second.length)for(let i=0;i<original.length;i++){if(original[i]!==second[i]){if(i>=stamp&&i<stamp+4)insideStamp++;else outsideStamp++}}
  // Check Markdown file links before generated Cargo target output enters audit.
  const paths:string[]=[];const list=(p:string)=>{for(const e of readdirSync(p,{withFileTypes:true})){if(e.name==='target')continue;const f=join(p,e.name);if(e.isDirectory())list(f);else if(e.name.endsWith('.md'))paths.push(f)}};list(source)
