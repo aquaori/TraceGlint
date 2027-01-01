@@ -416,7 +416,10 @@ fn topic_help(topic: &str) -> Result<Value> {
         "transport" | "ws" | "websocket" => {
             "traceglint start 60 --stream /endpoint --allow-query-metadata (only if explicitly allowed query-bearing path; no query values/payload)\nArm before connection, stop RUN before independent reload.\ntraceglint query RUN 'messages | group direction'\ntraceglint query RUN 'messages | group format'\ntraceglint query RUN 'channels | select channel,handshakeStatus,errorCount,closedAtMs,retainedMessages | take 8'\nUse sourceComplete/coverage: frame metadata is not decoded application delivery; unknown handshake status stays unknown."
         }
-        "network" | "console" => {
+        "network" => {
+            "Arm the exact scoped page before your external action and stop RUN. traceglint inspect failed-requests RUN separates HTTP error responses from transport failures.\ntraceglint query RUN 'requests | where outcome == \"failed\" | select method,path,failureKind,corsError,blockedReason | take 8'\nThe latter two are observed CDP policy enums only (unknown/absent is null); failureKind is the original coarse label. No raw error text, failed parameters or headers. An HTTP status alone is not a business result. Actual response values and additional origins require separate explicit grants."
+        }
+        "console" => {
             "Use requests (network.requests) or logs (console.events). Start selected source before action; stop RUN. traceglint inspect errors RUN; see help query or inspect. HTTP status is not a business result. Actual code or value projection requires explicitly granted local path/shape."
         }
         "performance" | "trace-focus" | "trace-record" => {

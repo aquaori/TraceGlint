@@ -26,6 +26,8 @@ const NETWORK: &[&str] = &[
     "bytes",
     "outcome",
     "failureKind",
+    "corsError",
+    "blockedReason",
     "initiator",
     "code",
     "codeState",
@@ -495,11 +497,12 @@ pub(crate) fn field_kind(key: &str) -> &'static str {
         }
         "stackIncomplete" | "responseMatches" | "enabled" | "booleanValue" | "sourceComplete"
         | "projectionComplete" => "boolean",
-        "id" | "origin" | "path" | "method" | "outcome" | "failureKind" | "cacheSource"
-        | "codeState" | "consoleValueState" | "responseCheckState" | "responseValueState"
-        | "preflightFor" | "preflightOrder" | "level" | "transport" | "direction" | "format"
-        | "decode" | "kind" | "event" | "phase" | "sourceName" | "runState" | "valuePath"
-        | "completenessBasis" | "valueKind" | "textValue" | "unavailableReason" => "string",
+        "id" | "origin" | "path" | "method" | "outcome" | "failureKind" | "corsError"
+        | "blockedReason" | "cacheSource" | "codeState" | "consoleValueState"
+        | "responseCheckState" | "responseValueState" | "preflightFor" | "preflightOrder"
+        | "level" | "transport" | "direction" | "format" | "decode" | "kind" | "event"
+        | "phase" | "sourceName" | "runState" | "valuePath" | "completenessBasis" | "valueKind"
+        | "textValue" | "unavailableReason" => "string",
         _ => "projection",
     }
 }

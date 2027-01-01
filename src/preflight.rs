@@ -1,7 +1,9 @@
 //! Chromium may send and finish OPTIONS before delivering the parent request.
 //! Stage a small *projection* only: no headers, bodies, credentials or queries.
 use serde_json::{Value, json};
-pub(crate) const CHARGE: usize = 1664;
+// Charge for the worst admitted eight staged follow-ups, even if a peer
+// repeats terminal events. No unbounded per-request policy metadata.
+pub(crate) const CHARGE: usize = 1664 + 8 * 160;
 pub(crate) struct Early {
     pub parent: String,
     pub epoch: u64,
@@ -34,7 +36,7 @@ impl Early {
             ),
             "Network.loadingFailed" => (
                 "Network.loadingFailed",
-                json!({"timestamp":v["timestamp"].as_f64(),"canceled":v["canceled"].as_bool(),"reducedFailureKind":crate::capture::failure_kind(v)}),
+                json!({"timestamp":v["timestamp"].as_f64(),"canceled":v["canceled"].as_bool(),"reducedFailureKind":crate::capture::failure_kind(v),"corsErrorStatus":{"corsError":crate::capture::cors_error(v)},"blockedReason":crate::capture::blocked_reason(v)}),
             ),
             _ => {
                 self.damaged = true;

@@ -74,3 +74,66 @@ checks, real selective metadata presets and actual untouched TodoMVC
 visibility workflow passed. These are response sizes, not model token
 measurements or a demonstrated time advantage; an index plus a broad topic
 may cost as much as the old overview.
+
+## Browser policy failures in a captured request (development source)
+
+When `fetch` fails but the server appears healthy, start a scoped capture
+before the authorized action and seal it. Explicitly select another local
+API origin if needed; a separate origin is not implicitly observed. Then:
+
+```text
+traceglint inspect failed-requests RUN
+traceglint query RUN 'requests | where outcome == "failed" | select method,path,failureKind,corsError,blockedReason | take 8'
+```
+
+The new nullable `corsError` and `blockedReason` fields are supported fixed
+[CDP Network.loadingFailed](https://chromedevtools.github.io/devtools-protocol/tot/Network/#event-loadingFailed)
+enum values from the correlated authorized request terminal. Unknown,
+unsupported or absent values are null; null is not a conclusion that no
+policy problem exists. The older coarse `failureKind` is unchanged, so a
+real CORS failure can still say `failureKind: unknown` while the optional
+new field identifies a supported observed CORS enum. No raw error text,
+failed parameter, response header, request body or URL query is exported.
+Early/reordered preflight metadata is reduced before staging and kept
+under the existing bounded budgets with a conservative extra terminal
+field charge. There is no automatic response, server or app causal guess.
+
+Actual two-origin disposable Chromium test (Windows 159.0.8154.113):
+- The allowed GET had 200, and a separate permitted HTTP error response
+  403 was still `finished`; both new fields were null.
+- Missing and mismatched allow-origin produced `MissingAllowOriginHeader`
+  and `AllowOriginMismatch` respectively. In each case the independent
+  backend recorded a real HTTP 200 even though browser fetch rejected.
+  A corresponding effective response status was not observed, so the
+  native status remains null rather than silently infer 200.
+- A rejected PUT preflight and POST disallowed-header preflight produced
+  `MethodDisallowedByPreflightResponse` and
+  `HeaderDisallowedByPreflightResponse`. The independent server saw the
+  preliminary OPTIONS 204 only, not the intended write.
+- Actual CSP-blocked image yielded `blockedReason: csp` on its correlated
+  failed GET; independent server observed no request. CSP-blocked fetch
+  rejected without any corresponding Network row even though the
+  independent Audits listener saw actual CSP issues. No row was fabricated.
+- An aborted real GET remained cancelled with both policy fields null.
+
+All ten authorized first-run network rows, their matched terminal reasons,
+and zero gaps/drops/pending were checked against the independent protocol
+listener and actual UI/servers; the same-URL sibling's real decoy request
+was excluded. A second strict-origin run excluded the unapproved API's
+CORS row while retaining the same-origin CSP-blocked image. Typed and text
+query results agreed and the preset separated the five transport failures
+from ordinary HTTP responses. A synthetic header-name/parameter and URL
+query canary were never returned by the complete projected row. The
+qualification initially found pending terminals until the test actually
+consumed permitted response bodies; this was fixed in the fixture, not by
+changing unknown into finished inside the tool.
+
+Final native SHA-256
+`0e6e2dd7fc49acc6364b325a959781afb82a5a41fa5d339713620ae3979e7d10`
+(4,184,064 bytes). Strict lint, 45+1 Rust tests including malformed/unknown
+policy enum redaction and early preflight staging, TypeScript,
+`lab/m48-policy.ts`, focused discovery, previous metadata presets,
+M1 stability (real 304/cancel/redirect, bound subframes and byte limits),
+real exception/connection interruption and source-completeness gates all
+passed. This is scoped request policy metadata, not a complete browser
+Issues panel or a universal CORS remediation engine.

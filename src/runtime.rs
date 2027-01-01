@@ -1695,7 +1695,7 @@ impl Runtime {
             ["inspect", kind @ ("failed-requests" | "console-errors"), id] => {
                 let (text, labels) = match *kind {
                     "failed-requests" => (
-                        "network.requests | where status >= 400 | select seq,method,path,status,durationMs,outcome | take 10\n\nnetwork.requests | where outcome == \"failed\" | select seq,method,path,status,failureKind,outcome | take 10",
+                        "network.requests | where status >= 400 | select seq,method,path,status,durationMs,outcome | take 10\n\nnetwork.requests | where outcome == \"failed\" | select seq,method,path,status,failureKind,corsError,blockedReason,outcome | take 10",
                         ["httpErrorResponses", "transportFailures"],
                     ),
                     _ => (

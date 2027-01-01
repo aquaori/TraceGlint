@@ -105,6 +105,69 @@ pub(crate) fn failure_kind(v: &Value) -> &'static str {
         _ => "unknown",
     }
 }
+// Fixed CDP Network.loadingFailed enum projections only. Keep the existing
+// coarse failure_kind unchanged so old filters/receipts retain semantics.
+// Unknown or absent reasons are null; never export the failedParameter,
+// raw error text, URL, headers, or a reason guessed from a response status.
+pub(crate) fn cors_error(v: &Value) -> Option<&str> {
+    v["corsErrorStatus"]["corsError"].as_str().filter(|s| {
+        matches!(
+            *s,
+            "DisallowedByMode"
+                | "InvalidResponse"
+                | "WildcardOriginNotAllowed"
+                | "MissingAllowOriginHeader"
+                | "MultipleAllowOriginValues"
+                | "InvalidAllowOriginValue"
+                | "AllowOriginMismatch"
+                | "InvalidAllowCredentials"
+                | "CorsDisabledScheme"
+                | "PreflightInvalidStatus"
+                | "PreflightDisallowedRedirect"
+                | "PreflightWildcardOriginNotAllowed"
+                | "PreflightMissingAllowOriginHeader"
+                | "PreflightMultipleAllowOriginValues"
+                | "PreflightInvalidAllowOriginValue"
+                | "PreflightAllowOriginMismatch"
+                | "PreflightInvalidAllowCredentials"
+                | "PreflightMissingAllowExternal"
+                | "PreflightInvalidAllowExternal"
+                | "InvalidAllowMethodsPreflightResponse"
+                | "InvalidAllowHeadersPreflightResponse"
+                | "MethodDisallowedByPreflightResponse"
+                | "HeaderDisallowedByPreflightResponse"
+                | "RedirectContainsCredentials"
+                | "InsecureLocalNetwork"
+                | "InvalidLocalNetworkAccess"
+                | "NoCorsRedirectModeNotFollow"
+                | "LocalNetworkAccessPermissionDenied"
+        )
+    })
+}
+pub(crate) fn blocked_reason(v: &Value) -> Option<&str> {
+    v["blockedReason"].as_str().filter(|s| {
+        matches!(
+            *s,
+            "other"
+                | "csp"
+                | "mixed-content"
+                | "origin"
+                | "inspector"
+                | "integrity"
+                | "subresource-filter"
+                | "content-type"
+                | "coep-frame-resource-needs-coep-header"
+                | "coop-sandboxed-iframe-cannot-navigate-to-coop-page"
+                | "corp-not-same-origin"
+                | "corp-not-same-origin-after-defaulted-to-same-origin-by-coep"
+                | "corp-not-same-origin-after-defaulted-to-same-origin-by-dip"
+                | "corp-not-same-origin-after-defaulted-to-same-origin-by-coep-and-dip"
+                | "corp-not-same-site"
+                | "sri-message-signature-mismatch"
+        )
+    })
+}
+
 fn location(frame: &Value, origin: &str) -> Value {
     let Some(url) = frame["url"]
         .as_str()
@@ -551,7 +614,9 @@ impl Run {
             .is_some_and(|u| u.origin().ascii_serialization() == self.origin)
     }
     fn admit(&mut self, console: bool, row: &Value) -> bool {
-        let n = charge(row, if console { 160 } else { 384 });
+        // Include a bounded reserve for the two extra fixed terminal policy
+        // enums, in addition to the original request/index/terminal charge.
+        let n = charge(row, if console { 160 } else { 384 + 160 });
         let byte_full = n > self.byte_limit.saturating_sub(self.charged);
         if byte_full
             || if console {
@@ -830,7 +895,7 @@ impl Run {
                 "origin":origin,"preflightFor":parent,
                 "atMs":self.start.elapsed().as_millis(),"path":path(&url),"method":verb,
                 "initiator":location(&v["initiator"]["stack"]["callFrames"][0],&self.origin),
-                "status":null,"wireStatus":null,"cacheSource":null,"durationMs":null,"bytes":null,"outcome":"pending","code":null,
+                "status":null,"wireStatus":null,"cacheSource":null,"durationMs":null,"bytes":null,"outcome":"pending","corsError":null,"blockedReason":null,"code":null,
                 "codeState":if selected&&self.response_match.is_none()&&self.value_projection.is_none(){"requested"}else{"not_captured"}});
             if self.value_projection.is_some() {
                 row["responseProjection"] = Value::Null;
@@ -967,6 +1032,8 @@ impl Run {
                     ))
                     .unwrap_or_else(|| failure_kind(v))
             );
+            row["corsError"] = json!(cors_error(v));
+            row["blockedReason"] = json!(blocked_reason(v));
             row["outcome"] = json!(if v["canceled"] == true {
                 "cancelled"
             } else {
@@ -1134,6 +1201,77 @@ mod evidence_tests {
         assert_eq!(r.early.len(), 32);
         assert!(r.dropped >= 8);
         assert!(r.requests.is_empty());
+    }
+    #[test]
+    fn fixed_policy_fields_survive_scoped_early_join_without_raw_parameters() {
+        let mut r = run();
+        send(
+            &mut r,
+            "Network.requestWillBeSent",
+            json!({"requestId":"early","timestamp":1.0,"initiator":{"type":"preflight","requestId":"parent"},"request":{"method":"OPTIONS","url":"http://localhost/a","headers":{"Cookie":"SYNTHETIC_SENTINEL"}}}),
+        );
+        send(
+            &mut r,
+            "Network.loadingFailed",
+            json!({"requestId":"early","timestamp":1.2,"blockedReason":"csp","corsErrorStatus":{"corsError":"PreflightMissingAllowOriginHeader","failedParameter":"SYNTHETIC_SENTINEL"},"errorText":"SYNTHETIC_SENTINEL"}),
+        );
+        let staged = serde_json::to_string(&r.early["early"].follow).unwrap();
+        assert!(!staged.contains("SYNTHETIC_SENTINEL"));
+        assert!(!staged.contains("failedParameter"));
+        send(
+            &mut r,
+            "Network.requestWillBeSent",
+            json!({"requestId":"parent","timestamp":2.0,"frameId":"f","documentURL":"http://localhost/","request":{"method":"POST","url":"http://localhost/a"}}),
+        );
+        let early = r.requests.iter().find(|row| row["id"] == "early").unwrap();
+        assert_eq!(early["blockedReason"], "csp");
+        assert_eq!(early["corsError"], "PreflightMissingAllowOriginHeader");
+        assert_eq!(early["failureKind"], "browser-policy");
+        let parent = r.requests.iter().find(|row| row["id"] == "parent").unwrap();
+        assert!(parent["blockedReason"].is_null() && parent["corsError"].is_null());
+        assert!(
+            !serde_json::to_string(&r.requests)
+                .unwrap()
+                .contains("SYNTHETIC_SENTINEL")
+        );
+    }
+    #[test]
+    fn policy_projection_only_accepts_exact_structured_enum_values() {
+        let valid = json!({"corsErrorStatus":{"corsError":"MissingAllowOriginHeader","failedParameter":"FAKE_SECRET"},"errorText":"net::ERR_FAILED"});
+        assert_eq!(cors_error(&valid), Some("MissingAllowOriginHeader"));
+        assert_eq!(blocked_reason(&valid), None);
+        assert_eq!(failure_kind(&valid), "unknown");
+        for v in [
+            json!({"corsErrorStatus":{"corsError":"FAKE_SECRET"},"blockedReason":"FAKE_SECRET"}),
+            json!({"corsErrorStatus":{"corsError":12},"blockedReason":12}),
+            json!({"errorText":"MissingAllowOriginHeader"}),
+            json!({"corsErrorStatus":{"corsError":"missingalloworiginheader"},"blockedReason":"CSP"}),
+            json!({}),
+        ] {
+            assert_eq!(cors_error(&v), None);
+            assert_eq!(blocked_reason(&v), None);
+        }
+        let mut r = run();
+        send(
+            &mut r,
+            "Network.requestWillBeSent",
+            json!({"requestId":"x","timestamp":1.0,"frameId":"f","documentURL":"http://localhost/","request":{"method":"GET","url":"http://localhost/a?FAKE_SECRET"}}),
+        );
+        // An unrelated event with a real-looking reason does not belong to x.
+        send(
+            &mut r,
+            "Network.loadingFailed",
+            json!({"requestId":"unseen","timestamp":1.1,"blockedReason":"csp"}),
+        );
+        send(
+            &mut r,
+            "Network.loadingFailed",
+            json!({"requestId":"x","timestamp":1.2,"blockedReason":"FAKE_SECRET","corsErrorStatus":{"corsError":"FAKE_SECRET","failedParameter":"FAKE_SECRET"},"errorText":"FAKE_SECRET"}),
+        );
+        assert_eq!(r.requests.len(), 1);
+        assert!(r.requests[0]["blockedReason"].is_null() && r.requests[0]["corsError"].is_null());
+        assert_eq!(r.requests[0]["failureKind"], "browser-policy");
+        assert!(!r.requests[0].to_string().contains("FAKE_SECRET"));
     }
     #[test]
     fn same_id_extra_does_not_cross_redirect_and_no_headers_exposed() {
