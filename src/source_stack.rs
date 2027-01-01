@@ -12,6 +12,7 @@ pub(crate) struct Observation {
     pub manifest: Manifest,
     pub identity: LoadedScript,
     pub owner_context: String,
+    pub network_authorized: bool,
     absolute: String,
     map: Option<Forward>,
     rows: Vec<Value>,
@@ -31,12 +32,14 @@ impl Observation {
         owner_context: String,
         origin: &str,
         map: Forward,
+        network_authorized: bool,
     ) -> Self {
         let absolute = format!("{}{}", origin, manifest.generated);
         Self {
             manifest,
             identity,
             owner_context,
+            network_authorized,
             absolute,
             map: Some(map),
             rows: Vec::new(),
@@ -126,12 +129,15 @@ impl Observation {
             self.rows.clear();
         }
     }
+    pub fn verified_seal(&self) -> bool {
+        self.sealed && self.confirmed
+    }
     pub fn incomplete(&self) -> bool {
         self.sealed && (!self.confirmed || self.incomplete)
     }
     pub fn brief(&self) -> Value {
         let visible = self.sealed && self.confirmed;
-        json!({"scriptPath":self.manifest.generated,"state":if !self.sealed{"observing"}else if self.confirmed{"sealed"}else{"refused"},"reason":self.reason,"scriptHashVerifiedAtArm":true,"scriptHashVerifiedAtSeal":if self.sealed{Some(self.confirmed)}else{None},"exceptions":visible.then_some(self.seen),"selectedFrames":visible.then_some(self.selected),"mappedFrames":visible.then_some(self.mapped),"droppedExceptions":visible.then_some(self.dropped),"earlierHistory":"unknown"})
+        json!({"scriptPath":self.manifest.generated,"networkAuthorized":self.network_authorized,"state":if !self.sealed{"observing"}else if self.confirmed{"sealed"}else{"refused"},"reason":self.reason,"scriptHashVerifiedAtArm":true,"scriptHashVerifiedAtSeal":if self.sealed{Some(self.confirmed)}else{None},"exceptions":visible.then_some(self.seen),"selectedFrames":visible.then_some(self.selected),"mappedFrames":visible.then_some(self.mapped),"droppedExceptions":visible.then_some(self.dropped),"earlierHistory":"unknown"})
     }
     pub fn report(&self, run: u64, offset: usize, global_partial: bool) -> Result<Value> {
         if self.sealed && self.confirmed {
@@ -143,7 +149,12 @@ impl Observation {
         }
         let visible = self.sealed && self.confirmed;
         let rows: Vec<_> = if visible {
-            self.rows.iter().skip(offset).take(3).cloned().collect()
+            self.rows
+                .iter()
+                .skip(offset)
+                .take(if self.network_authorized { 2 } else { 3 })
+                .cloned()
+                .collect()
         } else {
             Vec::new()
         };

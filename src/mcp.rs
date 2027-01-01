@@ -336,6 +336,8 @@ impl Investigation {
             || cv["origin"] != self.grant.origin
             || cv["ttlMs"] != self.requested.unwrap() * 1000
             || cv["sourceEnabled"] != self.selected.json()
+            || cv.get("sourceStack").is_some()
+            || cv.get("workerHttp").is_some()
             || ["additionalOrigin", "transport", "generations", "codePath"]
                 .iter()
                 .any(|k| !cv.get(*k).is_some_and(Value::is_null))

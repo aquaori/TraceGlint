@@ -653,7 +653,7 @@ impl Runtime {
         if self.active.is_some() {
             return Err(BUSY);
         }
-        let (manifest, allowed) = crate::sourcemap::stack_manifest(raw)?;
+        let (manifest, allowed, network_authorized) = crate::sourcemap::stack_manifest(raw)?;
         let owner = crate::debugger::Owner {
             target: &binding.0,
             origin: &binding.1,
@@ -673,12 +673,17 @@ impl Runtime {
             owner_context,
             &binding.1,
             map,
+            network_authorized,
         );
         let started = self.start_config(
             ttl,
             binding,
             CaptureSetup {
-                sources: Sources::Console,
+                sources: if network_authorized {
+                    Sources::Both
+                } else {
+                    Sources::Console
+                },
                 route: None,
                 extra: None,
                 grants: Default::default(),
@@ -2041,10 +2046,17 @@ impl Runtime {
                     .map(|s| s.parse::<usize>().map_err(|_| INPUT))
                     .transpose()?
                     .unwrap_or(0);
-                r.source_stack
-                    .as_ref()
-                    .ok_or(MISSING)?
-                    .report(id, offset, r.partial())
+                let mut report =
+                    r.source_stack
+                        .as_ref()
+                        .ok_or(MISSING)?
+                        .report(id, offset, r.partial())?;
+                report["networkEvidence"] = r.source_stack_network();
+                report["businessVerdict"] = json!("unknown");
+                report["relationship"] = json!(
+                    "Same authorized observation window only; no causal association or persistence claim. Verify application and server independently."
+                );
+                Ok(report)
             }
             ["worker-http", run] | ["worker-http", run, _] => {
                 let id = number(run)?;

@@ -395,6 +395,9 @@ impl Run {
         }
     }
     pub fn partial(&self) -> bool {
+        self.raw_partial() || self.source_stack.as_ref().is_some_and(|s| s.incomplete())
+    }
+    fn raw_partial(&self) -> bool {
         (self.end.is_some()
             && self.projection_count() >= 2
             && (self.value_projection.is_some()
@@ -404,7 +407,6 @@ impl Run {
                     .any(|r| r["responseProjection"].is_object())
                 || self.console_projection.is_some()
                     && !self.logs.iter().any(|r| r["consoleProjection"].is_object())))
-            || self.source_stack.as_ref().is_some_and(|s| s.incomplete())
             || self.worker_http.as_ref().is_some_and(|w| w.incomplete())
             || self.ledger.as_ref().is_some_and(|l| l.damaged())
             || self
@@ -448,6 +450,28 @@ impl Run {
         }
         if !self.partial() {
             return "whole-run";
+        }
+        // The explicit owned source-stack mode may have a verified mapped
+        // anchor but a truncated/ungranted rest of stack. Only if that
+        // alone accounts for partial status, independent ordinary selected
+        // HTTP/Console metadata retains its completeness. No fallback to an
+        // unrelated pending-HTTP rule when this scope itself is incomplete.
+        if let Some(stack) = &self.source_stack {
+            return if stack.verified_seal()
+                && !self.raw_partial()
+                && self.same_document_stop
+                && self.epoch == 1
+                && self.context_stable
+                && self.context.is_some()
+                && ((source == "network.requests"
+                    && stack.network_authorized
+                    && self.sources.network())
+                    || (source == "console.events" && self.sources.console()))
+            {
+                "isolated-source-stack"
+            } else {
+                "incomplete"
+            };
         }
         if self.pending.is_empty()
             || !self.early.is_empty()
@@ -513,6 +537,26 @@ impl Run {
     }
     pub(crate) fn has_pending_id(&self, id: &str) -> bool {
         self.pending.contains_key(id) || self.early.contains_key(id)
+    }
+    pub(crate) fn source_stack_network(&self) -> Value {
+        let Some(stack) = &self.source_stack else {
+            return Value::Null;
+        };
+        let selected = stack.network_authorized && self.sources.network();
+        let visible = selected && stack.verified_seal();
+        let complete = visible && self.evidence_basis("network.requests") != "incomplete";
+        if !visible {
+            return json!({"enabled":selected,"state":if !selected{"not-authorized"}else if self.end.is_none(){"unsealed"}else{"refused"},"sourceComplete":if selected&&self.end.is_some(){Some(false)}else{None},"counts":null,"observedFailures":[],"observedFailureRows":null});
+        }
+        // Same native bounded request reducer and outcome semantics. Preview
+        // is a lower-bound set of observed rows, even if counts are unknown.
+        let is_http_error = |r: &Value| r["status"].as_u64().is_some_and(|s| s >= 400);
+        let is_failure =
+            |r: &Value| is_http_error(r) || r["outcome"] == "failed" || r["outcome"] == "cancelled";
+        let num = self.requests.iter().filter(|r| is_failure(r)).count();
+        let preview=self.requests.iter().filter(|r|is_failure(r)).take(3).map(|r|json!({"seq":r["seq"],"method":r["method"],"path":r["path"],"status":r["status"],"outcome":r["outcome"]})).collect::<Vec<_>>();
+        let count = |v: usize| complete.then_some(v);
+        json!({"enabled":true,"state":if complete{"complete"}else{"partial"},"sourceComplete":complete,"completenessBasis":self.evidence_basis("network.requests"),"counts":{"requests":count(self.requests.len()),"httpErrors":count(self.requests.iter().filter(|r|is_http_error(r)).count()),"transportFailures":count(self.requests.iter().filter(|r|r["outcome"]=="failed").count()),"cancelled":count(self.requests.iter().filter(|r|r["outcome"]=="cancelled").count())},"observedFailureRows":num,"observedFailures":preview,"previewTruncated":preview.len()<num})
     }
     pub(crate) fn install_source_stack(
         &mut self,

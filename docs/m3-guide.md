@@ -67,3 +67,22 @@ Reproduce the independent CDP identity check with
 `lab/m55-stack-qualification.ts` and the actual native suite with
 `lab/m55-source-stack.ts` using the existing locked local
 TypeScript/Playwright and approved stock Preact fixture dependencies.
+
+### Combined explicitly granted HTTP metadata (M56)
+
+An optional trusted-manifest `observeNetwork: true` combines this source
+stack observation with the normal selected same-main-frame HTTP metadata
+in **one** bounded run, rather than collecting two potentially different
+actions. `source-stack RUN` includes the real same-run `networkEvidence`
+summary; default absent/false retains Console-only and unobserved HTTP
+counts null. Both/native CLI `inspect errors` can use `isolated-source-stack`
+only when normal raw metadata is independently complete, same-document and
+script proof are confirmed, and the stack's narrower incompleteness is the
+sole reason for a globally partial run. Pending/loss/identity or ordinary
+scope failure never receives that proof; observed preview/lower bounds are
+not complete totals. The separate full-stack source state remains partial.
+The existing M24 pending-HTTP fallback is not used for this special mode.
+No arbitrary request values, MCP/SDK permission or independent app-state
+causality is implied. Real TS/Preact file/server/UI save failure and valid
+retest plus pending/default negatives in `lab/m56-combined-investigation.ts`
+exercise this contract. See the [development entry guide](agent-entry.md).

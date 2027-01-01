@@ -40,3 +40,14 @@ No user-controlled evaluation, source text, raw frame IDs or other script
 labels; no forced pause/resume. Treat truncated/async stacks as partial even
 when one verified frame maps. No automatic source context authentication
 for borrowed pages, general debugger control or default launch/MCP grant.
+
+For the same authorized action's request plus exception, an operator may
+also put `"observeNetwork": true` in that explicit stack-build manifest.
+The single sealed `source-stack RUN` report then includes bounded same-run
+HTTP metadata and mapped frame evidence. Default is false. Check
+`networkEvidence.sourceComplete` independently of the stack: known raw
+metadata can coexist with a truncated partial stack; unresolved request or
+capture loss leaves complete counts null. The existing `inspect errors RUN`
+is a lower-bound preview when partial; no causal or business assertion.
+Independently verify UI and persisted state on a controlled retest. Do not
+invent a new manifest capability or imply ordinary MCP grants this mode.

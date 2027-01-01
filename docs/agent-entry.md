@@ -485,7 +485,7 @@ traceglint source-stack RUN
 traceglint sandbox OWN_LEASE close
 ~~~
 
-The capture is Console-only, with 5–30s TTL inside the lease. The engine
+The capture defaults to Console-only, with 5–30s TTL inside the lease. The engine
 verifies the actual running default-world script hash, source-map URL and
 pinned map bytes in that exact document. A short CDP metadata subscription
 is detached; no breakpoint is placed and the product does not pause or
@@ -506,7 +506,7 @@ same-URL newly dynamically labeled script cannot inherit an earlier ID.
 
 `source-stack RUN [offset]` uses the returned numeric `cursor`; at most
 16 actual admitted exception events, up to the first four synchronous
-stack frames, three event rows per report page, 512 KiB reserved from the
+stack frames, three event rows per report page (two with combined HTTP), 512 KiB reserved from the
 existing capture budget. Other script frames are only counted, not mapped
 or disclosed here. Async/truncated stacks remain partial even when an
 individually verified selected frame was mapped. A distinct Console-only
@@ -516,3 +516,41 @@ This is not a full stack debugger, indexed map reader, arbitrary script
 source/eval reader, automatic root cause, or a default grant to ordinary
 launch/borrowed capture/SDK/MCP. Compact export/compare for this mode is
 unsupported. See `capabilities debugging` and [source-level diagnostics](m3-guide.md).
+
+### A single HTTP + mapped exception investigation
+
+If your same test action should also submit a request, explicitly add
+`"observeNetwork": true` to the trusted stack manifest. No other capture
+parameter or extra origin is implied. The same `source-stack-arm`, external
+action, `stop`, `source-stack RUN` workflow reports both the selected actual
+mapped exception frames and a bounded `networkEvidence` HTTP summary for
+that same observation. No response body, actual business value, header or
+additional-origin access is granted. Omitting the flag still captures no
+Network data even when the test page performed real HTTP requests.
+
+Read each evidence scope separately: whole run and stack may be `partial`
+(e.g. an async/truncated stack), while `networkEvidence.sourceComplete` is
+true only when the verified source-stack scope is intact, the normal same
+page raw capture is itself complete and the sole partial reason is the
+stack mapping. The existing CLI `inspect errors RUN`/Glint use this narrow
+`isolated-source-stack` basis; other incomplete status is not upgraded.
+Pending, dropped or failed scope means complete counts null; actual
+retained failed rows are bounded observations/lower bounds, never proof of
+absence. A legacy plain query/preset may show the retained count with
+partial bindings; do not treat it as a complete total. One run observes
+co-occurring metadata, not causal precedence or independent persistence.
+`businessVerdict: unknown` remains intentional: verify real saved state
+and reload with the authorized driver/server, not with HTTP status alone.
+No new native MCP/SDK permission, no arbitrary IPC, and no automatic action.
+
+Actual Windows combined fixture: compiled TypeScript+/Preact application
+submitted one real POST 409; independent persisted file stayed `old`, UI
+`Rejected`, and the native four selected exception frames matched Node
+SourceMap anchors. The stack was truncated, overall partial, HTTP and
+Console raw evidence were separately complete. A controlled retest of the
+same Save action with a valid draft returned 204, no exception, real file
+changed to `approved` and fresh page reload showed it. A genuinely pending
+second HTTP request plus a mapped exception and POST 409 left raw count
+unknown and only an observed 409 preview; no unrelated fallback made that
+scope appear complete. Default no-network actual submission also remained
+unobserved. See `lab/m56-combined-investigation.ts`.

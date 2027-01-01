@@ -60,6 +60,8 @@ struct StackManifest {
     map: String,
     map_sha256: String,
     source_labels: Vec<String>,
+    #[serde(default)]
+    observe_network: bool,
 }
 fn public_label(s: &str) -> bool {
     let p = s.strip_prefix("../").unwrap_or(s);
@@ -77,7 +79,7 @@ fn public_label(s: &str) -> bool {
             Some("ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "mts" | "cts" | "vue" | "svelte")
         )
 }
-pub fn stack_manifest(raw: &str) -> Result<(Manifest, Vec<String>)> {
+pub fn stack_manifest(raw: &str) -> Result<(Manifest, Vec<String>, bool)> {
     if raw.len() > 4096 {
         return Err(INPUT);
     }
@@ -96,7 +98,7 @@ pub fn stack_manifest(raw: &str) -> Result<(Manifest, Vec<String>)> {
         map: m.map,
         map_sha256: m.map_sha256,
     })?;
-    Ok((manifest, m.source_labels))
+    Ok((manifest, m.source_labels, m.observe_network))
 }
 #[derive(Debug, Copy, Clone)]
 pub struct Point {
