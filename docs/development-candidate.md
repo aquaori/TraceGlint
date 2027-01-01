@@ -108,6 +108,16 @@ accompanying source archive, not a universal browser control grant. Agents
 can use `skills/traceglint/SKILL.md` from the separate source archive;
 read its focused references only for the needed task.
 
+For actual source-level diagnosis on a known compiled local test app, see
+`capabilities debugging` and the source archive's `docs/m3-guide.md` /
+`docs/agent-entry.md`. On an exclusive new disposable lease, a trusted
+pinned build with explicitly granted original labels can map real exception
+frames back to original source-map anchors; optional `observeNetwork: true`
+in that grant adds the actual same-action HTTP metadata in the same sealed
+report. Partial/truncated evidence and independent UI/retention checks still
+matter. This narrow explicit mode is not included in the ordinary MCP/SDK
+or launch grant; no breakpoint or automatic action is performed.
+
 A minimal offline tutorial using the included educational (synthetic) file:
 
 ~~~powershell

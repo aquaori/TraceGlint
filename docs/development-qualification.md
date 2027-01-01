@@ -138,3 +138,59 @@ arbitrary debugger control or raw source disclosure. Broader historical
 worker/frame scope, debugger functions and macOS live require separate
 real qualification. User-facing diagnosis and independent retesting are a
 better priority than panel count or a speculative product completion percent.
+
+## Later M55/M56 development candidate increment
+
+The previous M54 package identity, independent README/Skill trial and
+15-entry integrated gate above remain historical and do **not** include
+this increment. Since then, two local feature checkpoints introduced
+passive pinned exception-to-original mapped source anchors and an optional
+explicit same-run HTTP metadata grant (`observeNetwork: true`, default
+false). See [source diagnostics](m3-guide.md) and [agent entry](agent-entry.md).
+The earlier exact M54 portable/source ZIPs and manifest remain preserved.
+This source revision has no new publication or version/tag change, and no
+new independent Agent blind trial. A later remapped local candidate uses
+its own exact manifest hashes; do not treat the historical M54 SHA-256 as
+the new executable's identity.
+
+- M55 commit `8498390b85313af1a4a146c0a922a2a924822096`; actual native
+  executable SHA-256 `e8ae42d86c0d41dd9cf69d137f97fbf29dacaef65a4e50a9ead83515d81b3542`,
+  4,531,712 bytes. Stock TypeScript 5.9.3/Preact 11.3.0 actual exception
+  mapped generated 3:15 to the independent Node SourceMap original
+  `../src/engine.ts` 3:11, exact segment anchor. Deep stack stayed partial,
+  unrelated same-origin peer and other script excluded, no label grant
+  null, confirmed empty 0, wrong hash/map/borrowed/label/reload/TTL/same-URL
+  distinct script refusal. Earlier independent CDP qualification proved
+  actual script identity across metadata sessions without a pause. Final
+  old M3 actual four diagnostics, M5 genuine compiler reverse probe, M47,
+  ordinary launch M39 and SDK/MCP M43 all passed.
+- M56 commit `1606ede05e6718e6e85f8c8447bfdde11b9e759c`; actual native
+  executable SHA-256 `3a683ffcd15fb52abd031e92901aab0856f247a563e80e3f0ec9644df930f8eb`,
+  4,545,024 bytes. A single explicit lease observation on real compiled
+  TS/Preact witnessed actual POST 409 and four independently verified
+  mapped source anchors; independent local persisted file unchanged `old`
+  and UI rejected. Whole stack partial, independently complete same-run
+  HTTP and Console metadata. Controlled retest of the same action with
+  valid input actual 204, no exception, file became `approved` and the
+  actual reloaded page showed it. HTTP-disabled default made a real
+  submission yet network unobserved/null. An actual unfinished response
+  plus another rejected POST/exception kept all complete HTTP counts null,
+  retained only the observed 409 lower-bound preview; the older M24 source
+  fallback could not turn this scope green. Business verdict remains
+  `unknown`; timing does not prove causality. Final same-executable M55,
+  M24, M38, M47, actual official-client native MCP M33 and ordinary SDK/MCP
+  M43 passed, alongside 56+1 Rust tests, strict Clippy, fmt and TS.
+- Final same M56 executable ordinary daemon working set 5,902,336 and
+  private bytes 970,752. Native daemon+MCP sealed private 3,104,768 /
+  3,846,144 bytes compared with Node 111,407,104 / 113,422,336 in those
+  matched local protocol windows. Excludes Chrome and external client;
+  not a general competitor or real-page performance result.
+
+For later candidate qualification, the new remapped executable must be
+checked using the same actual combined and default source-stack fixtures,
+old source completeness and normal authorized entrances, fresh portable
+first use and byte-identical source reconstruction. The local manifest is
+the source of truth for new commit/archive/executable identities; its
+`releaseTag` remains null. No new huge-data stress test, paid/model-token
+benchmark, cross-platform live certification or independent CLI first-use
+agent trial is implied. No published release unless explicitly approved.
