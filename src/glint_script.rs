@@ -51,7 +51,7 @@ pub const HELP: &str = concat!(
     "Capture/project duration is whole seconds (explicit s or exact ms). Bare numbers keep seconds. Choose only the one to three explicitly authorized sources. Shapes: number, boolean, null, text(n), {field: shape}, list(n, shape). Own fresh lease required; project only arms, never drives UI. Seal before values. Explicit operator policy remains required.\n",
     "Investigation: investigate within 20s observe network\nwatch network.requests within 5000ms | where status >= 500 | min 1 | select method,status | retain 1\nthen let errors = network.requests | where status >= 500 | count\nreturn errors.count\n",
     "Use an explicit operator-granted one-shot investigation; observe network, console, network,console (or both); optional watch; then one sealed metadata program. No browser action, value grant or imported view.\n",
-    "Legacy pipe-only .glint files remain supported. # comments and semicolons are allowed in new forms. Errors give a one-based line/column. Use capabilities for fields."
+    "Legacy pipe-only .glint files remain supported. # comments and semicolons are allowed in new forms. Errors give a one-based line/column. Use capabilities sources for exact fields and unambiguous text aliases."
 );
 #[derive(Debug)]
 pub struct Diagnostic {
@@ -287,10 +287,16 @@ impl<'a> Parser<'a> {
         Ok(t.text)
     }
     fn source(&mut self) -> CResult<String> {
+        let at = self.here().at;
         let a = self.ident()?;
-        self.require(".")?;
-        let b = self.ident()?;
-        Ok(format!("{a}.{b}"))
+        let name = if self.eat(".") {
+            format!("{a}.{}", self.ident()?)
+        } else {
+            a
+        };
+        glint::canonical_source(&name)
+            .map(str::to_owned)
+            .map_err(|e| self.at(at, e))
     }
     fn keys(&mut self) -> CResult<Vec<String>> {
         let mut a = vec![self.ident()?];

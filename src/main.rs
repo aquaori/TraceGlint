@@ -36,7 +36,7 @@ response-project <own-lease> <1..30 seconds> <loopback route> <local-shape.json>
 start 60 --response-match /path result.state enum:saved (opt in: only equality boolean, check state; int:N and bool:true/false also available)
 start 60 --include-origin http://127.0.0.1:3001   (one additional test API, metadata only)
 storage-snapshot local|session|cookie|indexed-db|cache|service-worker <key> [--integer]\nrecord-snapshot idb <db> <store> <key> [--field name] | record-snapshot cache <cache> </path> --field name\nstorage-diff <old-ref> <new-ref> (same key, scope and projection)\nsource-map <own-lease> <build-manifest.json> <original-source> <line:1-based> <column:1-based>\ndebug-arm <own-lease> <manifest> <source> <line> <column> <local-name> <seconds:1..20>\nsandbox <own-lease> debug-status | debug-cancel\nstart <seconds> --correlate </endpoint> <numeric-op> | correlate <sealed-run>\nsandbox-open <same-origin-test-URL> <TTL:2..180> (new empty temporary context)\nsandbox <own-lease> offline | throttle <latencyMs> <kilobitsPerSec> | cache-off | viewport <w> <h> | probe-style <selector> <px-property> | clear | close (never on borrowed pages)\naccessibility <simple-selector> [--in-open-shadow <host-selector>] (bounded role/state/box, no name text)\nhit-test <simple-selector> [--suspect <simple-selector>] (read-only center point)\nelement-snapshot <label> <simple-selector> [--suspect <simple-selector>] (frozen before/after boundary ref, not during capture)\nstop <run> | cancel <run> | detach
-capabilities | help glint | check <file.glint> | compile <file.glint> | run <run> <file.glint>
+capabilities | capabilities sources | help <topic> (offline focused discovery) | check <file.glint> | compile <file.glint> | run <run> <file.glint>
 watch <active-run> <watch.glint> | project <own-lease> <project.glint> (explicit typed file forms; no browser action)
 query <run> 'network.requests | where status >= 400 | sort durationMs desc | take 5'
 query <run> 'console.events | where level == \"error\" | count'
@@ -56,7 +56,7 @@ heap-record <own-lease> <new.heapsnapshot> --local-raw [--gc] | heap-inspect <sn
 heap-compare --class Name <older> <newer> [up to 8 ordered files] (no automatic leak verdict)
 case-bundle <sealed-run> <local-checks.json> | case-replay <local-case.json> (portable count assertions only, no action replay)
 Separate up to four queries with blank lines in a .glint file.
-Read-only page metadata. Wait for armed before acting. All responses are JSON.";
+Read-only page metadata. Wait for armed before acting. All responses are JSON.\ninspect errors|failed-requests|http-errors|console-errors|slow-requests <sealed-run> [min-ms only for slow-requests]; see help inspect.";
 
 fn line(reader: impl Read, limit: u64) -> Result<String> {
     let mut s = String::new();
@@ -321,6 +321,52 @@ fn file(path: &str) -> Result<String> {
     }
     Ok(input)
 }
+/// Focused help is local/offline even when the agent has no daemon.
+fn topic_help(topic: &str) -> Result<Value> {
+    let help = match topic {
+        "attach" | "pages" | "bind" | "detach" => {
+            "Attach only to an explicitly authorized isolated local Chromium test endpoint:\ntraceglint attach --port PORT\nSet TRACEGLINT_SESSION to returned session privately.\ntraceglint pages\ntraceglint bind TARGET_ID\ntraceglint detach (only your runtime; test browser stays open). Use exact target identity, not arbitrary same-URL selection."
+        }
+        "capture" | "start" | "stop" | "status" => {
+            "traceglint start 30 --sources network (or console; omit --sources for both)\nWait for state armed, perform one authorized action via the external driver, traceglint stop RUN; then query RUN. Seal before independent reload. Unselected or incomplete evidence is unknown. cancel RUN releases abandoned observation."
+        }
+        "query" | "plan" | "batch" | "run" | "capabilities" => {
+            "traceglint capabilities sources (compact exact source/field catalog + text aliases)\ntraceglint query RUN 'requests | where status >= 400 | count'\ntraceglint query RUN 'logs | where level == \"error\" | select seq,level | take 8'\nText aliases requests/network/http = network.requests, logs/console = console.events, coverage = run.coverage, messages = transport.messages, channels = transport.channels, targets = targets.events, projected = diagnostics.projected (grant still required). Typed JSON uses canonical names. Explicitly select fields; inspect REF OFFSET for paging. For cross-source composition see help glint. See help inspect for read-only shortcuts."
+        }
+        "inspect" | "errors" | "failed-requests" | "slow-requests" | "console-errors"
+        | "http-errors" => {
+            "traceglint inspect errors RUN (separate observed HTTP, transport-failed, console-error and exception counts; null if uncollected)\ntraceglint inspect failed-requests RUN (HTTP error responses AND transport failure views, labeled separately)\ntraceglint inspect http-errors RUN (HTTP status >=400 rows)\ntraceglint inspect console-errors RUN (error and exception metadata views, separately)\ntraceglint inspect slow-requests RUN [MIN_MS] (10 longest observed durations >= MIN_MS, default 0)\nAll use the specified sealed run, never begin a capture or infer success. Two-view presets return bounded first previews + refs; traceglint inspect REF OFFSET reads more."
+        }
+        "transport" | "ws" | "websocket" => {
+            "traceglint start 60 --stream /endpoint --allow-query-metadata (only if explicitly allowed query-bearing path; no query values/payload)\nArm before connection, stop RUN before independent reload.\ntraceglint query RUN 'messages | group direction'\ntraceglint query RUN 'messages | group format'\ntraceglint query RUN 'channels | select channel,handshakeStatus,errorCount,closedAtMs,retainedMessages | take 8'\nUse sourceComplete/coverage: frame metadata is not decoded application delivery; unknown handshake status stays unknown."
+        }
+        "network" | "console" => {
+            "Use requests (network.requests) or logs (console.events). Start selected source before action; stop RUN. traceglint inspect errors RUN; see help query or inspect. HTTP status is not a business result. Actual code or value projection requires explicitly granted local path/shape."
+        }
+        "performance" | "trace-focus" => {
+            "Existing authorized trace: traceglint trace-focus FILE.trace.json [--mark LABEL] [--hotspots]. Named CPU samples opt-in; ambiguous window/profile remains partial. trace-index FILE or trace-window FILE PID TID FROM_US TO_US. For repeated windows use trace-workbench. Record only clearly authorized local raw files; an owned Playwright page adapter exists. No automatic cause or per-tab privacy claim."
+        }
+        "memory" | "heap-compare" => {
+            "Existing authorized heaps: traceglint heap-census FILE --class NAME; heap-inspect FILE --class NAME; heap-compare --class NAME OLDER NEWER; heap-class-cut FILE --class NAME --memory-mib 64. Compare matched workload/teardown; growth alone is not a leak. Explicit local raw consent and owned test page required before a snapshot; GC selection and pauses matter."
+        }
+        "debugging" | "hit-test" | "accessibility" | "storage" => {
+            "Read-only exact bound page: traceglint hit-test SELECTOR [--suspect SELECTOR]; accessibility SELECTOR; storage-snapshot local KEY. Explicitly authorized fresh own lease for control, actual-value projection and scoped source-map/debug-arm. No arbitrary eval, personal browser, or debugger ownership takeover. Run capabilities for detailed scope."
+        }
+        "mcp" | "sdk" => {
+            "The native CLI is standalone. Native MCP: traceglint mcp --investigation-manifest ABSOLUTE_GRANT_JSON with an operator-provided one-use authorized scope/session. SDK uses the same authenticated local runtime, no duplicate engine. Do not invent an authority grant or print a session bearer."
+        }
+        "glint" => return Ok(json!({"status":"ok","help":glint_script::HELP})),
+        "sources" => return Ok(glint::source_capabilities()),
+        _ => {
+            return Err(Error(
+                "HELP_TOPIC",
+                "Use traceglint help attach, capture, query, inspect, transport, network, performance, memory, debugging, mcp, or glint; or traceglint --help. Help never attaches to a browser.",
+            ));
+        }
+    };
+    Ok(json!({"status":"ok","topic":topic,"help":help}))
+}
+
 fn cli() -> Result<Value> {
     let args: Vec<_> = env::args().skip(1).collect();
     match args
@@ -331,6 +377,7 @@ fn cli() -> Result<Value> {
     {
         [] | ["help" | "--help" | "-h"] => Ok(json!({"status":"ok","help":HELP})),
         ["help", "glint"] => Ok(json!({"status":"ok","help":glint_script::HELP})),
+        ["help", topic] | [topic, "--help" | "-h"] => topic_help(topic),
         ["doctor"] => traceglint::artifacts::doctor(),
         ["demo"] => traceglint::artifacts::run_demo(),
         ["doctor" | "demo", ..] => Err(INPUT),
@@ -347,6 +394,14 @@ fn cli() -> Result<Value> {
         }
         ["--version"] => Ok(json!({"status":"ok","version":env!("CARGO_PKG_VERSION")})),
         ["capabilities"] => Ok(glint::capabilities()),
+        ["capabilities", "sources"] => Ok(glint::source_capabilities()),
+        [
+            "inspect",
+            "errors" | "failed-requests" | "http-errors" | "console-errors" | "slow-requests",
+        ] => Err(Error(
+            "RUN_REQUIRED",
+            "Use traceglint inspect errors RUN or the desired preset with an explicit sealed run ID. Run traceglint help inspect.",
+        )),
         ["await", id, ms] => {
             let ms: u64 = ms.parse().map_err(|_| INPUT)?;
             if !(100..=15000).contains(&ms) {

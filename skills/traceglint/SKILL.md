@@ -1,0 +1,49 @@
+---
+name: traceglint
+description: Investigate an actual authorized Chromium web-app test page, or analyze local Chrome traces and V8 heaps, using TraceGlint's bounded observations to diagnose and verify frontend/network/performance/memory problems. Not a browser automation or arbitrary production-CDP tool.
+---
+
+# TraceGlint
+
+Use the installed or explicitly provided executable. In a Windows portable folder this is .\traceglint.exe; otherwise use its verified path. Do not install or download a replacement without authorization. If unavailable, describe what is needed. The Windows portable CLI needs no Node/Rust to run. This skill targets the current source build; if using the released alpha-2 binary, use the canonical query examples instead of the newer shortcuts and focused help.
+
+## Shortest useful path
+
+- For existing recordings, work offline: choose Performance or Memory below. Do not launch a browser merely to analyze an existing file.
+- For an already sealed run, query that run. Run traceglint help query or traceglint capabilities sources for the compact exact field/type catalog. Older alpha-2 builds: traceglint capabilities. A single direct query is often sufficient; traceglint inspect errors RUN gives separate HTTP/transport/console counts on current builds. Compose a Glint file only when repeated or cross-source questions benefit; traceglint help glint explains syntax.
+- For a real live action, use an explicitly authorized isolated local Chromium test endpoint, not a signed-in/daily browser. Attach to its loopback port, retain the session privately, list pages, and bind the exact intended targetId. Do not choose an arbitrary same-URL page.
+
+PowerShell example when the operator supplies a dedicated test port:
+
+~~~powershell
+$tg = (Resolve-Path .\traceglint.exe).Path
+$conn = & $tg attach --port 9222 | ConvertFrom-Json # use the real test port
+if ($LASTEXITCODE -ne 0) { throw 'Attach failed; check isolated endpoint.' }
+$env:TRACEGLINT_SESSION = $conn.session
+try {
+    & $tg pages
+    & $tg bind EXACT_AUTHORIZED_TARGET_ID
+    if ($LASTEXITCODE -ne 0) { throw 'Exact target not bound.' }
+    $run = & $tg start 30 --sources network | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $run.state -ne 'armed') { throw 'Not armed.' }
+    # Your existing test driver performs the intended action.
+    & $tg stop $run.run
+    & $tg query $run.run 'network.requests | where status >= 400 | count'
+} finally {
+    & $tg detach
+    Remove-Item Env:TRACEGLINT_SESSION
+}
+~~~
+
+Current-build examples: traceglint query RUN 'requests | where status >= 400 | count'; traceglint inspect failed-requests RUN; traceglint inspect slow-requests RUN 100. Run traceglint help inspect for exact meaning. Use both domains only when needed; default capture includes Network and Console. Seal before separate reload/retest. The capture cannot reconstruct events that preceded arming.
+
+Partial, dropped, pending, expired, excluded or unselected evidence is not a negative result. Check coverage and the applicable source before asserting absence. HTTP success alone does not prove state, persistence or rendering. Verify the real application outcome independently. Keep bearer/session values and raw artifacts private. Detach only your own runtime; do not seize a browser, debugger or capture owned by another process.
+
+## Read one relevant reference when needed
+
+- [Network and console](references/network.md): failed/slow requests, selected WebSocket metadata, business response vs UI state, concise cross-source Glint.
+- [Performance](references/performance.md): first useful query on a trace, sampled hot functions and real action windows, capture on an owned Playwright page.
+- [Memory](references/memory.md): compare actual snapshots, retained size/reachability and controlled reproduction, no automatic leak verdict.
+- [Debugging](references/debugging.md): DOM hit testing, named storage, source mapping and scoped control, SDK/MCP entry.
+
+Use authorized existing MCP/SDK grants if the host already provides them; no need to switch from a working CLI to them. Browser actions stay with the user's test driver. Prefer short, selective captures; raw profiling/heap files, actual values and debugger/control operations require separate explicit scope.

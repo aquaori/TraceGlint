@@ -98,6 +98,8 @@ The grant defines the exact page, origin, allowed observation domains and time. 
 
 **TypeScript SDK:** the source archive includes a thin typed client of the same local runtime. Import `openEvidenceReader` or `openInvestigation` from `sdk/evidence.mjs`. For an operator-created reader, `await reader.summary(run)` reads a specific sealed run without browser access. [Complete minimal SDK setup](sdk/README.md). The npm distribution is being prepared; this package has not been published on npm.
 
+**Agent skill (current source):** [TraceGlint skill](skills/traceglint/SKILL.md) with short Network, Performance, Memory and debugging recipes. The development tree adds offline help topics, a compact typed source catalog, text query aliases and sealed-run inspections; alpha-2 downloads retain the canonical commands above. [What's new and verified](docs/agent-entry.md).
+
 ## Designed to stay lightweight
 
 The current Windows executable is about 3.9 MB. In measured Windows development runs, the native daemon used about 5.87 MB working set / 0.96 MB private memory while idle (7.14 / 2.09 MB after the measured workload). After observing 20 HTTP requests and 240 console warnings, native MCP plus its daemon used about 3.10–3.81 MB private memory and 14.46–15.17 MB summed working sets. The corresponding optional Node MCP stack used 111.87–113.49 MB private memory in four matched runs.

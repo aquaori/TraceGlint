@@ -64,14 +64,60 @@ const CONSOLE: &[&str] = &[
     "consoleValueState",
 ];
 
+const UNKNOWN_SOURCE: Error = Error(
+    "UNKNOWN_SOURCE",
+    "Use network.requests (requests, network, http), console.events (logs, console), run.coverage (coverage), transport.messages (messages), transport.channels (channels), targets.events (targets), or diagnostics.projected (projected). Run traceglint capabilities sources. Text aliases select the identical canonical source, never an additional grant; typed JSON uses canonical names.",
+);
+
+const TEXT_ALIASES: [(&str, &str); 10] = [
+    ("requests", "network.requests"),
+    ("network", "network.requests"),
+    ("http", "network.requests"),
+    ("logs", "console.events"),
+    ("console", "console.events"),
+    ("coverage", "run.coverage"),
+    ("messages", "transport.messages"),
+    ("channels", "transport.channels"),
+    ("targets", "targets.events"),
+    ("projected", crate::projected_rows::SOURCE),
+];
+
+pub(crate) fn canonical_source(source: &str) -> Result<&'static str> {
+    if let Some(name) = SOURCES.iter().copied().find(|name| *name == source) {
+        return Ok(name);
+    }
+    if let Some((_, name)) = TEXT_ALIASES.iter().find(|(alias, _)| *alias == source) {
+        return Ok(name);
+    }
+    if matches!(source, "transport" | "ws" | "websocket" | "sse") {
+        return Err(Error(
+            "AMBIGUOUS_SOURCE",
+            "Choose transport.messages (messages) for frames or transport.channels (channels) for WebSocket lifecycle. Both require the stream to have been captured. Run traceglint help transport.",
+        ));
+    }
+    Err(UNKNOWN_SOURCE)
+}
+
+/// Focused discoverability; unlike the full catalog, this need not return
+/// unrelated control/profiling help. All names and fields use the same IR.
+pub fn source_capabilities() -> Value {
+    json!({"status":"ok","sources":field_catalog(),
+        "textAliases":TEXT_ALIASES.into_iter().collect::<std::collections::BTreeMap<_,_>>(),
+        "groups":{"network.requests":["statusClass","method","outcome"],"console.events":["level"],"transport.messages":["direction","format"]},
+        "operators":["where","window","sort","select","take","count","group","summarize","expect"],
+        "typedIR":"Uses canonical dotted source names. Text aliases are shorthand only; no capture permission changes.",
+        "examples":["requests | where status >= 400 | count","messages | group direction","logs | where level == \"error\" | take 5"],
+        "next":"Run traceglint help query or traceglint help inspect for sealed evidence. Uncollected sources stay unknown."})
+}
+
 pub fn capabilities() -> Value {
     json!({"status":"ok","sources":{"network.requests":NETWORK,"console.events":CONSOLE,"transport.messages":crate::streams::FIELDS,"transport.channels":crate::streams::CHANNEL_FIELDS,"targets.events":crate::generations::FIELDS,"run.coverage":COVERAGE,"diagnostics.projected":crate::projected_rows::FIELDS},
-    "fieldTypes":field_catalog(), "importableSnapshots":{"elements.boundary":{"via":"program view ref" ,"fields":crate::boundary::columns(),"maxRetained":8,"maxGapMs":5000,"maxSnapshotMs":2000},"storage.boundary":{"via":"program storage/record view ref; exact doc/side; same-origin reload; integers require allowProjectedValues","fields":crate::storage::boundary_columns(),"maxRetained":8,"maxGapMs":5000,"maxSnapshotMs":2000}}, "inspection":{"accessibility":"one node role/state/name presence/box; optional open shadow; no text/values","hit-test":"main-document center point; same-origin CSS","element-snapshot":"before/after center point; frozen view, single document within 5s, sealed only","storage-snapshot":"named local/session/cookie/IDB/cache/SW entry; no raw values","storage-diff":"same key, projection, origin and target; eight fixed snapshots"},
+    "fieldTypes":field_catalog(),"discovery":"capabilities sources; help query; help inspect", "importableSnapshots":{"elements.boundary":{"via":"program view ref" ,"fields":crate::boundary::columns(),"maxRetained":8,"maxGapMs":5000,"maxSnapshotMs":2000},"storage.boundary":{"via":"program storage/record view ref; exact doc/side; same-origin reload; integers require allowProjectedValues","fields":crate::storage::boundary_columns(),"maxRetained":8,"maxGapMs":5000,"maxSnapshotMs":2000}}, "inspection":{"accessibility":"one node role/state/name presence/box; optional open shadow; no text/values","hit-test":"main-document center point; same-origin CSS","element-snapshot":"before/after center point; frozen view, single document within 5s, sealed only","storage-snapshot":"named local/session/cookie/IDB/cache/SW entry; no raw values","storage-diff":"same key, projection, origin and target; eight fixed snapshots"},
     "controls":{"sandbox-open":"new expiring Chromium context; no borrowed pages","sandbox":"offline, throttle latencyMs kbps, cache-off, viewport, clear, close or numeric probe-style only on own lease"},
     "debugger":{"source-map":"pinned ordinary v3 map on owned lease, exact position only","debug-arm":"owned one-shot local; status/cancel","correlate":"opt-in page ledger; delivery, application and visible paint are distinct"},
     "watches":{"watch-open":"active run; four watches, 100..15000ms, metadata predicates/witness fields","await":"wait on a watch, not a browser action; cancel, timeout and seal are distinct"},"programs":{"glint":"help glint; check/compile FILE; run RUN FILE; watch ACTIVE_RUN FILE; project OWN_LEASE FILE; investigate PLAN","program":"sealed run, four typed lets/structured return; bounded JSON or program-file; no writes","run.coverage":"enabled/observed/dropped and metadata source completeness; disabled sources are unknown, not empty","diagnostics.projected":"sealed opt-in scalar leaves; sourceName/eventSeq identify event; programs require allowProjectedValues:true; values require explicit select","project-capture":"own lease, atomic 2–3 HTTP/Console/stream grants; missing stays partial"},"offlineArtifacts":{"trace-cpu":"two-pass CPU samples of one file-local profile, 512 MiB; --symbol exact or --hotspots opt-in bounded names","trace-slice":"streaming selected-thread instrumented union, 512 MiB max","trace-workbench":"one-read indexed timeline; foreground JSONL, up to 64 windows","heap-census":"large offline shallow object counts","heap-class-cut":"budgeted whole-class removal strong-graph size and shortest path","trace-record":"new local raw file in separately launched browser","trace-index":"Chrome Trace Event object with traceEvents","trace-window":"one OS thread/window in µs; nested/CPU/frame data when present","heap-record":"fresh own lease; existing isolated Playwright page via owner adapter and validated heap-store-stdin","heap-inspect":"named constructor counts and rooted strong projected retained graph","heap-compare":"ordered snapshot series; never infers a leak solely from growth"},
     "additional":{"record-snapshot":"one named numeric IDB record or small cached JSON projection","transport":"--stream PATH; optional --json-id or --allow-query-metadata (path only). Frozen WS channels: null handshake/close/error time unobserved; errorCount is event count, retainedMessages counts rows. Own lease stream-project for bounded JSON.","targets.events":"--targets main/frame/direct workers; --nested depth2 same-origin dedicated workers; no payloads, foreign frames or pre-arm history"},
-    "aggregates":{"group":"network statusClass/method/outcome or console level; bounded other/unknown","summarize":"network durationMs/bytes: observed/missing/min/max/mean; null if none","window":"run-relative [fromMs,toMs), 0..300000"},"operators":["where","window","sort","select","take","count","group","summarize","expect"],"comparisons":["==","!=",">",">=","<","<="],
+    "aggregates":{"group":"network statusClass/method/outcome; console level; transport direction/format; bounded other/unknown","summarize":"network durationMs/bytes: observed/missing/min/max/mean; null if none","window":"run-relative [fromMs,toMs), 0..300000"},"operators":["where","window","sort","select","take","count","group","summarize","expect"],"comparisons":["==","!=",">",">=","<","<="],
     "scope":"Bind exact loopback page/main frame; arm before action. start 60 --sources network|console; unselected unknown. capture-arm grants target/origin/1..60s, one ticket; capture-status/stop/cancel recover.",
     "omitted":["headers","bodies","URL queries","console arguments","object handles"],
     "optIn":"start 60 --read-code /path reads one small JSON response at stop. Only integer code retained.",
@@ -183,7 +229,7 @@ pub fn parse(input: &str) -> Result<Plan> {
         })
     }
     let plan = Plan {
-        source: parts[0].to_owned(),
+        source: canonical_source(parts[0])?.to_owned(),
         steps,
     };
     plan.check()?;
@@ -277,6 +323,8 @@ fn group_field(source: &str, dimension: &str) -> Option<&'static str> {
         ("network.requests", "method") => Some("method"),
         ("network.requests", "outcome") => Some("outcome"),
         ("console.events", "level") => Some("level"),
+        ("transport.messages", "direction") => Some("direction"),
+        ("transport.messages", "format") => Some("format"),
         _ => None,
     }
 }
@@ -298,6 +346,8 @@ fn category(dimension: &str, v: &Value) -> &'static str {
         "level" => &["log", "info", "warning", "error", "debug", "exception"],
         "outcome" => &["finished", "failed", "cancelled", "redirect", "pending"],
         "method" => &["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+        "direction" => &["sent", "received"],
+        "format" => &["text", "binary"],
         _ => &[],
     };
     v.as_str()
@@ -314,7 +364,7 @@ pub struct Output {
 
 impl Plan {
     pub fn check(&self) -> Result<()> {
-        let mut fields=fields_for(&self.source).ok_or(Error("UNKNOWN_SOURCE","Use network.requests, console.events or run.coverage. Run traceglint capabilities for fields and other sources. Transport and target sources require opt-in."))?.to_vec();
+        let mut fields = fields_for(&self.source).ok_or(UNKNOWN_SOURCE)?.to_vec();
         if self.steps.len() > 16 {
             return Err(INPUT);
         }
@@ -631,4 +681,51 @@ mod tests {
         assert_eq!(out.matched, 3);
         assert_eq!(out.rows, [json!({"seq":2}), json!({"seq":3})])
     }
+}
+
+#[cfg(test)]
+#[test]
+fn aliases_are_canonical_and_ambiguous_sources_are_not_guessed() {
+    for (short, full) in TEXT_ALIASES {
+        let plan = parse(&format!("{short} | count")).unwrap();
+        assert_eq!(plan.source, full);
+    }
+    assert_eq!(
+        parse("transport | count").unwrap_err().0,
+        "AMBIGUOUS_SOURCE"
+    );
+    assert_eq!(parse("errors | count").unwrap_err().0, "UNKNOWN_SOURCE");
+    assert!(source_capabilities().to_string().len() < 8192);
+    let values = [
+        json!({"direction":"sent","format":"binary"}),
+        json!({"direction":"received","format":"text"}),
+        json!({"direction":"unrecognized","format":"unexpected"}),
+        json!({"direction":null,"format":null}),
+    ];
+    let q = parse("messages | group direction").unwrap();
+    let grouped = q.execute(&values, false).unwrap();
+    assert_eq!(
+        grouped.rows,
+        vec![
+            json!({"bucket":"other","count":1}),
+            json!({"bucket":"received","count":1}),
+            json!({"bucket":"sent","count":1}),
+            json!({"bucket":"unknown","count":1})
+        ]
+    );
+    assert_eq!(grouped.unknown, 1);
+    let f = parse("transport.messages | group format")
+        .unwrap()
+        .execute(&values, true)
+        .unwrap();
+    assert_eq!(
+        f.rows,
+        vec![
+            json!({"bucket":"binary","count":1}),
+            json!({"bucket":"other","count":1}),
+            json!({"bucket":"text","count":1}),
+            json!({"bucket":"unknown","count":1})
+        ]
+    );
+    assert!(parse("channels | group direction").is_err());
 }

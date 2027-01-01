@@ -1128,6 +1128,16 @@ impl Runtime {
             })
     }
 
+    fn sealed_inspection(&self, id: &str) -> Result<u64> {
+        let id = number(id)?;
+        if self.run(id)?.end.is_none() {
+            return Err(Error(
+                "SEAL_FIRST",
+                "Stop the capture before inspecting sealed evidence.",
+            ));
+        }
+        Ok(id)
+    }
     // Portable deliberately small report: no session, URLs, paths, arguments,
     // query strings, function names, browser target IDs or content derivatives.
     fn export(&self, id: u64) -> Result<Value> {
@@ -1666,6 +1676,60 @@ impl Runtime {
                 self.batch(number(id)?, serde_json::from_str(q).map_err(|_| INPUT)?)
             }
             ["plan", id, q] => self.query(number(id)?, serde_json::from_str(q).map_err(|_| INPUT)?),
+            ["inspect", "errors", id] => {
+                // A fixed, bounded metadata-only composition. It uses the same
+                // program checks: uncollected or incomplete sources stay unknown.
+                let text = "let http = network.requests | where status >= 400 | count\nlet failed = network.requests | where outcome == \"failed\" | count\nlet logs = console.events | where level == \"error\" | count\nlet exceptions = console.events | where level == \"exception\" | count\nreturn {httpErrors:http.count,transportFailures:failed.count,consoleErrors:logs.count,consoleExceptions:exceptions.count}";
+                let mut report = self.execute(&[
+                    "glint-program".into(),
+                    id.to_string(),
+                    "metadata".into(),
+                    text.into(),
+                ])?;
+                report["preset"] = json!("errors");
+                Ok(report)
+            }
+            ["inspect", kind @ ("failed-requests" | "console-errors"), id] => {
+                let (text, labels) = match *kind {
+                    "failed-requests" => (
+                        "network.requests | where status >= 400 | select seq,method,path,status,durationMs,outcome | take 10\n\nnetwork.requests | where outcome == \"failed\" | select seq,method,path,status,failureKind,outcome | take 10",
+                        ["httpErrorResponses", "transportFailures"],
+                    ),
+                    _ => (
+                        "console.events | where level == \"error\" | select seq,level,source,stackIncomplete | take 10\n\nconsole.events | where level == \"exception\" | select seq,level,source,stackIncomplete | take 10",
+                        ["errors", "exceptions"],
+                    ),
+                };
+                let mut report = self.batch(self.sealed_inspection(id)?, glint::program(text)?)?;
+                if let Some(results) = report["results"].as_array_mut() {
+                    for (result, label) in results.iter_mut().zip(labels) {
+                        result["kind"] = json!(label);
+                    }
+                }
+                report["preset"] = json!(kind);
+                Ok(report)
+            }
+            ["inspect", "http-errors", id] => {
+                let mut report = self.query(self.sealed_inspection(id)?, glint::parse("network.requests | where status >= 400 | select seq,method,path,status,durationMs,outcome | take 10")?)?;
+                report["preset"] = json!("http-errors");
+                Ok(report)
+            }
+            ["inspect", "slow-requests", id] | ["inspect", "slow-requests", id, _] => {
+                let min: u64 = number(a.get(3).copied().unwrap_or("0"))?;
+                if min > 300000 {
+                    return Err(Error(
+                        "DURATION_LIMIT",
+                        "Use traceglint inspect slow-requests RUN MIN_MS with 0..300000 milliseconds.",
+                    ));
+                }
+                let text = format!(
+                    "network.requests | where durationMs >= {min} | sort durationMs desc | select seq,method,path,status,durationMs,outcome | take 10"
+                );
+                let mut report = self.query(self.sealed_inspection(id)?, glint::parse(&text)?)?;
+                report["preset"] = json!("slow-requests");
+                report["minimumMs"] = json!(min);
+                Ok(report)
+            }
             ["inspect", key] | ["inspect", key, _] => {
                 let n = key
                     .strip_prefix(&self.prefix)

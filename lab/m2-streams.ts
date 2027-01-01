@@ -60,13 +60,18 @@ try{
    assert.equal(messages.length,7);assert.equal(decoys.length,1)
    assert.equal(outbound.length-serverBefore,1);assert.equal(JSON.parse(outbound.at(-1)!.toString()).op,18)
    assert.ok(messages.slice(0,3).every((r:any)=>r.bytes===from(42).length&&r.format==='binary'))
+   const direction=await a.asyncCmd(['query',run,'messages | group direction'])
+   const format=await a.asyncCmd(['query',run,'messages | group format'])
+   assert.deepEqual(direction.rows,[{bucket:'received',count:6},{bucket:'sent',count:1}])
+   assert.deepEqual(format.rows,[{bucket:'binary',count:5},{bucket:'text',count:2}])
+   assert.deepEqual((await a.asyncCmd(['query',run,'transport.messages | group direction'])).rows,direction.rows)
    const projected=messages.map((r:any)=>r.operations)
    if(!decode)assert.ok(projected.every((v:any)=>v===null))
    else{
     assert.deepEqual(projected,[[42],[99],[42],[3,42],null,[18],[77]]);assert.deepEqual(decoys[0].operations,[98])
     assert.equal(messages[4].decode,'unknown');assert.equal(messages[5].direction,'sent');assert.equal(messages[6].transport,'sse')
    }
-   results.push({decode,primary:messages.length,other:decoys.length,equalBinaryLength:from(42).length,projections:projected,applicationReceipt:'not established'})
+   results.push({decode,primary:messages.length,other:decoys.length,equalBinaryLength:from(42).length,projections:projected,direction:direction.rows,format:format.rows,applicationReceipt:'not established'})
   }
   const r=String((await a.asyncCmd(['start','30','--stream','/events'])).run)
   await page.evaluate(async()=>{const e=document.createElement('iframe');e.src='/';await new Promise<void>(resolve=>{e.onload=()=>resolve();document.body.append(e)})})
