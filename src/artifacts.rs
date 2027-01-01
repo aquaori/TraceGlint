@@ -21,7 +21,10 @@ use uuid::Uuid;
 mod demo;
 #[path = "record_guard.rs"]
 mod guard;
+#[path = "launch.rs"]
+mod launch;
 pub use demo::{doctor, run_demo};
+pub use launch::OwnedLaunch;
 pub fn serve_guard() -> Result<Value> {
     guard::serve()
 }

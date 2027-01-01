@@ -1,0 +1,284 @@
+//! A foreground, explicitly local test-page owner. Reuses the checked browser
+//! guardian and native Runtime. The browser ID is not placed in the ready
+//! receipt; the isolated loopback endpoint and exact target are provided.
+use super::guard::Recorder;
+use crate::{Error, Result, Runtime, cdp::Browser};
+use serde_json::{Value, json};
+use std::time::{Duration, Instant};
+use url::Url;
+
+const URL: Error = Error(
+    "LAUNCH_URL",
+    "Use traceglint launch http://127.0.0.1:PORT/path [--ttl 2..600]. An explicit isolated local HTTP test URL with a non-default port and no credentials is required.",
+);
+const TTL: Error = Error(
+    "LAUNCH_TTL",
+    "Use --ttl 2..600 seconds; the default is 120. Capture/grant duration must fit the remaining foreground lifetime.",
+);
+const NAV: Error = Error(
+    "LAUNCH_NAVIGATION",
+    "The exact local test page did not become ready at the requested origin. Check the application server, redirect and page. No session was granted.",
+);
+const STARTUP: Error = Error(
+    "BROWSER_STARTUP",
+    "Check the documented system Chromium installation and permission to create a temporary sandboxed test browser.",
+);
+const SCOPE: Error = Error(
+    "LAUNCH_SCOPE",
+    "This launcher observes one exact local test target only. Do not rebind, include another origin, request value projections, raw profiling or sandbox controls. Use a separate explicitly authorized workflow.",
+);
+
+pub struct OwnedLaunch {
+    guard: Recorder,
+    pub port: u16,
+    pub target: String,
+    pub origin: String,
+    pub ttl: u64,
+}
+
+fn local_url(raw: &str) -> Result<Url> {
+    if raw.len() > 2048 || !raw.starts_with("http://127.0.0.1:") {
+        return Err(URL);
+    }
+    let url = Url::parse(raw).map_err(|_| URL)?;
+    if url.scheme() != "http"
+        || url.host_str() != Some("127.0.0.1")
+        || url.port().is_none_or(|p| p == 0)
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(URL);
+    }
+    Ok(url)
+}
+
+fn origin(raw: &str) -> Option<String> {
+    local_url(raw)
+        .ok()
+        .map(|u| u.origin().ascii_serialization())
+}
+
+impl OwnedLaunch {
+    pub fn open(raw: &str, ttl: u64) -> Result<(Self, Runtime)> {
+        let url = local_url(raw)?;
+        if !(2..=600).contains(&ttl) {
+            return Err(TTL);
+        }
+        let expected = url.origin().ascii_serialization();
+        let guard = Recorder::timed_browser(ttl).map_err(|_| STARTUP)?;
+        let port = guard.port;
+        let id = guard.browser_id.ok_or(STARTUP)?;
+        let setup = (|| -> Result<(String, Runtime)> {
+            let mut driver = Browser::open_owned(port, id)?;
+            let targets = driver.call(None, "Target.getTargets", json!({}), |_| {})?;
+            let pages: Vec<_> = targets["targetInfos"]
+                .as_array()
+                .ok_or(NAV)?
+                .iter()
+                .filter(|v| v["type"] == "page")
+                .collect();
+            if pages.len() != 1 || pages[0]["url"] != "about:blank" {
+                return Err(NAV);
+            }
+            let target = pages[0]["targetId"].as_str().ok_or(NAV)?.to_owned();
+            let attached = driver.call(
+                None,
+                "Target.attachToTarget",
+                json!({"targetId":target,"flatten":true}),
+                |_| {},
+            )?;
+            let sid = attached["sessionId"].as_str().ok_or(NAV)?;
+            driver.call(Some(sid), "Page.enable", json!({}), |_| {})?;
+            let nav = driver.call(
+                Some(sid),
+                "Page.navigate",
+                json!({"url":url.as_str()}),
+                |_| {},
+            )?;
+            if nav["errorText"].is_string() || nav["isDownload"] == true {
+                return Err(NAV);
+            }
+            let frame = nav["frameId"].as_str().ok_or(NAV)?;
+            let loader = nav["loaderId"].as_str().ok_or(NAV)?;
+            // CDP frame/loader identity, then a fixed readiness predicate (no
+            // caller-supplied script). Redirect to another origin never grants
+            // that origin. A local app can load its normal external resources;
+            // this is an observation scope, not a network sandbox.
+            let due = Instant::now() + Duration::from_secs(6);
+            let mut ready = false;
+            while Instant::now() < due {
+                let tree = driver.call(Some(sid), "Page.getFrameTree", json!({}), |_| {})?;
+                let f = &tree["frameTree"]["frame"];
+                let raw = f["url"].as_str().ok_or(NAV)?;
+                if f["id"] != frame {
+                    return Err(NAV);
+                }
+                if raw != "about:blank" && origin(raw).as_deref() != Some(&expected) {
+                    return Err(NAV);
+                }
+                if f["loaderId"] == loader && origin(raw).as_deref() == Some(&expected) {
+                    let v = driver.call(
+                        Some(sid),
+                        "Runtime.evaluate",
+                        json!({"expression":"document.readyState","returnByValue":true}),
+                        |_| {},
+                    )?;
+                    if matches!(
+                        v["result"]["value"].as_str(),
+                        Some("interactive" | "complete")
+                    ) {
+                        let check =
+                            driver.call(Some(sid), "Page.getFrameTree", json!({}), |_| {})?;
+                        let f = &check["frameTree"]["frame"];
+                        if f["id"] != frame
+                            || f["loaderId"] != loader
+                            || f["url"].as_str().and_then(origin).as_deref() != Some(&expected)
+                        {
+                            return Err(NAV);
+                        }
+                        ready = true;
+                        break;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            if !ready {
+                return Err(NAV);
+            }
+            driver.call(
+                None,
+                "Target.detachFromTarget",
+                json!({"sessionId":sid}),
+                |_| {},
+            )?;
+            drop(driver);
+            let mut runtime = Runtime::connect_owned(port, id)?;
+            let binding = runtime.execute(&["bind".into(), target.clone()])?;
+            if binding["origin"] != expected {
+                return Err(NAV);
+            }
+            Ok((target, runtime))
+        })();
+        match setup {
+            Ok((target, runtime)) => Ok((
+                Self {
+                    guard,
+                    port,
+                    target,
+                    origin: expected,
+                    ttl,
+                },
+                runtime,
+            )),
+            Err(_) => {
+                guard.close_browser()?;
+                Err(NAV)
+            }
+        }
+    }
+
+    // Only existing metadata observation and frozen analysis for the one
+    // owner-selected target. Never expose a second browser-control interface.
+    pub fn authorize(&self, args: &[String], remaining: Duration) -> Result<()> {
+        let a: Vec<_> = args.iter().map(String::as_str).collect();
+        let fits = |s: &str| {
+            let n = s.parse::<u64>().map_err(|_| TTL)?;
+            if n > remaining.as_secs() || n == 0 {
+                Err(TTL)
+            } else {
+                Ok(())
+            }
+        };
+        match a.as_slice() {
+            ["status" | "detach" | "watch-list"]
+            | ["pages"]
+            | ["pages", "0"]
+            | [
+                "export"
+                | "capture-status"
+                | "capture-stop"
+                | "capture-cancel"
+                | "capture-plan-status"
+                | "capture-plan-watch"
+                | "capture-plan-program"
+                | "watch-status"
+                | "watch-cancel",
+                _,
+            ]
+            | ["compare" | "storage-diff", _, _]
+            | ["inspect", _]
+            | ["inspect", _, _]
+            | ["inspect", _, _, _]
+            | ["query" | "batch" | "plan" | "program", _, _]
+            | ["glint-catalog", "metadata"]
+            | ["glint-program", _, "metadata", _]
+            | ["glint-investigation-plan", _]
+            | ["watch-open", _, _, _]
+            | ["hit-test" | "accessibility", _]
+            | ["hit-test", _, "--suspect", _]
+            | ["accessibility", _, "--in-open-shadow", _]
+            | ["element-snapshot", _, _]
+            | ["element-snapshot", _, _, "--suspect", _]
+            | ["storage-snapshot", _, _]
+            | ["stop" | "cancel", _] => Ok(()),
+            ["start"] => fits("60"),
+            ["start", s]
+            | ["start", s, "--sources", _]
+            | ["start", s, "--stream", _]
+            | ["start", s, "--stream", _, "--allow-query-metadata"] => fits(s),
+            ["capture-arm", _, target, origin, ttl, _]
+            | ["capture-plan-arm", _, target, origin, ttl, _, _]
+                if *target == self.target && *origin == self.origin =>
+            {
+                fits(ttl)
+            }
+            _ => Err(SCOPE),
+        }
+    }
+    // A driver may create additional pages in the disposable browser. Their
+    // presence never widens the observer's allowed target or origin.
+    pub fn filter_pages(&self, v: Value) -> Result<Value> {
+        let pages: Vec<_> = v["pages"]
+            .as_array()
+            .ok_or(NAV)?
+            .iter()
+            .filter(|p| p["targetId"] == self.target && p["origin"] == self.origin)
+            .cloned()
+            .collect();
+        let n = pages.len();
+        Ok(json!({"status":if n==0{"partial"}else{"ok"},
+            "scope":if n==0{"bound-target-not-observed"}else{"bound-target-only"},
+            "matched":n,"returned":n,"offset":0,"truncated":false,"cursor":null,"pages":pages}))
+    }
+    pub fn close(self) -> Result<()> {
+        self.guard.close_browser()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_explicit_loopback_http_no_user_credentials() {
+        assert_eq!(
+            local_url("http://127.0.0.1:8123/app?case=1#view")
+                .unwrap()
+                .origin()
+                .ascii_serialization(),
+            "http://127.0.0.1:8123"
+        );
+        for raw in [
+            "https://127.0.0.1:8123/",
+            "http://127.0.0.1/",
+            "http://127.0.0.1:80/",
+            "http://localhost:8123/",
+            "http://127.0.0.1:0/",
+            "http://127.0.0.1:8123@example.com/",
+            "http://user@127.0.0.1:8123/",
+            "file:///tmp/test",
+            "http://example.com:8123/",
+        ] {
+            assert_eq!(local_url(raw).unwrap_err().0, "LAUNCH_URL");
+        }
+    }
+}

@@ -98,6 +98,8 @@ The grant defines the exact page, origin, allowed observation domains and time. 
 
 **TypeScript SDK:** the source archive includes a thin typed client of the same local runtime. Import `openEvidenceReader` or `openInvestigation` from `sdk/evidence.mjs`. For an operator-created reader, `await reader.summary(run)` reads a specific sealed run without browser access. [Complete minimal SDK setup](sdk/README.md). The npm distribution is being prepared; this package has not been published on npm.
 
+**New local test page (development source):** launch an isolated headless page with traceglint launch http://127.0.0.1:PORT/path. It automatically binds the exact target, gives a private ready handoff to your existing test runner, and closes its own browser on detach or timeout. No manual browser profile, port selection or binding is needed. [Launch workflow and limits](docs/launch.md). Released alpha-2 retains the existing attach workflow.
+
 **Agent skill (current source):** [TraceGlint skill](skills/traceglint/SKILL.md) with short Network, Performance, Memory and debugging recipes. The development tree adds offline help topics, a compact typed source catalog, text query aliases and sealed-run inspections; alpha-2 downloads retain the canonical commands above. [What's new and verified](docs/agent-entry.md).
 
 ## Designed to stay lightweight

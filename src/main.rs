@@ -18,6 +18,7 @@ const IPC: Error = Error(
     "Check TRACEGLINT_SESSION and runtime lifetime. Inspect status before retrying.",
 );
 const HELP: &str = "traceglint attach --port <isolated Chromium port>   (loopback only)
+traceglint launch http://127.0.0.1:PORT/path [--ttl SECONDS] (foreground owned headless browser + exact bound target, private ready JSON, 2..600s)
 traceglint mcp --investigation-manifest <absolute local grant.json> (native stdio; one investigation, host session required)
 doctor (read-only installation check) | demo (real isolated browser save diagnosis and retest)
 Keep the returned session secret in TRACEGLINT_SESSION. Expires after 15 idle minutes.
@@ -179,7 +180,24 @@ fn bounded_reply(answer: &Value) -> Vec<u8> {
     bytes
 }
 fn serve(port: u16) -> Result<()> {
-    let mut runtime = Runtime::connect(port)?;
+    serve_runtime(Runtime::connect(port)?, None)?;
+    Ok(())
+}
+fn launch(raw: &str, ttl: u64) -> Result<Value> {
+    let (owner, runtime) = traceglint::artifacts::OwnedLaunch::open(raw, ttl)?;
+    let result = serve_runtime(runtime, Some(&owner));
+    // Drop runtime before closing the exact guardian-owned browser. Failure
+    // to verify its temporary profile disappearance is a distinct error.
+    owner.close()?;
+    let mut receipt = result?;
+    receipt["browserClosed"] = json!(true);
+    receipt["state"] = json!("closed");
+    Ok(receipt)
+}
+fn serve_runtime(
+    mut runtime: Runtime,
+    owner: Option<&traceglint::artifacts::OwnedLaunch>,
+) -> Result<Value> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|_| IPC)?;
     listener.set_nonblocking(true).map_err(|_| IPC)?;
     let secret = Uuid::new_v4().to_string();
@@ -188,15 +206,29 @@ fn serve(port: u16) -> Result<()> {
         listener.local_addr().map_err(|_| IPC)?.port(),
         secret
     );
-    println!(
-        "{}",
-        json!({"status":"ok","session":session,"pid":std::process::id(),"next":"Set TRACEGLINT_SESSION privately, then use pages."})
-    );
+    let mut ready = json!({"status":"ok","session":session,"pid":std::process::id(),"next":"Set TRACEGLINT_SESSION privately, then use pages."});
+    let deadline = owner.map(|o| Instant::now() + Duration::from_secs(o.ttl));
+    if let Some(o) = owner {
+        ready["state"] = json!("ready");
+        ready["browserPort"] = json!(o.port);
+        ready["targetId"] = json!(o.target);
+        ready["origin"] = json!(o.origin);
+        ready["ttlSeconds"] = json!(o.ttl);
+        ready["headless"] = json!(true);
+        ready["scope"] = json!("exact-owned-test-page-metadata");
+        ready["next"] = json!(
+            "Keep the session private. Connect your authorized test driver to the disposable browserPort, start observation (no bind needed), stop and inspect, then detach. The foreground launcher closes its own browser."
+        );
+    }
+    println!("{ready}");
     std::io::stdout().flush().map_err(|_| IPC)?;
     let mut last = Instant::now();
     let mut inbox: Vec<Incoming> = Vec::new();
     let mut closing = false;
-    while last.elapsed() < Duration::from_secs(900) {
+    let mut detach_reply = None;
+    while last.elapsed() < Duration::from_secs(900)
+        && (closing || deadline.is_none_or(|d| Instant::now() < d))
+    {
         if !closing
             && inbox.len() < 16
             && let Ok((stream, _)) = listener.accept()
@@ -217,9 +249,32 @@ fn serve(port: u16) -> Result<()> {
                     Ok(Some(args)) => {
                         dispatched = true;
                         last = Instant::now();
-                        let answer = runtime.execute(&args).unwrap_or_else(Error::json);
+                        let mut answer = (|| -> Result<Value> {
+                            if let Some(o) = owner {
+                                o.authorize(
+                                    &args,
+                                    deadline
+                                        .ok_or(INPUT)?
+                                        .saturating_duration_since(Instant::now()),
+                                )?;
+                            }
+                            let v = runtime.execute(&args)?;
+                            if let Some(o) = owner
+                                && args.first().is_some_and(|x| x == "pages")
+                            {
+                                return o.filter_pages(v);
+                            }
+                            Ok(v)
+                        })()
+                        .unwrap_or_else(Error::json);
                         peer.detach = args == ["detach"];
                         closing |= peer.detach;
+                        if peer.detach {
+                            if owner.is_some() {
+                                answer["ownerClosing"] = json!(true);
+                            }
+                            detach_reply = Some(answer.clone());
+                        }
                         peer.reply = bounded_reply(&answer);
                         peer.deadline = Instant::now() + Duration::from_secs(1);
                     }
@@ -241,7 +296,24 @@ fn serve(port: u16) -> Result<()> {
         }
         runtime.tick();
     }
-    Ok(())
+    if owner.is_none() {
+        return Ok(json!({"status":"ok"}));
+    }
+    let reason = if detach_reply.is_some() {
+        "detached"
+    } else {
+        "ttl"
+    };
+    let reply = detach_reply.unwrap_or_else(|| {
+        runtime
+            .execute(&["detach".into()])
+            .unwrap_or_else(Error::json)
+    });
+    let clean = reply["status"] == "ok";
+    Ok(
+        json!({"status":if clean{"ok"}else{"partial"},"reason":reason,
+        "captureCleanupConfirmed":clean,"browserClosed":false}),
+    )
 }
 fn send(args: &[String]) -> Result<Value> {
     send_timed(args, None)
@@ -327,6 +399,9 @@ fn topic_help(topic: &str) -> Result<Value> {
         "attach" | "pages" | "bind" | "detach" => {
             "Attach only to an explicitly authorized isolated local Chromium test endpoint:\ntraceglint attach --port PORT\nSet TRACEGLINT_SESSION to returned session privately.\ntraceglint pages\ntraceglint bind TARGET_ID\ntraceglint detach (only your runtime; test browser stays open). Use exact target identity, not arbitrary same-URL selection."
         }
+        "launch" => {
+            "traceglint launch http://127.0.0.1:PORT/path [--ttl SECONDS] (2..600s, default120). Foreground process starts a unique headless profile, opens the local test page and binds its exact target. The first JSON line is a private ready handoff (session/browserPort/targetId); keep it out of shared logs. Use your existing test driver on that isolated port, start/stop and inspect with the returned session. No rebind, other origins, value projections or control grants; detach, TTL or owner interruption closes the disposable browser. Use attach for separately owned existing browser sessions."
+        }
         "capture" | "start" | "stop" | "status" => {
             "traceglint start 30 --sources network (or console; omit --sources for both)\nWait for state armed, perform one authorized action via the external driver, traceglint stop RUN; then query RUN. Seal before independent reload. Unselected or incomplete evidence is unknown. cancel RUN releases abandoned observation."
         }
@@ -360,7 +435,7 @@ fn topic_help(topic: &str) -> Result<Value> {
         _ => {
             return Err(Error(
                 "HELP_TOPIC",
-                "Use traceglint help attach, capture, query, inspect, transport, network, performance, memory, debugging, mcp, or glint; or traceglint --help. Help never attaches to a browser.",
+                "Use traceglint help attach, launch, capture, query, inspect, transport, network, performance, memory, debugging, mcp, or glint; or traceglint --help. Help never attaches to a browser.",
             ));
         }
     };
@@ -435,6 +510,8 @@ fn cli() -> Result<Value> {
             sources.to_string(),
             file(path)?,
         ]),
+        ["launch", raw] => launch(raw, 120),
+        ["launch", raw, "--ttl", ttl] => launch(raw, ttl.parse().map_err(|_| INPUT)?),
         ["attach", "--port", n] => attach(n.parse().map_err(|_| INPUT)?),
         ["__serve", n] => {
             serve(n.parse().map_err(|_| INPUT)?)?;

@@ -39,8 +39,17 @@ impl Recorder {
     pub fn browser_only() -> Result<Self> {
         Self::open_mode("demo", 4)
     }
+    // Independent fallback bounds the browser even if the foreground owner
+    // gets stuck in a request. The public launch TTL starts after navigation.
+    // Twenty seconds cover bounded startup/navigation plus cleanup grace.
+    pub fn timed_browser(ttl_seconds: u64) -> Result<Self> {
+        if !(2..=600).contains(&ttl_seconds) {
+            return Err(FILE);
+        }
+        Self::open_mode(&ttl_seconds.to_string(), 5)
+    }
     pub fn close_browser(mut self) -> Result<()> {
-        if self.mode != 4 {
+        if !matches!(self.mode, 4 | 5) {
             return Err(FILE);
         }
         self.child.stdin.take();
@@ -56,7 +65,7 @@ impl Recorder {
         }
     }
     fn open_mode(path: &str, mode: u8) -> Result<Self> {
-        let trace = matches!(mode, 1 | 4);
+        let trace = matches!(mode, 1 | 4 | 5);
         if path.is_empty() || path.len() > 4096 {
             return Err(FILE);
         }
@@ -143,7 +152,16 @@ fn read32(input: &mut impl Read) -> Result<u32> {
     input.read_exact(&mut b).map_err(|_| FILE)?;
     Ok(u32::from_le_bytes(b))
 }
-fn browser_only_guard(input: &mut impl Read) -> Result<Value> {
+fn wait_for_owner_eof(input: &mut impl Read) -> Result<()> {
+    // EOF on the unique parent's pipe means explicit close or cancellation.
+    // No browser commands, paths or arbitrary control are accepted here.
+    let mut unexpected = [0u8; 1];
+    if input.read(&mut unexpected).map_err(|_| FILE)? != 0 {
+        return Err(FILE);
+    }
+    Ok(())
+}
+fn browser_only_guard(wait: impl FnOnce() -> Result<()>) -> Result<Value> {
     let (owner, mut browser, (port, id)) = chrome()?;
     let profile = owner.dir.clone();
     let mut output = io::stdout().lock();
@@ -151,13 +169,7 @@ fn browser_only_guard(input: &mut impl Read) -> Result<Value> {
         writeln!(output, "{port}").map_err(|_| FILE)?;
         output.write_all(id.as_bytes()).map_err(|_| FILE)?;
         output.flush().map_err(|_| FILE)?;
-        // EOF on the unique parent's pipe means explicit close or cancellation.
-        // No browser commands, paths or arbitrary control are accepted here.
-        let mut unexpected = [0u8; 1];
-        if input.read(&mut unexpected).map_err(|_| FILE)? != 0 {
-            return Err(FILE);
-        }
-        Ok(())
+        wait()
     })();
     let _ = browser.call(None, "Browser.close", json!({}), |_| {});
     drop(browser);
@@ -181,7 +193,7 @@ pub(super) fn serve() -> Result<Value> {
         .read_exact(&mut magic)
         .and_then(|_| input.read_exact(&mut mode))
         .map_err(|_| FILE)?;
-    if &magic != MAGIC || mode[0] > 4 {
+    if &magic != MAGIC || mode[0] > 5 {
         return Err(FILE);
     }
     let n = read32(&mut input)? as usize;
@@ -195,7 +207,31 @@ pub(super) fn serve() -> Result<Value> {
         if p != b"demo" {
             return Err(FILE);
         }
-        return browser_only_guard(&mut input);
+        return browser_only_guard(|| wait_for_owner_eof(&mut input));
+    }
+    if mode[0] == 5 {
+        let ttl = std::str::from_utf8(&p)
+            .map_err(|_| FILE)?
+            .parse::<u64>()
+            .map_err(|_| FILE)?;
+        if !(2..=600).contains(&ttl) {
+            return Err(FILE);
+        }
+        // Release the original stdin lock before a private waiter obtains it.
+        // Once the guardian exits, the process ends even if the reader has
+        // not returned. Only this process's validated profile is closed.
+        drop(input);
+        return browser_only_guard(|| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(wait_for_owner_eof(&mut io::stdin().lock()));
+            });
+            match rx.recv_timeout(std::time::Duration::from_secs(ttl + 20)) {
+                Ok(result) => result,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Ok(()),
+                Err(_) => Err(FILE),
+            }
+        });
     }
     let mut spool = Spool::new(
         std::str::from_utf8(&p).map_err(|_| FILE)?,
