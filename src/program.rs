@@ -74,7 +74,7 @@ pub fn coverage(run: &Value) -> Vec<Value> {
     let c = &run["coverage"];
     ["network.requests","console.events","transport.messages","targets.events",crate::projected_rows::SOURCE].into_iter().map(|source|{
 let (enabled,obs,drop,gaps)=match source{"network.requests"=>(c["sourceEnabled"]["network"]!=false,&c["requests"],&c["sourceDrops"]["network"],&Value::Null),"console.events"=>(c["sourceEnabled"]["console"]!=false,&c["console"],&c["sourceDrops"]["console"],&Value::Null),"transport.messages"=>(c["transport"].is_object(),&c["transport"]["rows"],&c["sourceDrops"]["transport"],&c["transport"]["gaps"]),crate::projected_rows::SOURCE=>(c["responseValueRequested"]==true||c["consoleValueRequested"]==true||c["transport"]["valueProjection"]==true,&Value::Null,&Value::Null,&Value::Null),_=>(c["generations"].is_object(),&c["generations"]["rows"],&Value::Null,&c["generations"]["gaps"])};
-json!({"sourceName":source,"enabled":enabled,"observedRows":if enabled{obs}else{&Value::Null},"sourceDrops":if enabled{drop}else{&Value::Null},"sourceGaps":if enabled{gaps}else{&Value::Null},"runGaps":c["gaps"],"epoch":run["epoch"],"runState":run["state"]})}).collect()
+json!({"sourceName":source,"enabled":enabled,"observedRows":if enabled{obs}else{&Value::Null},"sourceDrops":if enabled{drop}else{&Value::Null},"sourceGaps":if enabled{gaps}else{&Value::Null},"sourceExclusions":if source=="transport.messages"&&enabled {&c["transport"]["urlScopeExcludedChannels"]}else{&Value::Null},"runGaps":c["gaps"],"epoch":run["epoch"],"runState":run["state"]})}).collect()
 }
 pub type Columns = BTreeMap<String, &'static str>;
 pub struct Imported {

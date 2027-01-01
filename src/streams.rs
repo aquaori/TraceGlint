@@ -61,6 +61,12 @@ pub const FIELDS: &[&str] = &[
     "operations",
     "decode",
 ];
+#[derive(Debug, PartialEq, Eq)]
+enum ChannelAdmission {
+    Admitted,
+    Unrelated,
+    UrlScopeExcluded,
+}
 #[derive(Debug)]
 pub struct Topic {
     pub route: String,
@@ -69,6 +75,10 @@ pub struct Topic {
     pub projection_seen: usize,
     pub projection_drops: usize,
     pub projection_incomplete: usize,
+    // Explicit path-only observation of query-bearing URLs. Never retain
+    // URL query strings, names or values, even when this is enabled.
+    pub query_metadata: bool,
+    pub url_scope_excluded: u64,
     pub rows: Vec<Value>,
     channels: HashMap<String, Option<(u64, bool)>>,
     serial: u64,
@@ -116,6 +126,8 @@ impl Topic {
             projection_seen: 0,
             projection_drops: 0,
             projection_incomplete: 0,
+            query_metadata: false,
+            url_scope_excluded: 0,
             rows: vec![],
             channels: HashMap::new(),
             serial: 0,
@@ -124,26 +136,37 @@ impl Topic {
             fenced: false,
         })
     }
-    fn admits(&self, raw: &str, origin: &str, ws: bool) -> bool {
+    fn admission(&self, raw: &str, origin: &str, ws: bool) -> ChannelAdmission {
         let Ok(mut u) = Url::parse(raw) else {
-            return false;
+            return ChannelAdmission::Unrelated;
         };
         let scheme = match (u.scheme(), ws) {
             ("ws", true) => "http",
             ("wss", true) => "https",
             ("http", false) => "http",
             ("https", false) => "https",
-            _ => return false,
+            _ => return ChannelAdmission::Unrelated,
         };
-        if u.set_scheme(scheme).is_err() {
-            return false;
+        if u.set_scheme(scheme).is_err()
+            || u.origin().ascii_serialization() != origin
+            || u.path() != self.route
+        {
+            return ChannelAdmission::Unrelated;
         }
-        u.username().is_empty()
-            && u.password().is_none()
-            && u.query().is_none()
-            && u.fragment().is_none()
-            && u.origin().ascii_serialization() == origin
-            && u.path() == self.route
+        // We have witnessed the selected path, but its URL is outside the
+        // granted scope. Report an incomplete observation, not a known zero.
+        if !u.username().is_empty()
+            || u.password().is_some()
+            || u.fragment().is_some()
+            || (u.query().is_some() && !self.query_metadata)
+        {
+            ChannelAdmission::UrlScopeExcluded
+        } else {
+            ChannelAdmission::Admitted
+        }
+    }
+    pub fn admitted_channels(&self) -> u64 {
+        self.serial
     }
     pub fn fence(&mut self) {
         self.fenced = true;
@@ -201,12 +224,15 @@ impl Topic {
                 self.gaps += 1;
                 return 0;
             };
-            let admitted = self.admits(url, origin, ws);
+            let admission = self.admission(url, origin, ws);
+            if admission == ChannelAdmission::UrlScopeExcluded {
+                self.url_scope_excluded = self.url_scope_excluded.saturating_add(1);
+            }
             if self.channels.len() >= 128 || headroom < 256 {
                 self.drops += 1;
                 return 0;
             }
-            let channel = if admitted {
+            let channel = if admission == ChannelAdmission::Admitted {
                 self.serial += 1;
                 Some((self.serial, ws))
             } else {
@@ -347,13 +373,48 @@ mod tests {
     #[test]
     fn strict_opt_in_projection() {
         let t = Topic::new("/events", Some("op")).unwrap();
-        assert!(t.admits("ws://127.0.0.1:1/events", "http://127.0.0.1:1", true));
-        assert!(!t.admits("ws://127.0.0.1:2/events", "http://127.0.0.1:1", true));
-        assert!(!t.admits(
-            "ws://127.0.0.1:1/events?q=private",
-            "http://127.0.0.1:1",
-            true
-        ));
+        assert_eq!(
+            t.admission("ws://127.0.0.1:1/events", "http://127.0.0.1:1", true),
+            ChannelAdmission::Admitted
+        );
+        assert_eq!(
+            t.admission("ws://127.0.0.1:2/events", "http://127.0.0.1:1", true),
+            ChannelAdmission::Unrelated
+        );
+        assert_eq!(
+            t.admission(
+                "ws://127.0.0.1:1/events?q=private",
+                "http://127.0.0.1:1",
+                true
+            ),
+            ChannelAdmission::UrlScopeExcluded
+        );
+        let mut metadata = Topic::new("/events", None).unwrap();
+        metadata.query_metadata = true;
+        assert_eq!(
+            metadata.admission(
+                "ws://127.0.0.1:1/events?q=private",
+                "http://127.0.0.1:1",
+                true
+            ),
+            ChannelAdmission::Admitted
+        );
+        assert_eq!(
+            metadata.admission(
+                "ws://127.0.0.1:1/other?q=private",
+                "http://127.0.0.1:1",
+                true
+            ),
+            ChannelAdmission::Unrelated
+        );
+        assert_eq!(
+            metadata.admission(
+                "ws://user:pass@127.0.0.1:1/events?q=private",
+                "http://127.0.0.1:1",
+                true
+            ),
+            ChannelAdmission::UrlScopeExcluded
+        );
         assert_eq!(
             operations(br#"[{"op":17,"private":"opaque"},{"op":18}]"#, "op"),
             Some(vec![17, 18])

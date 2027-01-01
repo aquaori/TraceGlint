@@ -742,6 +742,12 @@ impl Runtime {
         }
         self.arm_stream(topic, op)
     }
+    fn start_query_metadata_stream(&mut self, ttl: u64, path: &str) -> Result<Value> {
+        let mut topic = crate::streams::Topic::new(path, None)?;
+        topic.query_metadata = true;
+        self.start(ttl, None, None)?;
+        self.arm_stream(topic, None)
+    }
     pub(super) fn start_stream_projection(
         &mut self,
         ttl: u64,
@@ -1016,6 +1022,12 @@ impl Runtime {
             "counts":{"requests":r.requests.len(),"console":r.logs.len(),"httpErrors":r.requests.iter().filter(|x|x["status"].as_u64().is_some_and(|n| n>=400)).count(),
             "finished":outcomes("finished"),"redirects":outcomes("redirect"),"cancelled":outcomes("cancelled"),"failed":outcomes("failed")},
             "meaning":"Observed aggregate counts only. No application success verdict."});
+        if let Some(t) = &r.topic {
+            summary["coverage"]["transportUrlExcluded"] = json!(t.url_scope_excluded);
+            if t.query_metadata {
+                summary["scope"]["queryMetadataAllowed"] = json!(true);
+            }
+        }
         if r.sources.selective() {
             summary["scope"]["networkEnabled"] = json!(r.sources.network());
             summary["scope"]["consoleEnabled"] = json!(r.sources.console());
@@ -1081,10 +1093,10 @@ impl Runtime {
             || x.extra != y.extra
             || x.topic
                 .as_ref()
-                .map(|t| (&t.route, &t.field, &t.projection))
+                .map(|t| (&t.route, &t.field, &t.projection, t.query_metadata))
                 != y.topic
                     .as_ref()
-                    .map(|t| (&t.route, &t.field, &t.projection))
+                    .map(|t| (&t.route, &t.field, &t.projection, t.query_metadata))
             || x.code_path != y.code_path
             || x.response_match != y.response_match
             || x.value_projection != y.value_projection
@@ -1116,7 +1128,7 @@ impl Runtime {
             };
         }
         Ok(
-            json!({"schema":"traceglint.compare.v1","comparisonContract":match x.scope_contract(){7=>"traceglint.bound-scope.v7",6=>"traceglint.bound-scope.v6",5=>"traceglint.bound-scope.v5",4=>"traceglint.bound-scope.v4",3=>"traceglint.bound-scope.v3",_=>"traceglint.bound-scope.v2"},"status":if x.partial() || y.partial(){"partial"}else{"ok"},
+            json!({"schema":"traceglint.compare.v1","comparisonContract":match x.scope_contract(){8=>"traceglint.bound-scope.v8",7=>"traceglint.bound-scope.v7",6=>"traceglint.bound-scope.v6",5=>"traceglint.bound-scope.v5",4=>"traceglint.bound-scope.v4",3=>"traceglint.bound-scope.v3",_=>"traceglint.bound-scope.v2"},"status":if x.partial() || y.partial(){"partial"}else{"ok"},
             "before":a,"after":b,"delta":delta,"businessVerdict":"unknown","next":"Check expected action and independently persisted application state."}),
         )
     }
@@ -1295,6 +1307,9 @@ impl Runtime {
             ["storage-snapshot", kind, key, "--integer"] => self.storage_snapshot(kind, key, true),
             ["storage-diff", a, b] => self.storage_diff(a, b),
             ["start", s, "--stream", p] => self.start_stream(number(s)?, p, None, None),
+            ["start", s, "--stream", p, "--allow-query-metadata"] => {
+                self.start_query_metadata_stream(number(s)?, p)
+            }
             ["start", s, "--stream", p, "--json-id", k] => {
                 self.start_stream(number(s)?, p, Some(k), None)
             }

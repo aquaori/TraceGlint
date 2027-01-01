@@ -101,8 +101,20 @@ fn sanitize(s: &Value) -> Result<Value> {
     let run = s["run"].as_u64().filter(|r| *r > 0).ok_or(BAD)?;
     let epochs = s["epochs"].as_u64().ok_or(BAD)?;
     let cleanup = s["cleanup"].as_bool().ok_or(BAD)?;
-    let coverage = numbers(&s["coverage"], &COVER)?;
+    let mut coverage = numbers(&s["coverage"], &COVER)?;
     let scope = &s["scope"];
+    if let Some(v) = s["coverage"].get("transportUrlExcluded") {
+        let n = v.as_u64().ok_or(BAD)?;
+        if scope["stream"] != true || (n > 0 && s["status"] == "ok") {
+            return Err(BAD);
+        }
+        coverage["transportUrlExcluded"] = json!(n);
+    }
+    if (scope["contract"] != 8 && scope.get("queryMetadataAllowed").is_some())
+        || (scope["contract"] == 8 && coverage.get("transportUrlExcluded").is_none())
+    {
+        return Err(BAD);
+    }
     let selective = scope["contract"] == 7;
     let (network, console) = if selective {
         let pair = (
@@ -164,7 +176,7 @@ fn sanitize(s: &Value) -> Result<Value> {
         return Err(BAD);
     }
     if let Some(c) = scope.get("contract") {
-        if c != 2 && c != 3 && c != 4 && c != 5 && c != 6 && c != 7 {
+        if c != 2 && c != 3 && c != 4 && c != 5 && c != 6 && c != 7 && c != 8 {
             return Err(BAD);
         };
         let ext = bools(scope, &FLAGS)?;
@@ -183,6 +195,36 @@ fn sanitize(s: &Value) -> Result<Value> {
             || (c != 5 && c != 6 && scope["streamValueRequested"] == true)
         {
             return Err(BAD);
+        }
+        if c == 8 {
+            if scope["queryMetadataAllowed"] != true
+                || ext["stream"] != true
+                || FLAGS
+                    .iter()
+                    .filter(|k| **k != "stream")
+                    .any(|k| ext[*k] != false)
+                || scopes["integerCodeRequested"] != false
+                || scopes["additionalOrigin"] != false
+                || [
+                    "responseMatchRequested",
+                    "responseValueRequested",
+                    "consoleValueRequested",
+                    "streamValueRequested",
+                ]
+                .iter()
+                .any(|k| scope[*k] != false)
+            {
+                return Err(BAD);
+            }
+            scopes["queryMetadataAllowed"] = json!(true);
+            for k in [
+                "responseMatchRequested",
+                "responseValueRequested",
+                "consoleValueRequested",
+                "streamValueRequested",
+            ] {
+                scopes[k] = json!(false);
+            }
         }
         if c == 7 {
             if scopes["integerCodeRequested"] != false

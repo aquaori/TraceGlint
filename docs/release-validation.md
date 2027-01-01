@@ -20,7 +20,10 @@ $env:TRACEGLINT_SOAK_ROUNDS = '150'
 npm run test:stability
 npm run test:m2
 npm run test:m3
+node lab/m23-query-metadata.ts
 ```
+
+The [optional Aevia integration](real-aevia.md) uses an explicitly provided local checkout and existing frontend dist, offline committed Go source build, and isolated demo APG signing. It is never required on machines without those authorized inputs and never uses the real deployment. It supplies a real application oracle separate from the portable synthetic suite.
 
 Two optional external test comparators are deliberately **not runtime dependencies**. If you choose to run those suites, install the precise versions only into the named disposable prefixes (no global install, no lifecycle hooks). Then:
 ```powershell

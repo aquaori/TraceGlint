@@ -301,6 +301,8 @@ impl Run {
     pub fn scope_contract(&self) -> u8 {
         if self.sources.selective() {
             7
+        } else if self.topic.as_ref().is_some_and(|t| t.query_metadata) {
+            8
         } else if self.projection_count() >= 2 {
             6
         } else if self.topic.as_ref().is_some_and(|t| t.projection.is_some()) {
@@ -330,6 +332,7 @@ impl Run {
                 .is_some_and(|g| g.lost > 0 || (self.end.is_some() && g.unfinished()))
             || self.topic.as_ref().is_some_and(|t| {
                 t.fenced
+                    || t.url_scope_excluded > 0
                     || t.gaps > 0
                     || t.drops > 0
                     || t.projection_drops > 0
@@ -351,7 +354,7 @@ impl Run {
             "ttlMs":self.ttl.as_millis(),"pending":self.pending.len(),"unresolvedPreflights":self.early.len(),"dropped":self.dropped+self.topic.as_ref().map_or(0,|t|t.drops),
             "generations":self.generations.as_ref().map(|g|json!({"rows":g.rows.len(),"gaps":g.lost,"excluded":g.excluded,"earlierHistory":"unknown","targetScope":"bound page and explicitly selected same-origin lifecycle scope; optional related worker depth documented separately","nestedWorkerCoverage":if g.nested{"same-origin dedicated workers through depth 2; pre-subscription history unknown"}else{"not guaranteed"},"depth2Subscriptions":g.subscriptions,"foreignFrameContents":"excluded"})),"gaps":self.gaps+if self.end.is_some(){self.early.len() as u64}else{0}+self.generations.as_ref().map_or(0,|g|g.lost)+self.topic.as_ref().map_or(0,|t|t.gaps+u64::from(t.fenced)),"excluded":self.excluded,
             "chargedBytes":self.charged,"byteLimit":self.byte_limit,"byteDrops":self.byte_drops,
-            "sourceEnabled":{"network":self.sources.network(),"console":self.sources.console()},"sourceDrops":{"console":self.sources.console().then_some(self.console_drops),"network":self.sources.network().then_some(self.network_drops),"transport":self.topic.as_ref().map_or(0,|t|t.drops)},"transport":self.topic.as_ref().map(|t|json!({"rows":t.rows.len(),"fenced":t.fenced,"gaps":t.gaps,"numericProjection":t.field.is_some(),"valueProjection":t.projection.is_some(),"projectionMatches":t.projection_seen,"projectionDrops":t.projection_drops,"projectionIncomplete":t.projection_incomplete})),"requests":self.sources.network().then_some(self.requests.len()),"console":self.sources.console().then_some(self.logs.len()),
+            "sourceEnabled":{"network":self.sources.network(),"console":self.sources.console()},"sourceDrops":{"console":self.sources.console().then_some(self.console_drops),"network":self.sources.network().then_some(self.network_drops),"transport":self.topic.as_ref().map_or(0,|t|t.drops)},"transport":self.topic.as_ref().map(|t|json!({"rows":t.rows.len(),"fenced":t.fenced,"gaps":t.gaps,"admittedChannels":t.admitted_channels(),"urlScopeExcludedChannels":t.url_scope_excluded,"queryMetadataAllowed":t.query_metadata,"numericProjection":t.field.is_some(),"valueProjection":t.projection.is_some(),"projectionMatches":t.projection_seen,"projectionDrops":t.projection_drops,"projectionIncomplete":t.projection_incomplete})),"requests":self.sources.network().then_some(self.requests.len()),"console":self.sources.console().then_some(self.logs.len()),
             "codePath":self.code_path,"valueGrantCount":self.projection_count(),"responseMatchRequested":self.response_match.is_some(),"responseValueRequested":self.value_projection.is_some(),"consoleValueRequested":self.console_projection.is_some(),"consoleValueMatches":self.console_projection_seen,
             "scope":match self.sources{Sources::Both=>"main frame HTTP, default world console metadata",Sources::Network=>"main frame HTTP only; console not collected",Sources::Console=>"default world console metadata only; network not collected"},"origin":self.origin,"additionalOrigin":self.extra},
         "cleanup":if self.end.is_some(){Some(self.cleanup)}else{None}})
