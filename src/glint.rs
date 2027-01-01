@@ -247,7 +247,7 @@ const TOPICS: &[CapabilityTopic] = &[
     CapabilityTopic {
         name: "storage",
         purpose: "Named storage and record state, compare scoped snapshots",
-        authority: "Explicit key/field; approved numeric values only; no arbitrary dump/write",
+        authority: "Explicit key/field and separate JSON value grant; no arbitrary dump/write or default launch/MCP authority",
         help: "storage",
         sources: &[],
         sections: &[

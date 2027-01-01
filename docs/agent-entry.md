@@ -196,3 +196,68 @@ Final optimized Windows binary SHA-256
 discovery and policy metadata regressions passed, with strict Rust and TS
 checks. These are actual local browser observations, not a general Issues
 panel, security audit or a timing/unique-cause guarantee.
+
+
+## Named JSON storage projections (development source)
+
+A local-storage value can encode several fields or a list of application
+records. A network 2xx alone cannot establish that the correct records
+were stored and restored. Use a full operator-authorized CLI session on
+an isolated, explicitly bound local page; no broad storage access is
+granted by ordinary launch or the default MCP interfaces.
+
+```text
+traceglint help storage
+traceglint storage-snapshot local draft --json '{"fields":{"revision":"number","saved":"boolean"}}' --allow-projected-values
+# Perform the actual action and independent reload on the same authorized page.
+traceglint storage-snapshot local draft --json '{"fields":{"revision":"number","saved":"boolean"}}' --allow-projected-values
+traceglint storage-diff OLD_REF NEW_REF --allow-projected-values
+```
+
+The same closed JSON Shape syntax is used as other explicitly authorized
+projections: `number`, `boolean`, `null`, `{"text":N}`, `{"fields":{...}}`,
+and `{"items":SHAPE,"maxItems":N}`. Only an exact named local/session
+storage entry is inspected in a fixed isolated-world function. No arbitrary
+script, mutation, storage enumeration or implicit data grant. The key
+and fields must pass conservative name checks, and the input string is
+limited to 4,096 UTF-8 bytes before internal CDP transfer. Raw input and
+unselected fields are not retained/exported. Shape limits are depth four,
+20 schema nodes, at most eight items/list, 128 UTF-8 bytes/text field and
+a 2,048-byte projection. Common sensitive value patterns are withheld;
+this is not complete secret detection, so authorize only test data and
+necessary fields. Wrong type, malformed JSON, absent requested field,
+redacted value or truncation remains partial rather than silently defaulted.
+An observed absent key, valid JSON null and empty list are distinct.
+
+The initial read and later same-shape comparison each need explicit
+`--allow-projected-values`. Only the same target, origin, storage kind,
+key and typed shape can be compared; the eight existing retained references
+share one bound. Partial JSON inputs give `observedProjectionChanged: null`.
+Comparison returns a moved/not-moved witness for the selected projection
+only (not repeated value content) and always leaves `businessVerdict`
+unknown. True reload, server state and application state must be checked
+independently. JSON refs are not imported into the old numeric storage
+program boundary; legacy presence, integer and named record reads remain
+unchanged. No new default SDK/MCP or owned launch value permissions.
+
+Actual pinned upstream [DUEL TodoMVC](https://github.com/tastejs/todomvc/tree/ff43b02e59dfa604386bb382034b2cd07c2bcd8a/examples/duel)
+static distribution in sandboxed Windows Chromium (no modification to the
+upstream files): absent key/empty UI, real added item, real completed item,
+reload retaining it, clear to a present empty list, reload retaining the
+empty list. All projections matched the browser storage model and DOM;
+the sibling context stayed unchanged. Typed canonical ordering was
+accepted; other shapes, presence-mode refs and same-URL sibling refused.
+A separate real local HTTP application tested both incorrect and repaired
+persistence. Both saves returned 204 and independent backend revision 11;
+the erroneous case restored actual UI and JSON revision 7 after reload
+with unchanged projection, the repaired case restored 11 with changed
+projection. Neither inferred a business verdict. Actual browser data
+tests covered malformed, ASCII- and multi-byte-oversized, withheld email,
+wrong type, truncated list, valid null, empty array, and local vs session
+separation. Partial comparison returns unknown; legacy numeric/IDB/cache
+and owned launcher authority are regression tested.
+
+Final optimized Windows binary SHA-256
+`4f1cc0fd2e77bb01d8484b2305c9cbeeb4b37ac8f208d469d5b0812fb2b763c3`
+(4,285,952 bytes); `lab/m50-storage-json.ts` uses exact locally available
+pinned Git blobs and no network, separate from the synthetic HTTP case.

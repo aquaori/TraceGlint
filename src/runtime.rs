@@ -113,13 +113,19 @@ struct StorageStamp {
     begin: Instant,
     end: Instant,
 }
+#[derive(PartialEq, Eq)]
+enum StorageProjection {
+    Presence,
+    Integer,
+    Json(crate::projection::Shape),
+}
 struct StorageView {
     serial: u64,
     projection_id: u64,
     stamp: StorageStamp,
     kind: String,
     key: String,
-    number: bool,
+    mode: StorageProjection,
     origin: String,
     report: Value,
 }
@@ -386,7 +392,26 @@ impl Runtime {
         let (_, origin) = self.binding.clone().ok_or(TARGET)?;
         let (v, stamp) =
             self.inspect_storage(|b, s, o| crate::storage::observe(b, s, o, kind, key, number))?;
-        self.store_projection(kind, key, number, origin, v, stamp)
+        self.store_projection(
+            kind,
+            key,
+            if number {
+                StorageProjection::Integer
+            } else {
+                StorageProjection::Presence
+            },
+            origin,
+            v,
+            stamp,
+        )
+    }
+    fn storage_json(&mut self, kind: &str, key: &str, raw: &str) -> Result<Value> {
+        crate::storage::valid_json(kind, key)?;
+        let shape = crate::projection::Shape::parse(raw)?;
+        let (_, origin) = self.binding.clone().ok_or(TARGET)?;
+        let (v, stamp) = self
+            .inspect_storage(|b, s, o| crate::storage::observe_json(b, s, o, kind, key, &shape))?;
+        self.store_projection(kind, key, StorageProjection::Json(shape), origin, v, stamp)
     }
     fn record_snapshot(
         &mut self,
@@ -402,13 +427,20 @@ impl Runtime {
         let (v, stamp) = self.inspect_storage(|b, s, o| {
             crate::records::observe(b, s, o, (kind, name, space, key, field))
         })?;
-        self.store_projection(kind, &identity, true, origin, v, stamp)
+        self.store_projection(
+            kind,
+            &identity,
+            StorageProjection::Integer,
+            origin,
+            v,
+            stamp,
+        )
     }
     fn store_projection(
         &mut self,
         kind: &str,
         key: &str,
-        number: bool,
+        mode: StorageProjection,
         origin: String,
         mut v: Value,
         stamp: StorageStamp,
@@ -421,7 +453,7 @@ impl Runtime {
             .find(|x| {
                 x.kind == kind
                     && x.key == key
-                    && x.number == number
+                    && x.mode == mode
                     && x.origin == origin
                     && x.report["target"] == v["target"]
             })
@@ -437,7 +469,7 @@ impl Runtime {
             stamp,
             kind: kind.into(),
             key: key.into(),
-            number,
+            mode,
             origin,
             report: v.clone(),
         });
@@ -455,6 +487,12 @@ impl Runtime {
                 .iter()
                 .find(|x| x.serial == n)
                 .ok_or(EVICTED)?;
+            if matches!(v.mode, StorageProjection::Json(_)) {
+                return Err(Error(
+                    "UNSUPPORTED",
+                    "JSON storage refs require an explicit storage-diff; not importable to the numeric storage boundary.",
+                ));
+            }
             let mismatch = Error(
                 "SCOPE_MISMATCH",
                 "Storage boundary must match the exact target, origin and measured initial/final document, within five seconds of its normally sealed run.",
@@ -483,7 +521,7 @@ impl Runtime {
                 return Err(mismatch);
             }
             let row = json!({"phase":phase,"gapMs":gap,"snapshotMs":elapsed,"projectionId":v.projection_id,"storageKind":v.kind,
-                "present":v.report["present"],"integerRequested":v.number,"integer":v.report["integer"],"lookup":v.report["lookup"],
+                "present":v.report["present"],"integerRequested":v.mode==StorageProjection::Integer,"integer":v.report["integer"],"lookup":v.report["lookup"],
                 "visibility":v.report["visibility"].as_str().or_else(||v.report["meaning"].as_str()),
                 "differentDocument":seen!=initial,"boundaryEpoch":if phase=="before"{1}else{r.epoch}});
             Ok(crate::program::Imported {
@@ -491,11 +529,11 @@ impl Runtime {
                 cols: crate::storage::boundary_columns(),
                 rows: vec![row],
                 known: v.report["status"] == "ok" && !r.partial(),
-                requires_values: v.number,
+                requires_values: v.mode == StorageProjection::Integer,
             })
         })())
     }
-    fn storage_diff(&self, old: &str, new: &str) -> Result<Value> {
+    fn storage_diff(&self, old: &str, new: &str, allow_values: bool) -> Result<Value> {
         let get = |key: &str| -> Result<&StorageView> {
             let n = key
                 .strip_prefix(&format!("{}storage-", self.prefix))
@@ -511,7 +549,7 @@ impl Runtime {
         if a.origin != b.origin
             || a.kind != b.kind
             || a.key != b.key
-            || a.number != b.number
+            || a.mode != b.mode
             || a.report["target"] != b.report["target"]
         {
             return Err(Error(
@@ -520,9 +558,30 @@ impl Runtime {
             ));
         }
         let known = a.report["status"] == "ok" && b.report["status"] == "ok";
+        if matches!(a.mode, StorageProjection::Json(_)) {
+            if !allow_values {
+                return Err(Error(
+                    "VALUES_NOT_GRANTED",
+                    "JSON projection comparison requires --allow-projected-values.",
+                ));
+            }
+            let change = known.then(|| {
+                a.report["present"] != b.report["present"]
+                    || !crate::storage::equal_json(
+                        &a.report["projection"]["value"],
+                        &b.report["projection"]["value"],
+                    )
+            });
+            return Ok(
+                json!({"status":if known{"ok"}else{"partial"},"kind":a.kind,"jsonRequested":true,
+                "differentDocument":a.stamp.loader!=b.stamp.loader,"observedProjectionChanged":change,
+                "before":{"present":a.report["present"],"lookup":a.report["lookup"]},"after":{"present":b.report["present"],"lookup":b.report["lookup"]},
+                "businessVerdict":"unknown","meaning":"Only complete, same-shape requested projections are compared; not full-store equality or persistence proof."}),
+            );
+        }
         let change = if a.report["present"] != b.report["present"] {
             Some(true)
-        } else if known && a.number {
+        } else if known && a.mode == StorageProjection::Integer {
             Some(a.report["integer"] != b.report["integer"])
         } else if known {
             Some(false)
@@ -1591,7 +1650,20 @@ impl Runtime {
             }
             ["storage-snapshot", kind, key] => self.storage_snapshot(kind, key, false),
             ["storage-snapshot", kind, key, "--integer"] => self.storage_snapshot(kind, key, true),
-            ["storage-diff", a, b] => self.storage_diff(a, b),
+            ["storage-snapshot", _, _, "--json", _] => Err(Error(
+                "VALUES_NOT_GRANTED",
+                "JSON storage reads require --allow-projected-values and an explicit key/shape.",
+            )),
+            [
+                "storage-snapshot",
+                kind,
+                key,
+                "--json",
+                raw,
+                "--allow-projected-values",
+            ] => self.storage_json(kind, key, raw),
+            ["storage-diff", a, b] => self.storage_diff(a, b, false),
+            ["storage-diff", a, b, "--allow-projected-values"] => self.storage_diff(a, b, true),
             ["start", s, "--stream", p] => self.start_stream(number(s)?, p, None, None),
             ["start", s, "--stream", p, "--allow-query-metadata"] => {
                 self.start_query_metadata_stream(number(s)?, p)

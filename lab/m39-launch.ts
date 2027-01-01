@@ -110,7 +110,7 @@ try{
  const sibling=await ctx.newPage();await sibling.goto(appOrigin+'/app')
  const siblingTarget=(await target(sibling)).targetId
  const inv=await call(s,['pages']);assert.equal(inv.matched,1);assert.equal(inv.returned,1);assert.equal(inv.pages[0].targetId,r.targetId);assert.ok(!JSON.stringify(inv).includes(siblingTarget))
- for(const params of [['bind',siblingTarget],['start','10','--read-code','/save'],['start','10','--include-origin',otherOrigin],['sandbox-open',appOrigin,'10'],['storage-snapshot','local','score','--integer'],['capture-arm',randomUUID(),siblingTarget,appOrigin,'5','network']]){
+ for(const params of [['bind',siblingTarget],['start','10','--read-code','/save'],['start','10','--include-origin',otherOrigin],['sandbox-open',appOrigin,'10'],['storage-snapshot','local','score','--integer'],['storage-snapshot','local','score','--json','"number"','--allow-projected-values'],['storage-diff','old','new','--allow-projected-values'],['capture-arm',randomUUID(),siblingTarget,appOrigin,'5','network']]){
   assert.equal((await call(s,params,2)).error.code,'LAUNCH_SCOPE')
  }
  assert.equal((await call(s,['start','300'],2)).error.code,'LAUNCH_TTL')

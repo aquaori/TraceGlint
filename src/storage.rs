@@ -99,6 +99,126 @@ try{
  return {unsupported:true};
 }catch{return {unknown:true}}
 }"#;
+// Explicit named JSON reads only. The isolated world checks both the UTF-16
+// and UTF-8 input budget before returning a bounded internal primitive string.
+// No app getters, caller code, key enumeration or mutation are used.
+const JSON_READ: &str = r#"function(k,n){
+try{
+ const raw=Storage.prototype.getItem.call(k==="local"?window.localStorage:window.sessionStorage,n);
+ if(raw===null)return {present:false};
+ if(raw.length>4096||new TextEncoder().encode(raw).length>4096)return {present:true,lookup:"input-limit"};
+ return {present:true,raw};
+}catch{return {unknown:true}}
+}"#;
+const JSON_INPUT_BYTES: usize = 4096;
+use crate::projection::Shape;
+pub fn valid_json(kind: &str, key: &str) -> Result<()> {
+    valid(kind, key, true)?;
+    let lower = key.to_ascii_lowercase();
+    if [
+        "cookie",
+        "session",
+        "email",
+        "address",
+        "phone",
+        "apikey",
+        "privkey",
+        "privatekey",
+        "keymaterial",
+        "prototype",
+        "constructor",
+    ]
+    .iter()
+    .any(|s| lower.contains(s))
+    {
+        return Err(DENIED);
+    }
+    Ok(())
+}
+fn json_projection(v: &Value, shape: &Shape) -> Result<Value> {
+    let present = v["present"].as_bool().ok_or(Error(
+        "CAPTURE_GAP",
+        "Storage was inaccessible; absence was not established.",
+    ))?;
+    let mut projection = Value::Null;
+    let lookup = if !present {
+        "absent"
+    } else if let Some(raw) = v["raw"].as_str() {
+        if raw.len() > JSON_INPUT_BYTES {
+            "input-limit"
+        } else if let Ok(data) = serde_json::from_str::<Value>(raw) {
+            projection = shape.apply(&data);
+            if projection["complete"] == true {
+                "projected"
+            } else {
+                "projection-incomplete"
+            }
+        } else {
+            "invalid-json"
+        }
+    } else if v["lookup"] == "input-limit" {
+        "input-limit"
+    } else {
+        return Err(Error("CAPTURE_GAP", "Storage value was not observed."));
+    };
+    Ok(
+        json!({"status":if !present || lookup == "projected" {"ok"}else{"partial"},
+        "present":present,"jsonRequested":true,"lookup":lookup,"projection":projection,
+        "visibility":"explicit named local/session JSON projection only"}),
+    )
+}
+pub fn observe_json(
+    b: &mut Browser,
+    sid: &str,
+    origin: &str,
+    kind: &str,
+    key: &str,
+    shape: &Shape,
+) -> Result<Stamped> {
+    valid_json(kind, key)?;
+    let first = document(b, sid, origin)?;
+    let world = b.call(
+        Some(sid),
+        "Page.createIsolatedWorld",
+        json!({"frameId":first.0,"worldName":"TraceglintReadOnlyStorage"}),
+        |_| {},
+    )?;
+    let ctx = world["executionContextId"].as_u64().ok_or(STALE)?;
+    let value=b.call(Some(sid),"Runtime.callFunctionOn",json!({"functionDeclaration":JSON_READ,"executionContextId":ctx,"returnByValue":true,"arguments":[{"value":kind},{"value":key}]}),|_|{})?;
+    if document(b, sid, origin)? != first {
+        return Err(STALE);
+    }
+    if !value["exceptionDetails"].is_null() {
+        return Err(Error(
+            "CAPTURE_GAP",
+            "Storage read did not complete; no value inferred.",
+        ));
+    }
+    let mut result = json_projection(&value["result"]["value"], shape)?;
+    result["kind"] = json!(kind);
+    result["document"] = json!(first.1);
+    Ok(Stamped {
+        value: result,
+        frame: first.0,
+        loader: first.1,
+    })
+}
+// Compare complete typed values rather than raw JSON spelling. Storage
+// projections use the same bounded finite-number semantics as other shapes.
+pub fn equal_json(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| equal_json(x, y))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(k, x)| b.get(k).is_some_and(|y| equal_json(x, y)))
+        }
+        _ => a == b,
+    }
+}
 pub(crate) struct Stamped {
     pub value: Value,
     pub frame: String,
@@ -179,6 +299,40 @@ pub fn observe(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn json_projection_census_is_bounded_and_private() {
+        let shape =
+            Shape::parse(r#"{"fields":{"title":{"text":24},"done":"boolean","count":"number"}}"#)
+                .unwrap();
+        let row=json_projection(&json!({"present":true,"raw":r#"{"title":"draft","done":false,"count":0,"private":"do-not-return"}"#}),&shape).unwrap();
+        assert_eq!(
+            row["projection"]["value"],
+            json!({"title":"draft","done":false,"count":0})
+        );
+        assert!(!row.to_string().contains("do-not-return"));
+        let row=json_projection(&json!({"present":true,"raw":r#"{"title":"reader@example.invalid","done":false,"count":0}"#}),&shape).unwrap();
+        assert_eq!(row["status"], "partial");
+        assert_eq!(row["projection"]["value"]["title"], Value::Null);
+        assert!(!row.to_string().contains("reader@example.invalid"));
+        for (raw, reason) in [
+            ("{broken".to_owned(), "invalid-json"),
+            ("x".repeat(4097), "input-limit"),
+        ] {
+            let row = json_projection(&json!({"present":true,"raw":raw}), &shape).unwrap();
+            assert_eq!(row["lookup"], reason);
+            assert_eq!(row["projection"], Value::Null);
+        }
+        assert_eq!(
+            json_projection(&json!({"present":false}), &shape).unwrap()["status"],
+            "ok"
+        );
+        assert!(json_projection(&json!({"unknown":true}), &shape).is_err());
+        assert!(valid_json("local", "todos-duel").is_ok());
+        assert!(valid_json("session", "profileEmail").is_err());
+        assert!(valid_json("cookie", "other").is_err());
+        assert!(equal_json(&json!({"a":[1,2.0]}), &json!({"a":[1.0,2]})));
+        assert!(!equal_json(&json!([1, 2]), &json!([2, 1])));
+    }
     #[test]
     fn scoped_input_only() {
         assert!(valid("local", "cart-count", true).is_ok());
