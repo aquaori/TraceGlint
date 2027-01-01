@@ -28,6 +28,7 @@ try{
   assert.equal(demo.result.after.observed.httpStatus,204);assert.deepEqual(demo.result.independentReload,{documentLoads:2,storedRecords:1,visibleState:'Saved'});assert.deepEqual(demo.cleanup,{fixtureStopped:true,privateBrowserClosed:true,temporaryProfileRemoved:true})
   firstUse={doctor:true,demo:demo.result,cleanup:demo.cleanup}
  }
+ if(manifest.developmentCandidate){assert.equal(manifest.releaseTag,null);assert.equal(manifest.developmentCandidate.kind,'local-unpublished-development');assert.equal(manifest.developmentCandidate.commit,manifest.nativeBuild.nativeSourceCommit);assert.equal(manifest.developmentCandidate.baseVersion,version);assert.match(readFileSync(join(portable,'README.md'),'utf8'),/unpublished development candidate/i);assert.ok(firstUse,'Development candidate must exercise doctor/demo')}
  if(manifest.releaseTag){assert.equal(manifest.releaseTag,'v'+version);assert.ok(firstUse,'New release must actually exercise doctor/demo')}
  const offline=await run(['trace-window','examples/mini-timeline.json','1','7','1000','1100']);assert.equal(offline.observedInstrumentedWallUnionUs,80);assert.equal(offline.instrumentedCost.find((x:any)=>x.type==='RunTask').instrumentedSelfUs,45)
  let transactions=0;const lab=await fixture((q,r)=>{if(q.url==='/done'){transactions++;r.writeHead(204).end();return}r.writeHead(200,{'Content-Type':'text/html'}).end('<link rel="icon" href="data:,"><button>save</button><script>document.querySelector("button").onclick=async()=>{await fetch("/done");document.querySelector("button").textContent="saved"}</script>')})
@@ -58,7 +59,7 @@ try{
   }}
   return paths.length
  }
- const sourceMarkdown=linkChecks(source),portableMarkdown=manifest.releaseTag?linkChecks(portable,true):null
+ const sourceMarkdown=linkChecks(source),portableMarkdown=manifest.releaseTag||manifest.developmentCandidate?linkChecks(portable,true):null
  report={utc:new Date().toISOString(),sha256:manifest.exe.sha256,bytes:original.length,sourceArchive:manifest.archives[0],portableArchive:manifest.archives[1],registryOrPathChanged:false,cleanEnvNoRustOrNode:true,versionHelpPlan:true,firstUse,offlineTutorial:{unionUs:80,parentSelfUs:45},realBrowser:{independentServerCount:1,visibleSaved:true,networkStatus:204,daemonExited:true,originalTestPageAlive:true},hashMismatchDetectedOnModifiedCopy:true,sourceBuild:{locked:true,offline:true,rustTestsPassed:true,rebuiltBytes:second.length,rebuiltSha256:rebuilt,byteIdentical:rebuilt===manifest.exe.sha256,sameLength:second.length===original.length,differentBytesOutsideLinkTimestamp:outsideStamp,differentBytesInsideLinkTimestamp:insideStamp},checkedMarkdownFiles:sourceMarkdown,checkedPortableMarkdownFiles:portableMarkdown,thirdPartyNoticePackages:manifest.noticePackages}
 }finally{const actual=realpathSync(tmp);assert.equal(dirname(actual),join(sourceRoot,'output'));assert.ok(basename(actual).startsWith('fresh portable '));rmSync(actual,{recursive:true,force:false,maxRetries:4,retryDelay:200})}
 assert.equal(existsSync(tmp),false);report.temporaryInstallRemoved=true;report.elapsedSeconds=(Date.now()-started)/1000

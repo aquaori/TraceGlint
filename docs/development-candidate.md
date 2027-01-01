@@ -1,0 +1,131 @@
+# TraceGlint for Windows x64 — development preview
+
+**Programmable browser DevTools for AI agents.** Observe one web-app action,
+query what happened, independently check the result, and diagnose errors,
+network traffic, performance and memory without keeping DevTools open.
+
+**Unpublished development candidate.** This is not a GitHub release or the
+old alpha-2 download. The CLI still reports its base alpha-2 version. The
+accompanying SHA256SUMS.json identifies the exact source commit, executable,
+ZIPs and hashes; `releaseTag` is null. Do not redistribute it as alpha-2.
+
+## Get started in two minutes
+
+On Windows PowerShell, check the ZIP against the matching local manifest:
+
+~~~powershell
+$m = Get-Content -Raw -Encoding UTF8 .\SHA256SUMS.json | ConvertFrom-Json
+$zip = $m.archives | Where-Object file -eq 'traceglint-windows-x64.zip'
+if ((Get-FileHash .\traceglint-windows-x64.zip).Hash -ne $zip.sha256) { throw 'Checksum mismatch' }
+Expand-Archive -LiteralPath .\traceglint-windows-x64.zip -DestinationPath '.\TraceGlint candidate'
+Set-Location '.\TraceGlint candidate'
+.\traceglint.exe doctor
+.\traceglint.exe demo
+~~~
+
+The CLI is an unsigned portable executable. No installation, Node, Rust,
+PATH change, global service or network access is needed. A local Chrome
+installation and writable temporary folder are required for real browser
+capture; a clean Windows machine may need the official Microsoft x64 Visual
+C++ v14 Redistributable. Do not download individual DLLs or disable the
+browser sandbox. Doctor is read-only, checks the binary hash and known
+browser executable, and does not open a browser. The demo starts only an
+isolated test browser, exercises an HTTP 409 failed save and an HTTP 204
+retest, independently checks that the latter persisted across reload, and
+cleans up. If Chrome is unavailable, offline trace and heap analysis still
+work. See the demo's returned status, not just the command exit code.
+
+## Investigate one action on your test page
+
+For a test launcher that provides its own isolated local Chromium endpoint,
+use the actual loopback CDP port and exact page target ID. Do not attach to
+your signed-in or personal Chrome, and do not expose a debugging port or
+session bearer. TraceGlint is an observer; your normal test driver performs
+the authorized action. No screenshots, app source or external browser
+service is required for this metadata example.
+
+~~~powershell
+$tg = (Resolve-Path .\traceglint.exe).Path
+$conn = & $tg attach --port 9222 | ConvertFrom-Json # use your authorized port
+if ($LASTEXITCODE -ne 0) { throw 'Check the isolated browser and port.' }
+$env:TRACEGLINT_SESSION = $conn.session
+try {
+    & $tg pages
+    $target = Read-Host 'Exact intended targetId' # inspect the returned pages
+    & $tg bind $target
+    if ($LASTEXITCODE -ne 0) { throw 'Check selected test page.' }
+    $run = & $tg start 30 | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $run.state -ne 'armed') { throw 'Capture not ready.' }
+    Read-Host 'Perform one action with your test driver, then press Enter'
+    & $tg stop $run.run
+    & $tg inspect errors $run.run
+    & $tg query $run.run 'requests | where status >= 400 | select method,path,status,outcome'
+} finally {
+    & $tg detach
+    Remove-Item Env:TRACEGLINT_SESSION -ErrorAction SilentlyContinue
+}
+~~~
+
+`start 30` selects main-frame HTTP and Console metadata. Choose
+`start 30 --sources network` if Console is unnecessary. Start before the
+operation; seal before the separate independent reload. A count of zero
+is not a known absence if the source was unobserved, pending or partial.
+Read actual evidence/status/coverage before inferring a result; HTTP 2xx
+alone does not prove the operation was persisted. Detach closes the
+observer, not the driver-owned test browser. Close that browser yourself.
+
+## Agent command discovery
+
+~~~powershell
+.\traceglint.exe capabilities topics
+.\traceglint.exe capabilities sources
+.\traceglint.exe capabilities network
+.\traceglint.exe capabilities console
+.\traceglint.exe help query
+.\traceglint.exe help glint
+~~~
+
+Use `capabilities <topic>` to discover exact current commands and scope;
+`capabilities sources` is the canonical typed-field catalog, including
+aliases; unknown source errors suggest supported names. For one question,
+a direct query or `inspect` is often enough. For repeated or cross-source
+questions, use bounded Glint scripts (`check` then `run` against sealed
+observations). To connect a new isolated local test page, `help launch`
+explains the foreground child, private ready-session and TTL; a controlled
+SDK wrapper and native MCP are available with scoped host manifests in the
+accompanying source archive, not a universal browser control grant. Agents
+can use `skills/traceglint/SKILL.md` from the separate source archive;
+read its focused references only for the needed task.
+
+A minimal offline tutorial using the included educational (synthetic) file:
+
+~~~powershell
+.\traceglint.exe trace-window examples/mini-timeline.json 1 7 1000 1100
+~~~
+
+Expect observed wall-time union 80 microseconds and RunTask self time 45
+microseconds. For an authorized local Chrome trace, discover `performance`
+to find the native focus, hotspot and repeated workbench entry points. The
+`memory` topic provides bounded heap snapshots and local class growth and
+retainer investigations; observed growth is not itself proof of a leak.
+Raw artifacts may contain private data. Never attach or import more than
+needed; keep them local and clean up your own test copies.
+
+## Qualified scope and limits
+
+Windows x64 Chromium is the live target of this candidate qualification.
+Previous public source CI passed native builds/tests on Windows, Linux and
+macOS, and a narrow real Linux live demo. Current candidate-specific Unix
+live support has not been qualified; macOS previously timed out before
+fixture readiness. It is not a full DevTools replacement, broad background
+recorder, arbitrary-CDP interface or automatic proof of business causality.
+The native runtime remains small, but CDP monitoring has measured page
+impact in burst workloads; choose short selective captures. Prior blind
+agent comparisons did not establish general speed/quality/token advantages.
+For exact exercised slices and remaining boundaries see
+`docs/current-product-scope.md` in the matching source archive.
+
+Exit 0 is successful command execution; 1 a known failed assertion; 2
+invalid input; 3 forbidden/unsupported; 4 stale/ambiguous reference; 5
+incomplete/unknown evidence; 6 transport/cleanup failure. Missing evidence
+is never proof of success. Keep the browser sandbox enabled.
