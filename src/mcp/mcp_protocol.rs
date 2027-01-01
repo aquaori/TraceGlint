@@ -42,10 +42,10 @@ fn tools(g: &Grant) -> Vec<Value> {
         )
     };
     let example = format!(
-        "investigate within {secs} observe {observe}; watch {src} within {wait} | where {filter} | min 1 | select {cols} | retain 1; then let n = {src} | where {filter} | count; return n.count"
+        "investigate within {secs}s observe {observe}; watch {src} within {wait}ms | where {filter} | min 1 | select {cols} | retain 1; then let n = {src} | where {filter} | count; return n.count"
     );
     if g.allow_ad_hoc_program {
-        begin["plan"] = json!({"type":"string","minLength":1,"maxLength":4096,"description":format!("Metadata Glint plan; optional watch, then a sealed program. Example: {example}. No values, view refs or actions.")});
+        begin["plan"] = json!({"type":"string","minLength":1,"maxLength":4096,"description":format!("Metadata Glint plan; optional watch, then a sealed program. Example: {example}. No values, view refs or actions. For older builds, omit s/ms (capture seconds, watch milliseconds).")});
         status_props["waitMs"] = json!({"type":"integer","minimum":0,"maximum":5000,"description":"Optional bounded wait on this plan’s watch, not an action."});
     }
     let mut list = vec![

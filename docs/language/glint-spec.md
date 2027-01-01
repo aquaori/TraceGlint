@@ -24,3 +24,23 @@ literal    = JSON string | JSON number | JSON boolean
 - All plans are checked before batch evaluation. All views in a successful batch must fit simultaneously; a batch that cannot fit rejects with VIEW_BUDGET, installs no partial results and retains prior views. Later successful queries can evict older views. Typed JSON plans and Glint lower to the same operators. Unknown source, bad syntax, incompatible type or illegal stage order rejects the program. The current diagnostics do not include source spans. Commands return exit 0 for success, 1 for failed expectation, 2 for bad input, 3 for permission/control, 4 for target/reference, 5 for incomplete evidence or timeout, 6 for transport/runtime failure.
 
 The published v0.1.0-alpha predates group/summarize/window, typed capabilities and batch-atomic retention. General joins, unrestricted streaming and general probes are not implemented. The original walkthrough uses proposed syntax that this version rejects.
+
+## Current typed text forms
+
+The original bare numeric forms remain accepted. Prefer explicit duration units:
+
+    investigate within 20s observe network,console
+    watch network.requests within 5000ms | where status >= 500 | min 1
+    then let n = network.requests | count
+    return n.count
+
+Capture/project durations are whole seconds (1–60 / 1–30); ms suffixes must be
+an exact number of seconds. Watches accept integer ms or s and convert to
+100–15000 ms, bounded by the enclosing observation. Bare numbers are seconds
+for capture/project, milliseconds for watch. There is no rounding, fractional
+time, overflow, or permission expansion. GLINT_DURATION identifies invalid
+duration, GLINT_SOURCE identifies duplicate/unsupported investigation source.
+The comma list accepts network,console or console,network, both equivalent to
+the legacy both. It does not subscribe workers or other domains. New and old
+text compile to identical typed IR for equivalent requests; all runtime grant,
+watch and program checks still apply. See [Glint quickstart](../glint-quickstart.md).

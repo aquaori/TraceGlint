@@ -1,8 +1,8 @@
 # Hypothesis: one HTTP failure is accompanied by a warning in the selected test action.
 # The separately authorized browser driver acts only after the plan is ready.
-investigate within 20
-observe both
-watch network.requests within 5000
+investigate within 20s
+observe network,console
+watch network.requests within 5000ms
   | where status >= 500 | min 1
   | select method,status | retain 1
 then

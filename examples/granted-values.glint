@@ -1,5 +1,5 @@
 # Template for an explicitly authorized disposable local lease; change routes/schema deliberately.
-project within 20
+project within 20s
 http "/commit" {op: {id: text(24)}, stored: boolean}
 console info prefix "apply:" max 1 json [1] {arg1: {op: {id: text(24)}}}
 stream "/events" received {op: {id: text(24)}}

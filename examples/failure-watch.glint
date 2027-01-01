@@ -1,5 +1,5 @@
 # Open on an active run before the external test action.
-watch network.requests within 5000
+watch network.requests within 5000ms
  | where status >= 500
  | min 1
  | select method,status,seq

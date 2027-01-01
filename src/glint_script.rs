@@ -28,6 +28,14 @@ const TYPE: Error = Error(
     "TYPE_ERROR",
     "Check field types and use capabilities/help glint.",
 );
+const DURATION: Error = Error(
+    "GLINT_DURATION",
+    "Use whole units, e.g. 20s or 500ms. Investigate/project use whole seconds (1..60/1..30s); watch uses 100..15000ms and cannot exceed its capture. Bare numbers keep their previous context units.",
+);
+const OBSERVE_SOURCE: Error = Error(
+    "GLINT_SOURCE",
+    "Observe network, console, or network,console (both); do not repeat a source. Workers and other sources are not supported by this investigation form.",
+);
 pub const HELP: &str = concat!(
     "Glint files: check FILE / compile FILE (offline); run RUN FILE (sealed program or legacy query); watch ACTIVE_RUN FILE; project OWN_LEASE FILE. Keep the session private.\n",
     "Program: let failed = network.requests | where status >= 500 | first status,method\n",
@@ -35,14 +43,14 @@ pub const HELP: &str = concat!(
     "assert oneFailure: failures.count == 1\n",
     "return {status: failed.status, failures: failures.count}\n",
     "Refs: binding.field (row 0), binding[2].field, rows(binding, 4, status,method). Explicit scalar select+take or first fields; let name = view \"@actual-ref\" imports a frozen snapshot (types checked at run time). Add 'allow projected values' before lets for opt-in data leaves. Four lets/asserts; no loops or effects.\n",
-    "Watch: watch network.requests within 5000 | where status >= 500 | min 1 | select method,status | retain 1\n",
-    "Open before your external test action; await WATCH 3000, watch-status WATCH, watch-cancel WATCH. Positive retained witnesses, not proof of absence. within is milliseconds.\n",
-    "Projection: project within 20\nhttp \"/save\" {code: number, state: text(24)}\n",
+    "Watch: watch network.requests within 5000ms | where status >= 500 | min 1 | select method,status | retain 1\n",
+    "Open before your external test action; await WATCH 3000, watch-status WATCH, watch-cancel WATCH. Positive retained witnesses, not proof of absence. Use explicit ms/s; legacy bare watch within is milliseconds.\n",
+    "Projection: project within 20s\nhttp \"/save\" {code: number, state: text(24)}\n",
     "console info prefix \"apply:\" max 1 json [1] {arg1: {revision: number}}\n",
     "stream \"/events\" received {op: {id: text(24)}}\n",
-    "within is seconds. Choose only the one to three explicitly authorized sources. Shapes: number, boolean, null, text(n), {field: shape}, list(n, shape). Own fresh lease required; project only arms, never drives UI. Seal before values. Explicit operator policy remains required.\n",
-    "Investigation: investigate within 20 observe network\nwatch network.requests within 5000 | where status >= 500 | min 1 | select method,status | retain 1\nthen let errors = network.requests | where status >= 500 | count\nreturn errors.count\n",
-    "Use an explicit operator-granted one-shot investigation; observe network, console or both; optional watch; then one sealed metadata program. No browser action, value grant or imported view.\n",
+    "Capture/project duration is whole seconds (explicit s or exact ms). Bare numbers keep seconds. Choose only the one to three explicitly authorized sources. Shapes: number, boolean, null, text(n), {field: shape}, list(n, shape). Own fresh lease required; project only arms, never drives UI. Seal before values. Explicit operator policy remains required.\n",
+    "Investigation: investigate within 20s observe network\nwatch network.requests within 5000ms | where status >= 500 | min 1 | select method,status | retain 1\nthen let errors = network.requests | where status >= 500 | count\nreturn errors.count\n",
+    "Use an explicit operator-granted one-shot investigation; observe network, console, network,console (or both); optional watch; then one sealed metadata program. No browser action, value grant or imported view.\n",
     "Legacy pipe-only .glint files remain supported. # comments and semicolons are allowed in new forms. Errors give a one-based line/column. Use capabilities for fields."
 );
 #[derive(Debug)]
@@ -240,6 +248,36 @@ impl<'a> Parser<'a> {
     fn number(&mut self) -> CResult<usize> {
         let t = self.token(Kind::Number)?;
         t.text.parse::<usize>().map_err(|_| self.at(t.at, TYPE))
+    }
+    // Canonicalize explicitly suffixed integer durations to the existing IR.
+    // No rounding, floating-point arithmetic or broader capture authority.
+    // Bare numbers retain the legacy context-specific unit.
+    fn duration(&mut self, want_ms: bool, min: u64, max: u64) -> CResult<u64> {
+        if self.here().kind != Kind::Number {
+            return Err(self.err(DURATION));
+        }
+        let t = self.token(Kind::Number)?;
+        let n = t.text.parse::<u64>().map_err(|_| self.at(t.at, DURATION))?;
+        let from_ms = if self.eat("ms") {
+            true
+        } else if self.eat("s") {
+            false
+        } else {
+            // An attached unknown suffix is not a legacy bare duration.
+            if self.here().kind == Kind::Word && self.here().at == t.at + t.text.len() {
+                return Err(self.err(DURATION));
+            }
+            want_ms
+        };
+        let converted = match (from_ms, want_ms) {
+            (true, false) if n % 1000 == 0 => Some(n / 1000),
+            (false, true) => n.checked_mul(1000),
+            (true, false) => None,
+            _ => Some(n),
+        };
+        converted
+            .filter(|n| (min..=max).contains(n))
+            .ok_or_else(|| self.at(t.at, DURATION))
     }
     fn op(&mut self) -> CResult<String> {
         let t = self.token(Kind::Symbol)?;
@@ -591,7 +629,7 @@ impl<'a> Parser<'a> {
         let at = self.here().at;
         let source = self.source()?;
         self.require("within")?;
-        let ms = self.number()? as u64;
+        let ms = self.duration(true, 100, 15000)?;
         let mut filters = Vec::new();
         let mut min = None;
         let mut select = None;
@@ -626,16 +664,30 @@ impl<'a> Parser<'a> {
     fn investigation(mut self) -> CResult<Compiled> {
         self.require("investigate")?;
         self.require("within")?;
-        let secs = self.number()? as u64;
-        if !(1..=60).contains(&secs) {
-            return Err(self.err(INPUT));
-        }
+        let secs = self.duration(false, 1, 60)?;
         self.eat(";");
         self.require("observe")?;
-        let source = self.ident()?;
-        if !matches!(source.as_str(), "network" | "console" | "both") {
-            return Err(self.err(INPUT));
-        }
+        let source_at = self.here().at;
+        let first = self.ident()?;
+        let source = if self.eat(",") {
+            let second_at = self.here().at;
+            let second = self.ident()?;
+            if !matches!(
+                (first.as_str(), second.as_str()),
+                ("network", "console") | ("console", "network")
+            ) {
+                return Err(self.at(second_at, OBSERVE_SOURCE));
+            }
+            if self.is(",") {
+                return Err(self.err(OBSERVE_SOURCE));
+            }
+            "both".to_owned()
+        } else {
+            if !matches!(first.as_str(), "network" | "console" | "both") {
+                return Err(self.at(source_at, OBSERVE_SOURCE));
+            }
+            first
+        };
         self.eat(";");
         let allowed = |s: &str| {
             s == "network.requests" && source != "console"
@@ -643,8 +695,11 @@ impl<'a> Parser<'a> {
         };
         let watch = if self.here().text == "watch" {
             let (ms, ir) = self.watch_part()?;
-            if ms > secs * 1000 || !ir["source"].as_str().is_some_and(allowed) {
-                return Err(self.err(INPUT));
+            if ms > secs * 1000 {
+                return Err(self.err(DURATION));
+            }
+            if !ir["source"].as_str().is_some_and(allowed) {
+                return Err(self.err(OBSERVE_SOURCE));
             }
             if ir["where"]
                 .as_array()
@@ -722,10 +777,7 @@ impl<'a> Parser<'a> {
     fn project(mut self) -> CResult<Compiled> {
         self.require("project")?;
         self.require("within")?;
-        let secs = self.number()? as u64;
-        if !(1..=30).contains(&secs) {
-            return Err(self.err(INPUT));
-        }
+        let secs = self.duration(false, 1, 30)?;
         self.eat(";");
         let mut grants = serde_json::Map::new();
         while self.here().kind != Kind::End {
@@ -985,6 +1037,68 @@ pub(crate) fn ad_hoc_catalog(allow_values: bool) -> Value {
 mod tests {
     use super::*;
     #[test]
+    fn explicit_units_and_observed_source_list_preserve_ir_and_bounds() {
+        let legacy = "investigate within 20 observe both\nwatch network.requests within 5000 | min 1\nthen let n = network.requests | count\nlet c = console.events | count\nreturn {network:n.count,console:c.count}";
+        let old = compile(legacy).unwrap().describe(true);
+        for text in [
+            legacy
+                .replace("within 20", "within 20s")
+                .replace("observe both", "observe network,console")
+                .replace("within 5000", "within 5000ms"),
+            legacy
+                .replace("within 20", "within 20000ms")
+                .replace("observe both", "observe console, network")
+                .replace("within 5000", "within 5s"),
+            legacy
+                .replace("within 20", "within 20 s")
+                .replace("within 5000", "within 5000 ms"),
+        ] {
+            assert_eq!(compile(&text).unwrap().describe(true), old);
+        }
+        for text in [
+            "watch network.requests within 500ms | min 1",
+            "watch network.requests within 500 | min 1",
+        ] {
+            assert_eq!(compile(text).unwrap().describe(true)["ttlMs"], 500);
+        }
+        let project = "project within 20 http \"/save\" {code:number}";
+        let old = compile(project).unwrap().describe(true);
+        for text in [
+            project.replace("within 20", "within 20s"),
+            project.replace("within 20", "within 20000ms"),
+        ] {
+            assert_eq!(compile(&text).unwrap().describe(true), old);
+        }
+        for text in [
+            legacy.replace("within 20", "within 20m"),
+            legacy.replace("within 20", "within 1.5s"),
+            legacy.replace("within 20", "within 1500ms"),
+            legacy.replace("within 20", "within 61000ms"),
+            legacy.replace("within 20", "within 0s"),
+            legacy.replace("within 5000", "within 99ms"),
+            legacy.replace("within 5000", "within 16s"),
+            legacy.replace("within 5000", "within 18446744073709551615s"),
+            legacy.replace("within 20", "within 1s"),
+            project.replace("within 20", "within 31000ms"),
+        ] {
+            let e = compile(&text).unwrap_err().json();
+            assert_eq!(e["error"]["code"], "GLINT_DURATION", "{text}");
+            assert!(e["error"]["line"].as_u64().unwrap() > 0);
+            assert!(e["error"]["column"].as_u64().unwrap() > 0);
+        }
+        for name in [
+            "workers",
+            "network,network",
+            "both,console",
+            "network,console,workers",
+        ] {
+            let e = compile(&legacy.replace("observe both", &format!("observe {name}")))
+                .unwrap_err()
+                .json();
+            assert_eq!(e["error"]["code"], "GLINT_SOURCE");
+        }
+    }
+    #[test]
     fn ad_hoc_grants_do_not_include_control_or_legacy_values() {
         let a =
             compile("let x = network.requests | where code == 3 | count\nreturn x.count").unwrap();
@@ -1052,7 +1166,7 @@ mod tests {
     }
     #[test]
     fn watch_and_projection_reuse_existing_validators_and_enforce_form() {
-        let w=compile("watch network.requests within 5000 | where status >= 500 | min 1 | select method,status | retain 1").unwrap();
+        let w=compile("watch network.requests within 5000ms | where status >= 500 | min 1 | select method,status | retain 1").unwrap();
         assert_eq!(w.request("watch", "1").unwrap()[0], "watch-open");
         assert!(w.request("run", "1").is_err());
         assert!(compile("watch diagnostics.projected within 1000 | min 1").is_err());

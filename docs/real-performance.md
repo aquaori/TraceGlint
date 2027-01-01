@@ -38,3 +38,53 @@ Named discovery is **opt-in**, separate from ordinary exact-symbol profiling. Up
 A separate structural synthetic maximum-size **node dictionary** check (131,072 nodes including root; 131,071 named/sample-bearing nodes, actual 23,389,853-byte JSON) showed the normal exact-symbol process peak working set 16,990,208 B, 469.8 ms; explicit hotspot process peak 37,818,368 B, 560.7 ms with 5,111,769 name-pool bytes. The output stayed bounded at 8 ranked rows per list. These are one run per mode on Windows, not a broad speed/memory benchmark. This is transient offline import memory, distinct from daemon resident memory; no change to passive CDP capture behavior.
 
 To reproduce with the prewarmed local TodoMVC Git cache and official Trace Engine development oracle, set `TRACEGLINT_TODOMVC_GIT` to the verified local cache, `TRACEGLINT_BIN` to the exact native executable and `TRACEGLINT_PERF_SIZES=640`, `TRACEGLINT_PERF_HOTSPOTS=1` for the real hotspot investigation with `node lab/m31-real-perf.ts`. The synthetic bounds and privacy test is `node lab/m31-hotspots.ts`. Omit the sizes variable for all three sizes. This procedure requires only the authorized local cached source, synthetic fixture values, and short isolated Chromium runs, not network downloads or production data.
+
+## Automatic focus (current native CLI)
+
+For a local recording, the first useful question no longer requires PID, TID,
+absolute microsecond offsets or a profile ID:
+
+    traceglint trace-focus capture.trace.json
+    traceglint trace-focus capture.trace.json --hotspots
+
+The first command selects the uniquely longest observed RunTask on a known
+renderer-main thread (not an arbitrary worker or browser thread), reports
+its absolute window and instrumented wall costs, and discovers a unique
+recorded profile for that exact thread if available. The second explicitly
+opts in to the bounded named CPU hotspot projection for the selected profile.
+No function names are returned by default. Sums of inclusive instrumentation
+and CPU estimates are different measures. The selected longest task is a
+useful triage lead, not attribution to a particular tab or proof of causation.
+
+For a user-designated interaction, the page can emit the exact explicit marks
+tg.bulk.start and tg.bulk.end; then run:
+
+    traceglint trace-focus capture.trace.json --mark bulk --hotspots
+
+The pair must be unique, ordered, and on the same known renderer-main thread.
+An equally long candidate, conflicting role metadata, missing/truncated mark
+pair, unsupported or ambiguous profile ownership is explicitly partial with
+a reason. A known selected wall window remains available when only CPU
+evidence is unavailable; the command never chooses the first arbitrary
+profile. At most 8 window candidates / 4 profile candidates are displayed.
+Two streaming passes over the same admitted file handle for a selected wall
+window, four if named hotspots are requested and a profile is uniquely
+identified. No reopening by pathname between these related scans. The same
+input bounds and 120-second window limit apply. Use trace-workbench instead
+for repeated adaptive wall-time windows over a retained index.
+
+Actual isolated Chromium capture of the unchanged upstream TodoMVC app with
+640 items and independent Store/DOM oracle: default auto focus found an
+observed renderer-main RunTask of 108,909 us, correctly selected its recorded
+profile, and reported Store.remove self 31,744 us / inclusive 41,156 us.
+The explicit bulk action mark pair was 73,808 us and returned Store.save self
+66,829 us / inclusive 70,153 us. Both selected coordinates, interval union,
+sample weights and named node costs agreed with independent raw-event
+oracles; the ordinary per-action official Chrome Trace Engine task comparison
+also passed. One real 5,236,437-byte recording; this is an application
+investigation example, not a claim about all traces or general speed.
+For reproduction use the existing lab m31-real-perf.ts with
+TRACEGLINT_PERF_SIZES=640, TRACEGLINT_PERF_FOCUS=1 and
+TRACEGLINT_PERF_HOTSPOTS=1. Separately lab/m34-focus.ts exercises synthetic
+structural controls including longer worker/browser tasks, equal maxima,
+cross-thread, duplicate/truncated marks and ambiguous/missing profiles.

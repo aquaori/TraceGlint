@@ -60,6 +60,8 @@ fn native_error(v: &Value) -> Fault {
         Some("GLINT_FORM") => "GLINT_FORM",
         Some("GLINT_SYNTAX") => "GLINT_SYNTAX",
         Some("GLINT_LIMIT") => "GLINT_LIMIT",
+        Some("GLINT_DURATION") => "GLINT_DURATION",
+        Some("GLINT_SOURCE") => "GLINT_SOURCE",
         Some("VIEW_NOT_GRANTED") => "VIEW_NOT_GRANTED",
         Some("UNKNOWN_SOURCE") => "UNKNOWN_SOURCE",
         Some("INVESTIGATION_USED") => "INVESTIGATION_USED",

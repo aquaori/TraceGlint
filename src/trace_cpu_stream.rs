@@ -143,28 +143,76 @@ fn rows(f: &mut File, mut fun: impl FnMut(Row, usize) -> Result<()>) -> Result<(
         .map_err(large_input::error)?;
     d.end().map_err(large_input::error)
 }
+/// Same profile identity and bounded catalog for explicit and auto-selected
+/// performance analysis. A profile with ambiguous or absent start ownership
+/// cannot be automatically assigned to any renderer thread.
+#[derive(Default)]
+pub(crate) struct Catalog {
+    all: BTreeMap<(u32, String), (Option<u32>, u64, u64)>,
+    unusable: u64,
+}
+impl Catalog {
+    pub(crate) fn record(
+        &mut self,
+        pid: Option<u32>,
+        tid: Option<u32>,
+        name: &str,
+        id: Option<&Value>,
+    ) -> Result<()> {
+        let Some((p, id)) = pid.zip(id.and_then(Value::as_str).filter(|s| safe(s, 32))) else {
+            self.unusable += 1;
+            return Ok(());
+        };
+        let key = (p, id.to_owned());
+        if !self.all.contains_key(&key) && self.all.len() >= 128 {
+            return Err(LIMIT);
+        }
+        let e = self.all.entry(key).or_default();
+        if name == "Profile" {
+            if e.1 == 0 {
+                e.0 = tid;
+            } else if e.0 != tid {
+                e.0 = None;
+            }
+            e.1 += 1;
+        } else {
+            e.2 += 1;
+        }
+        Ok(())
+    }
+    pub(crate) fn select(&self, pid: u32, tid: u32) -> Value {
+        let mut possible = Vec::new();
+        let mut uncertain = 0;
+        for ((p, id), (owner, starts, chunks)) in &self.all {
+            if *p != pid {
+                continue;
+            }
+            if *owner == Some(tid) && *starts == 1 && *chunks > 0 {
+                possible.push(id.as_str());
+            } else if owner.is_none() || *owner == Some(tid) {
+                uncertain += 1;
+            }
+        }
+        let selected = possible.len() == 1 && uncertain == 0 && self.unusable == 0;
+        json!({"status":if selected{"ok"}else{"partial"},"reason":if selected{None}else if self.unusable>0||uncertain>0{Some("unattributable-profile-evidence")}else if possible.is_empty(){Some("no-profile-for-recorded-thread")}else{Some("multiple-profiles-for-recorded-thread")},
+            "profile":if selected{Some(possible[0])}else{None},"candidateCount":possible.len(),"uncertainSameProcess":uncertain,"unusableProfileRows":self.unusable,"candidates":possible.into_iter().take(4).collect::<Vec<_>>()})
+    }
+}
 pub fn list(path: &str) -> Result<Value> {
     let (mut file, bytes) = large_input::open(path)?;
-    let mut all = BTreeMap::<(u32, String), (Option<u32>, u64, u64)>::new();
+    let mut catalog = Catalog::default();
     rows(&mut file, |r, _| {
-        if let Some((p, id)) = r.key() {
-            let key = (p, id.to_owned());
-            if !all.contains_key(&key) && all.len() >= 128 {
-                return Err(LIMIT);
-            }
-            let e = all.entry(key).or_default();
-            if r.name.as_deref() == Some("Profile") {
-                e.0 = r.tid;
-                e.1 += 1
-            } else {
-                e.2 += 1
-            }
+        if r.ph.as_deref() == Some("P")
+            && matches!(r.name.as_deref(), Some("Profile" | "ProfileChunk"))
+        {
+            catalog.record(r.pid, r.tid, r.name.as_deref().unwrap(), r.id.as_ref())?;
         }
         Ok(())
     })?;
+    let all = catalog.all;
     let complete = all.values().all(|v| v.0.is_some() && v.1 == 1 && v.2 > 0);
     Ok(
-        json!({"status":if complete&&!all.is_empty(){"ok"}else{"partial"},"fileBytes":bytes,"profileCount":all.len(),"listed":all.iter().take(32).map(|((p,id),(t,n,c))|json!({"pid":p,"recordedThread":t,"profile":id,"starts":n,"chunks":c})).collect::<Vec<_>>(),"truncated":all.len()>32,"scope":"Profile identifiers originate in this file, not a browser connection."}),
+        json!({"status":if complete&&!all.is_empty()&&catalog.unusable==0{"ok"}else{"partial"},"fileBytes":bytes,"profileCount":all.len(),"listed":all.iter().take(32).map(|((p,id),(t,n,c))|json!({"pid":p,"recordedThread":t,"profile":id,"starts":n,"chunks":c})).collect::<Vec<_>>(),"truncated":all.len()>32,"scope":"Profile identifiers originate in this file, not a browser connection."}),
     )
 }
 fn disclosed_symbol(s: &str) -> bool {
@@ -250,10 +298,23 @@ fn analyze(
     hi: u64,
     symbol: Option<&str>,
 ) -> Result<Value> {
+    let (mut f, bytes) = large_input::open(path)?;
+    analyze_file(&mut f, bytes, (pid, tid, id), (lo, hi), symbol)
+}
+/// Reuse the caller's already-open local trace handle through each pass.
+/// Automatic discovery never reopens a pathname between related observations.
+pub(crate) fn analyze_file(
+    f: &mut File,
+    bytes: u64,
+    profile: (u32, u32, &str),
+    window: (u64, u64),
+    symbol: Option<&str>,
+) -> Result<Value> {
+    let (pid, tid, id) = profile;
+    let (lo, hi) = window;
     if !safe(id, 32) || symbol.is_some_and(|s| !safe(s, 64)) || hi <= lo || hi - lo > 120_000_000 {
         return Err(INPUT);
     }
-    let (mut f, bytes) = large_input::open(path)?;
     let before = f
         .metadata()
         .map_err(|_| FORMAT)?
@@ -267,7 +328,7 @@ fn analyze(
     let mut names = symbol.is_none().then(Hotspots::default);
     let mut all_samples = 0u64;
     let mut negative = 0u64;
-    rows(&mut f, |r, ord| {
+    rows(f, |r, ord| {
         if r.key() != Some((pid, id)) {
             return Ok(());
         }
@@ -351,7 +412,7 @@ fn analyze(
     }
     let mut points = Vec::<(u64, usize, usize, u32)>::new();
     let mut later = None;
-    rows(&mut f, |r, ord| {
+    rows(f, |r, ord| {
         let Some(&(mut clk, rank)) = times.get(&ord) else {
             return Ok(());
         };

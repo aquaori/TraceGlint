@@ -17,7 +17,7 @@ Keep the session credential private. Wait for readiness before your own browser 
 
 To wait for a *future* event, save failure-watch.glint:
 
-    watch network.requests within 5000
+    watch network.requests within 5000ms
       | where status >= 500
       | min 1
       | select method,status,seq
@@ -64,7 +64,7 @@ Use first fields as select fields | take 1. With multiple rows explicitly select
 
 Ordinary captures expose metadata; selected business values must be granted deliberately. On an **owned, fresh temporary lease** from sandbox-open <local URL> <TTL>, save a project.glint with the exact intended route and shape (one to three policies):
 
-    project within 20
+    project within 20s
     http "/commit" {op: {id: text(24)}, stored: boolean}
     console info prefix "apply:" max 1 json [1] {arg1: {op: {id: text(24)}}}
     stream "/events" received {op: {id: text(24)}}
@@ -98,9 +98,9 @@ Detach leaves the independently owned browser open, retires its runtime and rele
 A cooperating host first grants one exact isolated existing page, loopback origin, maximum capture domains/time and ad-hoc metadata program permission. The Agent does not need to create another manifest, select a ticket, bind a different page, or acquire a sandbox lease per question. A single [investigation.glint](../examples/investigation.glint) document declares observation, an optional bounded positive watch, and the frozen result:
 
 ```glint
-investigate within 20
-observe both
-watch network.requests within 5000
+investigate within 20s
+observe network,console
+watch network.requests within 5000ms
   | where status >= 500 | min 1
   | select method,status | retain 1
 then
@@ -111,7 +111,7 @@ assert oneWarning: warning.count == 1
 return {failures:failed.count,warnings:warning.count}
 ```
 
-This assertion describes a diagnostic hypothesis, not a successful business transaction. Change predicates to the actual question. `observe network`, `observe console`, or `observe both` can only narrow the host permission. `within` in the investigation header is seconds (1–60); watch duration is milliseconds (100–15000, within capture duration). Omit the watch for a planned negative/aggregate check; specify the final metadata program after `then`. No selected business values, raw response, foreign target, imported view, loop, arbitrary expression or UI action is granted by the text. The existing typed fields/where/count/first/group/summarize reference rules and four lets/asserts apply. `check FILE` and `compile FILE` are offline, using the same compiler and existing Watch/Program IR; these do not observe a browser.
+This assertion describes a diagnostic hypothesis, not a successful business transaction. Change predicates to the actual question. Observe network, console, or network,console (the older observe both remains valid); the sources can only narrow the host permission. Workers are not an investigation source. Prefer explicit units: within 20s for investigation/project and within 500ms or within 5s for watches. Capture uses whole seconds (investigation 1–60, project 1–30); millisecond input must convert exactly to whole seconds. Watches are 100–15000 ms and cannot exceed capture duration. Older bare values keep their original context units, without rounding or increased authority. Omit the watch for a planned negative/aggregate check; specify the final metadata program after `then`. No selected business values, raw response, foreign target, imported view, loop, arbitrary expression or UI action is granted by the text. The existing typed fields/where/count/first/group/summarize reference rules and four lets/asserts apply. `check FILE` and `compile FILE` are offline, using the same compiler and existing Watch/Program IR; these do not observe a browser.
 
 **Agent MCP:** if the owner enabled ad-hoc metadata programs, send this text to `traceglint_begin_investigation({plan: text})` (omit seconds). Wait for ready before independently performing the authorized test action. Optionally `traceglint_investigation_status({waitMs: 3000})` waits only on the selected watch; it is not a click or browser automation. Then `traceglint_finish_investigation({mode: "stop"})` seals that capture and returns its watch witness plus the structured program result. For a lost reply inspect the same plan via status or cancel, never begin again. No additional MCP tool names; conventional arm/read/Glint flow remains for callers choosing it. Watch absence, deadline, loss or cancelled observation is not a positive witness; a known program assertion can remain separate from a partial watch. The program's business truth still needs an independent application check. To retest after a separately authorized repair, the host grants another fresh one-use investigation; do not replay a write in Glint.
 

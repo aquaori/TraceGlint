@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     fmt,
+    fs::File,
     io::{BufRead, Read, Write},
     mem::size_of,
 };
@@ -39,12 +40,17 @@ struct E {
     cat: Option<String>,
     ts: Option<f64>,
     dur: Option<f64>,
+    id: Option<Value>,
     args: Option<Args>,
 }
 #[derive(Default)]
 struct T {
     slot: u16,
     role: &'static str,
+    role_conflict: bool,
+    ever_main: bool,
+    longest_task: Option<(u64, u64)>,
+    longest_ties: u64,
     stack: Vec<(u64, Option<usize>)>,
     spans: u64,
     marks: u64,
@@ -211,6 +217,7 @@ struct Scan {
     marks: Vec<Value>,
     mark_count: u64,
     profile_rows: u64,
+    profile_catalog: Option<crate::trace_cpu_stream::Catalog>,
     w: Option<Window>,
     index: Option<Index>,
 }
@@ -222,6 +229,12 @@ impl Scan {
         self.rows += 1;
         if self.rows > 8_000_000 {
             return Err(LIMIT);
+        }
+        if let Some(catalog) = &mut self.profile_catalog
+            && v.ph.as_deref() == Some("P")
+            && matches!(v.name.as_deref(), Some("Profile" | "ProfileChunk"))
+        {
+            catalog.record(v.pid, v.tid, v.name.as_deref().unwrap(), v.id.as_ref())?;
         }
         let (Some(pid), Some(tid), Some(ph)) = (v.pid, v.tid, v.ph.as_deref()) else {
             self.gaps += 1;
@@ -242,7 +255,7 @@ impl Scan {
         });
         if ph == "M" && name == "thread_name" {
             if let Some(s) = v.args.as_ref().and_then(|a| a.name.as_str()) {
-                tr.role = match s {
+                let role = match s {
                     "CrRendererMain" => "renderer-main",
                     "CrBrowserMain" => "browser-main",
                     "DedicatedWorker thread" => "dedicated-worker",
@@ -250,6 +263,11 @@ impl Scan {
                     "CrGpuMain" => "gpu-main",
                     _ => "other",
                 };
+                if !tr.role.is_empty() && tr.role != role {
+                    tr.role_conflict = true;
+                }
+                tr.ever_main |= role == "renderer-main";
+                tr.role = role;
                 self.usable += 1
             } else {
                 tr.gaps += 1
@@ -319,6 +337,16 @@ impl Scan {
         };
         if let Some((a, b, k)) = span {
             tr.spans += 1;
+            if self.profile_catalog.is_some() && k == 1 && b > a {
+                match tr.longest_task {
+                    Some((x, y)) if y - x == b - a => tr.longest_ties += 1,
+                    Some((x, y)) if y - x > b - a => (),
+                    _ => {
+                        tr.longest_task = Some((a, b));
+                        tr.longest_ties = 1;
+                    }
+                }
+            }
             if let Some(index) = &mut self.index {
                 index.push(a, b, k, tr.slot)?;
             }
@@ -396,18 +424,20 @@ impl Window {
         })
     }
 }
-fn scan(path: &str, mut s: Scan) -> Result<(Scan, u64)> {
+fn scan(path: &str, s: Scan) -> Result<(Scan, u64)> {
     let (mut f, bytes) = large_input::open(path)?;
-    let mut d = serde_json::Deserializer::from_reader(large_input::reader(&mut f));
+    Ok((scan_file(&mut f, s)?, bytes))
+}
+fn scan_file(f: &mut File, mut s: Scan) -> Result<Scan> {
+    large_input::rewind(f)?;
+    let mut d = serde_json::Deserializer::from_reader(large_input::reader(f));
     d.deserialize_map(Root(&mut s))
         .map_err(large_input::error)?;
     d.end().map_err(large_input::error)?;
     if s.usable == 0 {
         return Err(FORMAT);
     }
-    // Release the input handle. Subsequent workbench queries use only the
-    // validated in-process snapshot; the source path is never reopened.
-    Ok((s, bytes))
+    Ok(s)
 }
 fn base(s: &Scan, bytes: u64) -> Value {
     let gaps = s.gaps
@@ -446,6 +476,174 @@ pub fn inspect(path: &str, window: Option<(u32, u32, u64, u64)>) -> Result<Value
     }
     Ok(o)
 }
+/// Product entry point: choose an observed renderer-main window before the
+/// caller needs to know raw pids, tids or profile IDs. Longest means longest
+/// observed RunTask, not page attribution, a CPU cost or a causal conclusion.
+/// An optional explicit mark pair selects the user's action; no silent tie or
+/// missing-profile fallback. All passes reuse the original admitted handle.
+pub fn focus(path: &str, mark: Option<&str>, hotspots: bool) -> Result<Value> {
+    if mark.is_some_and(|s| {
+        s.is_empty()
+            || s.len() > 32
+            || !s
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._$-".contains(&b))
+    }) {
+        return Err(INPUT);
+    }
+    let (mut file, bytes) = large_input::open(path)?;
+    let before = file
+        .metadata()
+        .map_err(|_| FORMAT)?
+        .modified()
+        .map_err(|_| FORMAT)?;
+    let result = focus_file(&mut file, bytes, mark, hotspots)?;
+    let after = file.metadata().map_err(|_| FORMAT)?;
+    if after.len() != bytes || after.modified().map_err(|_| FORMAT)? != before {
+        return Err(FORMAT);
+    }
+    Ok(result)
+}
+fn focus_file(file: &mut File, bytes: u64, mark: Option<&str>, hotspots: bool) -> Result<Value> {
+    let scan = scan_file(
+        file,
+        Scan {
+            profile_catalog: Some(crate::trace_cpu_stream::Catalog::default()),
+            ..Scan::default()
+        },
+    )?;
+    let main = scan
+        .tracks
+        .iter()
+        .filter(|(_, t)| t.role == "renderer-main" && !t.role_conflict)
+        .collect::<Vec<_>>();
+    let ambiguous = scan
+        .tracks
+        .values()
+        .filter(|t| t.ever_main && t.role_conflict)
+        .count();
+    let source = if mark.is_some() {
+        "explicit-user-mark-pair"
+    } else {
+        "largest-observed-renderer-main-RunTask"
+    };
+    let initial = base(&scan, bytes);
+    let mut result = json!({"schema":"traceglint.trace-focus.v1","status":"partial","selection":source,"selectionState":"unknown","reason":null,"fileBytes":bytes,"rendererMainTracks":main.len(),"conflictingRendererRoles":ambiguous,"timelineStatus":initial["status"],"unusableOrUnpaired":initial["unusableOrUnpaired"],"candidateCount":0,"candidates":[],"window":null,"profileSelection":null,"hotspots":null,"hotspotsRequested":hotspots,"sourceReads":1,"meaning":"A time window over observed instrumentation, not attribution to a selected tab, proof of cause, or equivalent to CPU samples. Missing evidence remains unknown."});
+    let selected = if let Some(label) = mark {
+        if scan.mark_count > 32 {
+            result["reason"] = "mark-list-truncated".into();
+            return Ok(result);
+        }
+        let start_name = format!("tg.{label}.start");
+        let end_name = format!("tg.{label}.end");
+        let start = scan
+            .marks
+            .iter()
+            .filter(|m| m["name"] == start_name)
+            .collect::<Vec<_>>();
+        let end = scan
+            .marks
+            .iter()
+            .filter(|m| m["name"] == end_name)
+            .collect::<Vec<_>>();
+        if start.len() != 1 || end.len() != 1 {
+            result["reason"] = "missing-or-ambiguous-mark-pair".into();
+            return Ok(result);
+        }
+        let (a, b) = (start[0], end[0]);
+        let pid = a["pid"].as_u64().ok_or(FORMAT)? as u32;
+        let tid = a["tid"].as_u64().ok_or(FORMAT)? as u32;
+        let from = a["us"].as_u64().ok_or(FORMAT)?;
+        let to = b["us"].as_u64().ok_or(FORMAT)?;
+        if a["pid"] != b["pid"]
+            || a["tid"] != b["tid"]
+            || !main.iter().any(|(k, _)| **k == (pid, tid))
+            || to <= from
+        {
+            result["reason"] = "mark-pair-not-on-one-known-renderer-main".into();
+            return Ok(result);
+        }
+        result["candidateCount"] = 1.into();
+        result["candidates"] =
+            json!([{"pid":pid,"tid":tid,"fromUs":from,"toUs":to,"durationUs":to-from}]);
+        (pid, tid, from, to)
+    } else {
+        if ambiguous > 0 {
+            result["reason"] = "conflicting-renderer-role-metadata".into();
+            return Ok(result);
+        }
+        let longest = main
+            .iter()
+            .filter_map(|(_, t)| t.longest_task.map(|(a, b)| b - a))
+            .max();
+        let Some(longest) = longest else {
+            result["reason"] = "no-observed-renderer-main-RunTask".into();
+            return Ok(result);
+        };
+        let mut count = 0u64;
+        let mut candidates = Vec::new();
+        let mut first = None;
+        for ((pid, tid), t) in main {
+            let Some((a, b)) = t.longest_task else {
+                continue;
+            };
+            if b - a != longest {
+                continue;
+            }
+            count += t.longest_ties;
+            if first.is_none() {
+                first = Some((*pid, *tid, a, b))
+            }
+            if candidates.len() < 8 {
+                candidates.push(json!({"pid":pid,"tid":tid,"fromUs":a,"toUs":b,"durationUs":b-a,"equalTasksOnTrack":t.longest_ties}))
+            }
+        }
+        result["candidateCount"] = count.into();
+        result["candidates"] = json!(candidates);
+        if count != 1 {
+            result["reason"] = "equal-longest-observed-tasks".into();
+            return Ok(result);
+        }
+        first.ok_or(FORMAT)?
+    };
+    let (pid, tid, lo, hi) = selected;
+    if hi - lo > 120_000_000 {
+        result["reason"] = "selected-window-exceeds-120s".into();
+        return Ok(result);
+    }
+    let catalog = scan.profile_catalog.as_ref().ok_or(FORMAT)?;
+    let profile = catalog.select(pid, tid);
+    let w = Window::new(pid, tid, lo, hi)?;
+    let second = scan_file(
+        file,
+        Scan {
+            w: Some(w),
+            ..Scan::default()
+        },
+    )?;
+    let w = second.w.as_ref().ok_or(FORMAT)?;
+    let second_base = base(&second, bytes);
+    result["sourceReads"] = 2.into();
+    result["selectionState"] = "selected-observed-window".into();
+    result["profileSelection"] = profile.clone();
+    if initial["status"] == "ok" && second_base["status"] == "ok" && profile["status"] == "ok" {
+        result["status"] = "ok".into()
+    }
+    window_result(&second, w, &mut result);
+    if hotspots && let Some(id) = profile["profile"].as_str() {
+        let h = crate::trace_cpu_stream::analyze_file(file, bytes, (pid, tid, id), (lo, hi), None)?;
+        result["sourceReads"] = 4.into();
+        if h["status"] != "ok" {
+            result["status"] = "partial".into()
+        }
+        result["hotspots"] = h;
+    }
+    if result["status"] == "partial" {
+        result["reason"] = "timeline-or-profile-evidence-incomplete".into()
+    }
+    Ok(result)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct WindowQuery {

@@ -20,8 +20,11 @@ const lab=await fixture((q,r)=>{
  r.writeHead(200,{'Content-Type':'text/html'}).end('<link rel="icon" href="data:,"><input aria-label="id"><button>Dispatch</button><output>idle</output><script>document.querySelector("button").onclick=async()=>{const id=document.querySelector("input").value;document.querySelector("output").textContent="pending";const r=await fetch("/dispatch/"+encodeURIComponent(id),{method:"PUT"});const t=await r.text();if(!r.ok)console.warn("dispatch rejected");document.querySelector("output").textContent=t}</script>')
 })
 const invoke=async(p:typeof lab.page,name:string)=>{await p.getByLabel('id').fill(name);await p.getByRole('button').click();await p.locator('output').getByText(name.startsWith('fixed')?'saved':'blocked',{exact:true}).waitFor();assert.equal(await p.locator('output').textContent(),name.startsWith('fixed')?'saved':'blocked')}
-const plan='investigate within 20 observe both\nwatch network.requests within 5000 | where status >= 500 | min 1 | select method,status | retain 1\nthen let n = network.requests | where status >= 500 | count\nlet c = console.events | where level == "warning" | count\nassert transportFailure: n.count == 1\nassert warning: c.count == 1\nreturn {errors:n.count,warnings:c.count}'
-const fix='investigate within 20 observe network\nthen let n = network.requests | where status >= 500 | count\nlet total = network.requests | count\nassert noErrors: n.count == 0\nassert oneRequest: total.count == 1\nreturn {errors:n.count,total:total.count}'
+const explicitUnits=process.env.TRACEGLINT_EXPLICIT_UNITS==='1'
+const legacyPlan='investigate within 20 observe both\nwatch network.requests within 5000 | where status >= 500 | min 1 | select method,status | retain 1\nthen let n = network.requests | where status >= 500 | count\nlet c = console.events | where level == "warning" | count\nassert transportFailure: n.count == 1\nassert warning: c.count == 1\nreturn {errors:n.count,warnings:c.count}'
+const legacyFix='investigate within 20 observe network\nthen let n = network.requests | where status >= 500 | count\nlet total = network.requests | count\nassert noErrors: n.count == 0\nassert oneRequest: total.count == 1\nreturn {errors:n.count,total:total.count}'
+const plan=explicitUnits?legacyPlan.replace('within 20','within 20s').replace('observe both','observe network,console').replace('within 5000','within 5000ms'):legacyPlan
+const fix=explicitUnits?legacyFix.replace('within 20','within 20000ms'):legacyFix
 const fail=(code:string)=>(e:any)=>e instanceof EvidenceError&&e.code===code
 const report:any[]=[]
 const api=attach(lab.port),pageId=(await target(lab.page)).targetId,peerId=(await target(lab.sibling)).targetId
@@ -55,10 +58,16 @@ try{
   for(const rejected of [
    'investigate within 20 observe network then let v = view "@foreign" return v.count',
    'investigate within 20 observe network then allow projected values let n = diagnostics.projected | count return n.count',
-   plan.replace('observe both','observe console'),
-   plan.replace('within 20','within 31'),
+   plan.replace(/observe (?:both|network,console)/,'observe console'),
+   explicitUnits?plan.replace('within 20s','within 31s'):plan.replace('within 20','within 31'),
    plan.replace('where status >= 500','where code == 7'),
   ]){await assert.rejects(inv.beginPlan(rejected));assert.equal((await inv.status()).state,'not-started')}
+  if(explicitUnits){
+   for(const [text,code]of [[plan.replace('20s','1500ms'),'GLINT_DURATION'],[plan.replace('network,console','network,workers'),'GLINT_SOURCE']]){
+    await assert.rejects(inv.beginPlan(text),e=>e instanceof EvidenceError&&e.code===code&&!!e.location)
+    assert.equal((await inv.status()).state,'not-started')
+   }
+  }
   const old=await invoke(lab.page,'old-sdk')
   const ready=await inv.beginPlan(plan);assert.equal(ready.ready,true);assert.equal(ready.capture.state,'armed');assert.equal(ready.witness?.state,'armed')
   const empty=await inv.planStatus(120);assert.equal(empty.wait,'caller-timeout');assert.equal(empty.witness?.state,'armed')
@@ -117,6 +126,13 @@ try{
    await client.connect(trans)
    const listed=await client.listTools(),names=listed.tools.map((t:any)=>t.name)
    assert.equal(names.length,6)
+   if(explicitUnits){
+    for(const [text,code]of [[plan.replace('20s','1500ms'),'GLINT_DURATION'],[plan.replace('network,console','network,workers'),'GLINT_SOURCE']]){
+     const r=await client.callTool({name:'traceglint_begin_investigation',arguments:{plan:text}});assert.equal(r.isError,true)
+     const error=JSON.parse(r.content[0].text);assert.equal(error.code,code);assert.ok(error.location.line>0&&error.location.column>0)
+     assert.equal((await tool('traceglint_investigation_status',{})).state,'not-started')
+    }
+   }
    const start=await tool('traceglint_begin_investigation',{plan});assert.equal(start.ready,true);assert.equal(start.witness.state,'armed')
    const waiting=tool('traceglint_investigation_status',{waitMs:3000});await invoke(lab.page,'actual-mcp');const w=await waiting;assert.equal(w.witness.state,'matched')
    const end=await tool('traceglint_finish_investigation',{mode:'stop'});assert.equal(end.analysis.verdict,'pass');assert.deepEqual(end.analysis.result,{errors:1,warnings:1});assert.equal(end.capture.cleanup,true);assert.equal(end.witness.state,'matched')
@@ -124,5 +140,5 @@ try{
   }finally{await client.close()}
  }
  assert.equal(direct(['status']).binding[0],peerId)
- const receipt='output/m26-investigation-plan-'+Date.now()+'.json';writeFileSync(receipt,JSON.stringify({utc:new Date().toISOString(),nativeSHA256,hits,durable:[...durable],report},null,2)+'\n',{flag:'wx'});console.log(receipt)
+ const receipt='output/m26-investigation-plan-'+Date.now()+'.json';writeFileSync(receipt,JSON.stringify({utc:new Date().toISOString(),nativeSHA256,explicitUnits,hits,durable:[...durable],report},null,2)+'\n',{flag:'wx'});console.log(receipt)
 }finally{try{if(sdkSession){const {cli}=await import('./client.ts');cli(sdkSession,['detach'])}}finally{await lab.close();for(const f of files){assert.ok(lstatSync(f).isFile()&&!lstatSync(f).isSymbolicLink()&&dirname(realpathSync.native(f))===realpathSync.native(dir));unlinkSync(f)}rmdirSync(dir)}}
