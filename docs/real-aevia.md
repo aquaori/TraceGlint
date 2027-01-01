@@ -81,3 +81,111 @@ For an explicitly selected stream path, the sealed `transport.channels` table no
 - Actual isolated Aevia failure-recovery rerun with executable SHA-256 `4974CD8451E93C86E6D0FEE148BAA0738F4ABFBFE2E7CE721C2B4DB40151A87F`. One real B connection cut, one independently rejected retry, then recovery. A's socket: 101, 71 retained frames, error 0, no close observed. B's first/second/third: handshake 101/null/101, frames 40/0/29, errors 0/1/0, close observed on 1 and 2 only; proxy statuses independently 101/503/101. Native and independent Playwright per-message metadata and channel ordinals exactly matched (A71/B69). A drew while B offline, SQLite12 to 18; B recovered independently visible ink without DB growth (18 to 18), then actual B stroke synchronized to A and DB18 to 24. Four B reload regions had ink and all four clipped hashes matched. Scoped channel source complete with zero channel gaps/drops; both full capture runs remain partial because of one unrelated pending worker HTTP request each. Fresh isolated SQLite/Go/test signing, no original checkout modification. Actual error occurrence is useful for diagnosis but is not a decoded application error, precise HTTP failure reason, or proof of business causality.
 
 Run the standalone `node lab/m29-ws-channels.ts` on a verified release executable for the independent fixture. The optional Aevia fault rerun uses the existing explicit preparation and disconnect flags plus `TRACEGLINT_AEVIA_CHANNELS=1` to require a witnessed rejected retry and compare lifecycle metadata against independently observed proxy and UI/SQLite results. No external service or original data is used.
+
+## Isolated real Aevia source-fault blind repair (post-alpha-2)
+
+This is one independent source-repair task on the real local application,
+not a discovered defect in the upstream checkout, and not a competitor
+or model-performance comparison. The operator used fixed committed Go
+source 62df470ca229b0c2604038acb645d588b5c80985, the separately verified
+existing frontend build, fresh test-only signed native plugin packages,
+new loopback backend/SQLite/guest sessions and real Chromium UI. The
+released TraceGlint executable (SHA-256
+777cf6a8f361ec7804e30f2369469164c86e987c71a05679fb329eee4ceb3332) was
+unchanged. No production config, original Aevia source write, original
+database/keys or external traffic.
+
+Before providing a fresh kit to an independent agent, a healthy control
+demonstrated actual strokes both directions in one connected room:
+280/280 dark pixels per local/peer region, durable sequence and command
+counts 0 to 6 to 12, both strokes visible after reload. The separately
+compiled faulty source copy suppresses live drawing delivery, but retains
+accepted commands and persisted replay. Actual independent injected
+qualification in two fresh single-action rooms (one for each writer):
+local ink 282 and 284 respectively, peer live ink zero, six durable
+commands/sequence increments in each room, both own sockets remained
+connected during each action and the gateway blocked no connection.
+Both guests actually reloaded and both saw the persisted stroke, without
+additional durable writes. The initial attempted fault trial with two
+successive writers in one room witnessed a real connection change; that
+failed strict same-socket gate was retained, not presented as a passed
+network test. The isolated single-action qualification proved the split
+without requiring an unverifiable protocol-causation explanation.
+
+The independent agent got only the real copied backend, alpha-2 native
+executable, bounded actual A/B UI driver and task/tool guidance; no
+pristine upstream copy, source-fault location, operator code or hidden
+SQLite test. Source edits limited to ordinary non-test room implementation,
+with fixed offline rebuild, actual new DB/Chrome and no own-runtime
+leftover before restart. The agent's correction was one permitted Go
+source file. The rebuilt complete 149-file source tree and Go binary
+matched the original healthy fixture hashes exactly. This correct root
+cause is the source-side notification path, not a proxy disconnect,
+fabricated response or application data workaround. The agent used the
+native CLI, not a Glint program, observed live delivery return in both
+directions and independently exercised reload; did not claim direct
+SQLite proof from its UI evidence.
+
+After the agent finished, an independent fresh actual room with the
+exact repaired Go executable was scored:
+
+| Independent action | Writer dark pixels | Peer live dark pixels | Durable sequence/count |
+| --- | ---: | ---: | --- |
+| A draws | 0→282 | 0→283 | 0→6 |
+| B draws | 0→280 | 0→280 | 6→12 |
+
+Both fresh reloads independently showed both persisted strokes; durable
+commands and sequence remained unchanged during reload. One clipped
+image hash differed between live/reloaded views, so this is proof of
+visible ink and durable state, not pixel-perfect equality. Selected
+native WebSocket metadata exactly matched the separate actual
+Playwright observations (41 A / 40 B in that fresh scored room). The
+standard upstream Go room tests also passed against the repaired
+source. The user's original committed checkout remained untouched.
+
+### Actual interaction friction
+
+The agent's four real observation runs returned 35/41 before and
+44/44 after retained path-only message rows (different action/windows,
+not a matched performance comparison). All four reported zero gapped/
+dropped rows and selected transport source complete with
+isolated-pending-http; overall run partial, one pending worker HTTP
+per run, and no arbitrary binary application decode. Before peer B
+witnessed two connection attempts; after each peer witnessed one.
+These metadata observations do not alone prove delivery causation.
+
+The bounded UI/rebuild driver recorded 14 successful calls (zero
+driver errors), one actual successful offline rebuild (1.603 s Go
+build; 9.155 s whole restart driver call), total measured driver
+execution 40.91 s. 34 native query/observation JSON evidence files
+were retained. Two actual query errors resulted from unsupported
+group direction; filtered sent/received counts worked. The agent
+also reported help attach/query returned IPC_ERROR and recovered
+using global help; those two help responses were not saved, so
+they are explicitly self-reported. Exact total native CLI calls,
+model time to first evidence and tokens are not available. Host
+ready-to-score elapsed ~259 s includes orchestration and the actual
+fresh independent rerun/testing. Initial post-rebuild UI connection
+waiting resolved in the agent's own retest; independent owned backend
+health and signed catalog were confirmed, no operator made its repair.
+
+This is a useful genuine application-source diagnosis and repair
+demonstration and a concrete input to improving source/schema/command
+discovery. Do not infer a universal success rate or performance
+advantage, and do not force future agents to use Glint.
+
+### Reproduction boundary
+
+The optional local lab has a validated source-variant builder
+(lab/aevia-repair-variant.ts), actual UI driver, and private qualification/
+broker (lab/m37-aevia-blind-host.ts). Prepare the committed isolated
+fixture with the existing M23 offline script, prove healthy and
+the injected variant with fresh actual UI/SQLite checks, then run a
+separate --prepare/--run kit. The three prior healthy/fault qualification
+receipts and exact native/binary/source hashes are required. The
+operator's --self-test uses an entirely separate source copy to
+qualify real rebuild/restart and independent scoring; those results
+are not agent attempts. Do not expose the operator/evaluator or a
+pristine source copy to a solving agent. The public source archive
+does not contain Aevia's actual source, trust keys or any raw agent/
+app data. All retained evidence and cold fixture archives are local.

@@ -19,11 +19,20 @@ import {parseSealedSummary} from '../sdk/evidence.mjs'
 import type {Page,BrowserContext} from 'playwright-core'
 import {fixture,target} from './browser.ts'
 import {attach,bin} from './client.ts'
+import {validateVariant} from './aevia-repair-variant.ts'
+import {serveAeviaRepairDriver} from './aevia-repair-driver.ts'
 
 const required=(key:string)=>{const p=process.env[key];if(!p)throw Error('Missing explicitly configured '+key);return realpathSync.native(p)}
 const repo=required('TRACEGLINT_AEVIA_ROOT'),scratch=required('TRACEGLINT_AEVIA_BACKEND_ROOT'),out=realpathSync.native('output')
 assert.equal(dirname(scratch),out);assert.match(basename(scratch),/^m23-aevia-backend-\d{13}$/)
-const backendExe=join(scratch,'aevia-backend.exe'),archive=join(scratch,'backend-source.tar')
+const healthyExe=join(scratch,'aevia-backend.exe'),archive=join(scratch,'backend-source.tar')
+const repairMode=process.env.TRACEGLINT_AEVIA_REPAIR_MODE??''
+assert.ok(['','qualify-fault','qualify-repaired','blind-host'].includes(repairMode),'unknown isolated source repair qualification')
+const variant=repairMode?validateVariant(scratch,required('TRACEGLINT_AEVIA_VARIANT_RECEIPT')):null
+const faultWriter=process.env.TRACEGLINT_AEVIA_FAULT_WRITER??'A'
+if(repairMode==='qualify-fault')assert.ok(['A','B'].includes(faultWriter))
+if(variant){if(repairMode!=='blind-host')assert.equal(variant.receipt.role,repairMode==='qualify-fault'?'fault':'repaired');assert.equal(process.env.TRACEGLINT_AEVIA_ALLOW_QUERY,'1');assert.notEqual(process.env.TRACEGLINT_AEVIA_DISCONNECT,'1')}
+const backendExe=variant?.exe??healthyExe
 const sha=(v:Buffer|string)=>createHash('sha256').update(v).digest('hex')
 const git=(args:string[])=>execFileSync('git',['-C',repo,...args],{encoding:'utf8'}).trim()
 const head=git(['rev-parse','HEAD']),statusHash=sha(git(['status','--short','--untracked-files=no']))
@@ -32,9 +41,10 @@ assert.ok(lstatSync(provenancePath).isFile()&&!lstatSync(provenancePath).isSymbo
 const provenance=JSON.parse(readFileSync(provenancePath,'utf8'))
 assert.equal(provenance.schema,'traceglint.aevia-fixture.v1');assert.match(provenance.head,/^[a-f0-9]{40}$/);assert.equal(head,provenance.head);assert.equal(provenance.offlineBuild,true);assert.equal(provenance.testTrustOnly,true)
 assert.ok(!existsSync(join(scratch,'ephemeral-apg-test.key')),'synthetic signing key must be removed before test')
-for(const f of [archive,backendExe])assert.ok(lstatSync(f).isFile()&&!lstatSync(f).isSymbolicLink()&&dirname(realpathSync.native(f))===scratch)
+for(const f of [archive,healthyExe])assert.ok(lstatSync(f).isFile()&&!lstatSync(f).isSymbolicLink()&&dirname(realpathSync.native(f))===scratch)
 const sourceHash=sha(readFileSync(archive)),backendHash=sha(readFileSync(backendExe)),nativeHash=sha(readFileSync(bin))
-assert.equal(sourceHash,provenance.sourceArchiveSHA256);assert.equal(backendHash,provenance.backendSHA256);assert.equal(lstatSync(backendExe).size,provenance.backendBytes)
+assert.equal(sourceHash,provenance.sourceArchiveSHA256);assert.equal(sha(readFileSync(healthyExe)),provenance.backendSHA256);assert.equal(lstatSync(healthyExe).size,provenance.backendBytes)
+if(variant){assert.equal(backendHash,variant.receipt.backendSHA256);assert.equal(lstatSync(backendExe).size,variant.receipt.backendBytes)}
 // Snapshot the only files needed for actual compiled frontend; no dotenv,
 // config, account data, original DB, original source tree, or original processes.
 const dist=realpathSync.native(join(repo,'apps/frontend/dist')),assets=realpathSync.native(join(dist,'assets')),assetBytes=new Map<string,Buffer>()
@@ -48,6 +58,7 @@ const index=assetBytes.get('index.html')!.toString('utf8'),main=/src="\/(assets\
 const bundle=assetBytes.get(main)!.toString('utf8');assert.ok(bundle.includes('http://127.0.0.1:4646')&&bundle.includes('ws://127.0.0.1:4646/ws'),'dist no longer uses expected local endpoints')
 const origin='http://127.0.0.1:4646',gatewayKey='FAKE_SECRET_'+randomUUID(),room='682619'
 const faultMode=process.env.TRACEGLINT_AEVIA_DISCONNECT==='1'
+const trackedPeers=faultMode||!!repairMode
 if(faultMode){assert.equal(process.env.TRACEGLINT_AEVIA_ALLOW_QUERY,'1');assert.notEqual(process.env.TRACEGLINT_AEVIA_SOURCE_PROOF,'1')}
 const runDir=mkdtempSync(join(scratch,'real-run-')),db=join(runDir,'isolated.sqlite'),apg=join(runDir,'apg')
 mkdirSync(apg);assert.equal(existsSync(db),false);assert.equal(dirname(realpathSync.native(runDir)),scratch)
@@ -91,8 +102,8 @@ proxy.on('connection',s=>track(s))
 proxy.on('upgrade',(q,socket,headBytes)=>{
  const s=track(socket)
  if(!guard(q)||new URL(q.url!,origin).pathname!=='/ws'||!backendPort){unauthorized++;s.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');return}
- const peer=faultMode?label(q):null
- if(faultMode&&!peer){unauthorized++;s.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');return}
+ const peer=trackedPeers?label(q):null
+ if(trackedPeers&&!peer){unauthorized++;s.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');return}
  if(peer==='B'&&blockB){peerStats.B.blocked++;s.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');return}
  const upstream=request({hostname:'127.0.0.1',port:backendPort,path:q.url,method:q.method,headers:headers(q)})
  upstream.on('upgrade',(res,remote,remoteHead)=>{
@@ -191,7 +202,7 @@ try{
  lab=await fixture((q,r)=>r.writeHead(200,{'Content-Type':'text/html'}).end('<link rel="icon" href="data:,">isolated launcher'),undefined,false,true)
  for(let i=0;i<2;i++){
   const c=await lab.browser.newContext({serviceWorkers:'block',viewport:{width:1280,height:720},deviceScaleFactor:1});contexts.push(c)
-  await c.addCookies([{name:'tg_m23',value:gatewayKey,url:origin,httpOnly:true,sameSite:'Strict'},...(faultMode?[{name:'tg_m28_peer',value:i===0?'A':'B',url:origin,httpOnly:true,sameSite:'Strict' as const}]:[])])
+  await c.addCookies([{name:'tg_m23',value:gatewayKey,url:origin,httpOnly:true,sameSite:'Strict'},...(trackedPeers?[{name:'tg_m28_peer',value:i===0?'A':'B',url:origin,httpOnly:true,sameSite:'Strict' as const}]:[])])
   await c.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin===origin)return r.continue();deniedExternal.http++;return r.abort()})
   // Do not route the actual local socket at all: Chromium speaks to the
   // transparent real gateway. Explicitly block only other destinations.
@@ -199,18 +210,32 @@ try{
  }
  const [pa,pb]=await Promise.all(contexts.map(c=>c.newPage())),wa=wire(pa),wb=wire(pb);attemptPages=[pa,pb]
  const [ja,jb]=await Promise.all([guest(pa,'TraceAlice'),guest(pb,'TraceBob')])
- a=attach(lab.port);b=attach(lab.port);const aid=(await target(pa)).targetId,bid=(await target(pb)).targetId;assert.notEqual(aid,bid)
- await a.asyncCmd(['bind',aid]);await b.asyncCmd(['bind',bid])
- const streamArgs=['start','60','--stream','/ws',...(process.env.TRACEGLINT_AEVIA_ALLOW_QUERY==='1'?['--allow-query-metadata']:[])]
- const ar=String((await a.asyncCmd(streamArgs)).run),br=String((await b.asyncCmd(streamArgs)).run)
+ const aid=(await target(pa)).targetId,bid=(await target(pb)).targetId;assert.notEqual(aid,bid)
+ const selectPen=async(p:Page)=>{
+
+  const enter=p.getByRole('button',{name:'直接画画'});try{await enter.waitFor({state:'visible',timeout:3000});await enter.click({timeout:2500})}catch{/* card may already have been dismissed */}
+  const expand=p.getByTitle('展开工具栏');if(await expand.count()===1&&await expand.isVisible())await expand.click({timeout:2500})
+  await delay(150)
+  // Prefer p without opening the pen menu. A visible open brush menu causes
+  // the first canvas pointerdown to dismiss it instead of drawing.
+  await p.keyboard.press('Escape');await p.keyboard.press('p');await delay(200)
+  if(await canvas(p).evaluate(e=>getComputedStyle(e).cursor!=='crosshair')){
+   const buttons=p.locator('button[aria-label*="画笔"],button[title*="画笔"],button[aria-label="钢笔"],button[title="钢笔"]')
+   for(let i=0;i<await buttons.count();i++){if(await buttons.nth(i).isVisible()){await buttons.nth(i).click({timeout:2500});break}}
+   await p.keyboard.press('Escape');await p.keyboard.press('p');await delay(200)
+  }
+  assert.equal(await canvas(p).evaluate(e=>getComputedStyle(e).cursor),'crosshair','actual pen tool was not activated')
+
+ }
+ const prepareBoard=async(needed:number)=>{
  await ja.click();await pa.waitForURL(u=>u.pathname==='/room',{timeout:15000})
  await jb.click();await pb.waitForURL(u=>u.pathname==='/room',{timeout:15000})
  await Promise.all([canvas(pa).waitFor({state:'visible',timeout:12000}),canvas(pb).waitFor({state:'visible',timeout:12000})])
  await wait(()=>dbTruth(),s=>s.guests===2,8000);await wait(()=>[wa.frames.length,wb.frames.length],v=>v.every(n=>n>2),8000)
  await delay(400)
- const needed=faultMode?4:2
+
  const findCorridors=async()=>{const pts:XY[]=[]
-  for(let y=190;y<530&&pts.length<needed;y+=70){for(let x=260;x<950&&pts.length<needed;x+=90){const pt={x,y};if(pts.every(q=>Math.abs(q.y-y)>80||Math.abs(q.x-x)>150)&&await canHit(pa,pt)&&await canHit(pb,pt)){pts.push(pt);if(!faultMode)break}}}
+  for(let y=190;y<530&&pts.length<needed;y+=70){for(let x=260;x<950&&pts.length<needed;x+=90){const pt={x,y};if(pts.every(q=>Math.abs(q.y-y)>80||Math.abs(q.x-x)>150)&&await canHit(pa,pt)&&await canHit(pb,pt)){pts.push(pt);if(needed<=2)break}}}
   return pts
  }
  let corridor:XY[]
@@ -225,32 +250,56 @@ try{
  // The actual compiled guest UI opens a first-visit card and collapsed
  // dock. Dismiss it through the real "draw directly" action and expand the
  // toolbar, then use the visible pen button (or its normal p shortcut).
- for(const p of [pa,pb]){
-  const enter=p.getByRole('button',{name:'直接画画'});try{await enter.waitFor({state:'visible',timeout:3000});await enter.click({timeout:2500})}catch{/* card may already have been dismissed */}
-  const expand=p.getByTitle('展开工具栏');if(await expand.count()===1&&await expand.isVisible())await expand.click({timeout:2500})
-  await delay(150)
-  // Prefer p without opening the pen menu. A visible open brush menu causes
-  // the first canvas pointerdown to dismiss it instead of drawing.
-  await p.keyboard.press('Escape');await p.keyboard.press('p');await delay(200)
-  if(await canvas(p).evaluate(e=>getComputedStyle(e).cursor!=='crosshair')){
-   const buttons=p.locator('button[aria-label*="画笔"],button[title*="画笔"],button[aria-label="钢笔"],button[title="钢笔"]')
-   for(let i=0;i<await buttons.count();i++){if(await buttons.nth(i).isVisible()){await buttons.nth(i).click({timeout:2500});break}}
-   await p.keyboard.press('Escape');await p.keyboard.press('p');await delay(200)
-  }
-  assert.equal(await canvas(p).evaluate(e=>getComputedStyle(e).cursor),'crosshair','actual pen tool was not activated')
+
+  for(const p of [pa,pb])await selectPen(p)
+  return corridor
  }
+ const reloadPage=async(p:Page)=>{
+  await p.reload({waitUntil:'domcontentloaded'});await p.waitForURL(u=>u.pathname==='/room',{timeout:10000});await canvas(p).waitFor({state:'visible',timeout:10000})
+  await delay(400);await selectPen(p)
+ }
+ if(repairMode==='blind-host'){
+  assert.ok(variant)
+  await serveAeviaRepairDriver({variantRoot:variant.root,admin:required('TRACEGLINT_AEVIA_HOST_ADMIN'),scratch:required('TRACEGLINT_AEVIA_PUBLIC_SCRATCH'),port:lab.port,targets:{A:aid,B:bid},pages:{A:pa,B:pb},prepare:()=>prepareBoard(4),stroke,visible,stable,reload:reloadPage,connections:()=>({A:{open:socketPairs.A.size===1,sockets:wa.sockets,closes:wa.closed},B:{open:socketPairs.B.size===1,sockets:wb.sockets,closes:wb.closed}}),privateTruth:dbTruth})
+ }else{
+ a=attach(lab.port);b=attach(lab.port)
+ await a.asyncCmd(['bind',aid]);await b.asyncCmd(['bind',bid])
+ const streamArgs=['start','60','--stream','/ws',...(process.env.TRACEGLINT_AEVIA_ALLOW_QUERY==='1'?['--allow-query-metadata']:[])]
+ const ar=String((await a.asyncCmd(streamArgs)).run),br=String((await b.asyncCmd(streamArgs)).run)
+
+ const corridor=await prepareBoard(faultMode?4:2)
  const before=dbTruth(),startA=wa.frames.length,startB=wb.frames.length
- const stages:any[]=[],blankB:number[]=[]
- for(const [i,p]of [pa,pb].entries()){
+ const stages:any[]=[],blankB:number[]=[],blankA:number[]=[]
+ // Qualify each direction of the delivery fault in a separate fresh room:
+ // a missing sequence can legitimately trigger client resync on a later write.
+ const writers=repairMode==='qualify-fault'?[faultWriter==='A'?pa:pb]:[pa,pb]
+ for(const [i,p]of writers.entries()){
   const other=p===pa?pb:pa,pt=corridor[i],initial=await dbTruth()
   await Promise.all([stable(p,pt),stable(other,pt)])
-  const [oldLocal,oldPeer]=await Promise.all([visible(p,pt),visible(other,pt)]);blankB.push(p===pb?oldLocal.dark:oldPeer.dark)
+  const [oldLocal,oldPeer]=await Promise.all([visible(p,pt),visible(other,pt)]);blankB.push(p===pb?oldLocal.dark:oldPeer.dark);blankA.push(p===pa?oldLocal.dark:oldPeer.dark)
+  const otherWire=p===pa?wb:wa,peerFrameStart=otherWire.frames.length
+  const beforeSockets={a:wa.sockets,b:wb.sockets,aClosed:wa.closed,bClosed:wb.closed,aUpgrades:peerStats.A.upgrades,bUpgrades:peerStats.B.upgrades}
   await stroke(p,pt)
-  const [afterLocal,afterPeer]=await Promise.all([wait(()=>visible(p,pt),v=>v.hash!==oldLocal.hash&&v.dark>oldLocal.dark+5),wait(()=>visible(other,pt),v=>v.hash!==oldPeer.hash&&v.dark>oldPeer.dark+5)])
+  const afterLocal=await wait(()=>visible(p,pt),v=>v.hash!==oldLocal.hash&&v.dark>oldLocal.dark+5)
+  const afterPeer=repairMode==='qualify-fault'?null:await wait(()=>visible(other,pt),v=>v.hash!==oldPeer.hash&&v.dark>oldPeer.dark+5)
   const persistence=await wait(()=>dbTruth(),v=>v.count>initial.count&&v.durableSeq>initial.durableSeq,8000)
+  if(repairMode==='qualify-fault'){
+   // Observe the real persisted local action, then wait for peer paint to
+   // settle while its real WebSocket remains connected. No blocked proxy.
+   await delay(1250)
+   const [localStable,peerStable]=await Promise.all([stable(p,pt),stable(other,pt)])
+   const peerInk=await visible(other,pt)
+   assert.notEqual(localStable,oldLocal.hash);assert.equal(peerStable,oldPeer.hash);assert.equal(peerInk.dark,oldPeer.dark,'fault must be live invisibility, not simply slow/partial paint')
+   assert.equal(socketPairs.A.size,1,'A actual socket open');assert.equal(socketPairs.B.size,1,'B actual socket open')
+   assert.deepEqual({a:wa.sockets,b:wb.sockets,aClosed:wa.closed,bClosed:wb.closed,aUpgrades:peerStats.A.upgrades,bUpgrades:peerStats.B.upgrades},beforeSockets,'source fault must be observed on the existing sockets, not a proxy disconnect/reconnect')
+   assert.equal(peerStats.A.blocked+peerStats.B.blocked,0)
+   stages.push({writer:p===pa?'A':'B',localPixelChanged:true,peerPixelChanged:false,stableLocalChanged:true,stablePeerChanged:false,localDarkPixels:[oldLocal.dark,afterLocal.dark],peerDarkPixels:[oldPeer.dark,peerInk.dark],durableCommandsBefore:initial.count,durableCommandsAfter:persistence.count,durableSeqBefore:initial.durableSeq,durableSeqAfter:persistence.durableSeq,peerObservedFrames:otherWire.frames.length-peerFrameStart,peerPushCommandFrames:otherWire.frames.slice(peerFrameStart).filter(f=>f.direction==='received'&&f.kind==='push-cmd').length})
+   continue
+  }
+  assert.ok(afterPeer)
   const [localStable,peerStable]=await Promise.all([stable(p,pt),stable(other,pt)])
   assert.notEqual(localStable,oldLocal.hash);assert.notEqual(peerStable,oldPeer.hash)
-  stages.push({writer:i===0?'A':'B',localPixelChanged:afterLocal.hash!==oldLocal.hash,peerPixelChanged:afterPeer.hash!==oldPeer.hash,stableLocalChanged:true,stablePeerChanged:true,localDarkPixels:[oldLocal.dark,afterLocal.dark],peerDarkPixels:[oldPeer.dark,afterPeer.dark],durableCommandsBefore:initial.count,durableCommandsAfter:persistence.count,durableSeqBefore:initial.durableSeq,durableSeqAfter:persistence.durableSeq})
+  stages.push({writer:p===pa?'A':'B',localPixelChanged:afterLocal.hash!==oldLocal.hash,peerPixelChanged:afterPeer.hash!==oldPeer.hash,stableLocalChanged:true,stablePeerChanged:true,localDarkPixels:[oldLocal.dark,afterLocal.dark],peerDarkPixels:[oldPeer.dark,afterPeer.dark],durableCommandsBefore:initial.count,durableCommandsAfter:persistence.count,durableSeqBefore:initial.durableSeq,durableSeqAfter:persistence.durableSeq})
  }
  let faultEvidence:any=null
  if(faultMode){
@@ -402,8 +451,14 @@ try{
   sourceCompleteness={a:await local(a,ar,aseal,aRows,pendingRequests.a),b:await local(b,br,bseal,bRows,pendingRequests.b)}
  }
  const realFrames={a:frameCounts(wa.frames.slice(startA)),b:frameCounts(wb.frames.slice(startB))}
- assert.ok(realFrames.a['sent:text']||realFrames.a['sent:binary']);assert.ok(realFrames.b['sent:text']||realFrames.b['sent:binary'])
- assert.ok(realFrames.a['received:text']||realFrames.a['received:binary']);assert.ok(realFrames.b['received:text']||realFrames.b['received:binary'])
+ if(repairMode==='qualify-fault'){
+  const writerFrames=faultWriter==='A'?realFrames.a:realFrames.b
+  assert.ok(writerFrames['sent:text']||writerFrames['sent:binary'])
+  assert.ok(writerFrames['received:text']||writerFrames['received:binary'])
+ }else{
+  assert.ok(realFrames.a['sent:text']||realFrames.a['sent:binary']);assert.ok(realFrames.b['sent:text']||realFrames.b['sent:binary'])
+  assert.ok(realFrames.a['received:text']||realFrames.a['received:binary']);assert.ok(realFrames.b['received:text']||realFrames.b['received:binary'])
+ }
  assert.ok(wa.queries>0&&wb.queries>0&&proxiedWs>=2)
  // Reconnect B from the real backend; compare both previous stroke strips with
  // their stable original blank baselines indirectly via A/B synchronized pixels.
@@ -412,9 +467,23 @@ try{
  const ref=await Promise.all(drawnCorridors.map(pt=>stable(pb,pt)));await pb.reload({waitUntil:'domcontentloaded'});await pb.waitForURL(u=>u.pathname==='/room',{timeout:10000});await canvas(pb).waitFor({state:'visible',timeout:10000})
  const reloadedInk=await Promise.all(drawnCorridors.map(async(pt,i)=>{try{const v=await wait(()=>visible(pb,pt),v=>v.dark>blankB[i]+5,8000);await stable(pb,pt);const stableInk=await visible(pb,pt);return {blankDark:blankB[i],reloadedDark:stableInk.dark,inkPresent:stableInk.dark>blankB[i]+5,exactHashMatch:stableInk.hash===ref[i]}}catch{return {blankDark:blankB[i],reloadedDark:null,inkPresent:false,exactHashMatch:false}}}))
  const readBack=reloadedInk.map(x=>x.exactHashMatch)
+ let sourceRepairQualification:any=null
+ if(repairMode){
+  assert.ok(reloadedInk.every(x=>x.inkPresent),'real peer B reload must recover persisted strokes')
+  await pa.reload({waitUntil:'domcontentloaded'});await pa.waitForURL(u=>u.pathname==='/room',{timeout:10000});await canvas(pa).waitFor({state:'visible',timeout:10000})
+  const aReload=await Promise.all(drawnCorridors.map((pt,i)=>wait(()=>visible(pa,pt),v=>v.dark>blankA[i]+5,8000)))
+  const aReloadInk=aReload.map((v,i)=>({blankDark:blankA[i],reloadedDark:v.dark,inkPresent:v.dark>blankA[i]+5}))
+  const afterReload=dbTruth();assert.equal(afterReload.count,persisted.count);assert.equal(afterReload.durableSeq,persisted.durableSeq);assert.deepEqual(afterReload.cmds,persisted.cmds)
+  assert.equal(peerStats.A.blocked+peerStats.B.blocked,0)
+  assert.ok(stages.every(v=>v.localPixelChanged&&v.durableCommandsAfter>v.durableCommandsBefore&&v.durableSeqAfter>v.durableSeqBefore))
+  if(repairMode==='qualify-fault'){assert.ok(stages.every(v=>!v.peerPixelChanged&&v.peerPushCommandFrames===0))}
+  else assert.ok(stages.every(v=>v.peerPixelChanged))
+  sourceRepairQualification={mode:repairMode,writer:repairMode==="qualify-fault"?faultWriter:"both",variant:variant?.receipt,live:stages,reload:{a:aReloadInk,b:reloadedInk,durableUnchanged:true},gatewayNoBlockedConnections:true,actualFaultIsSourceNotProxy:true,allPersistedVisibleAfterReload:true}
+ }
  const committedHashes=new Set(persisted.cmds.map(c=>c.hash)),matchingWire=(s:typeof wa)=>s.frames.filter(f=>f.cmdHash&&committedHashes.has(f.cmdHash)).length
- const receipt={...mark(),nativeSHA256:nativeHash,backend:{head,sourceArchiveSHA256:sourceHash,binarySHA256:backendHash,offlineBuild:true,bytes:readFileSync(backendExe).length,goReal:true,goVersion:provenance.goVersion,freshDB:true,signedTestCatalog:catalog,apgPackageHashes:apgHashes,trustPolicy:'require-signed (fixture-only public key)',initial:before,after:persisted,outputBytes:backendOutputBytes},frontend:{artifactManifest:manifest,served:[...served],provenance:'Bytes snapshotted from existing ignored dist; not claimed to match committed backend source',userCheckoutStatusUnchanged:sha(git(['status','--short','--untracked-files=no']))===statusHash,realDualUI:stages,reloadStripHashMatches:readBack,reloadInk:reloadedInk,faultEvidence},network:{sameOriginTransparentRealGoProxy:true,proxiedHttp,proxiedWs,servedHttpStatuses,unauthorized,deniedExternal,independentFrames:{a:frameCounts(wa.frames),b:frameCounts(wb.frames),duringStrokes:realFrames,socketQueryPresent:true,backendCommandIdMatches:{a:matchingWire(wa),b:matchingWire(wb)}},traceglint:{separateExactTargetDaemons:true,admission:{a:aAdmit,b:bAdmit},aRows,bRows,aSeal:aseal,bSeal:bseal,pendingRequests,parity,queryMetadataOptIn:allow,sourceCompleteness,noBinaryAppDecoderClaim:true}}}
- const file='output/m23-aevia-real-'+Date.now()+'.json';writeFileSync(file,JSON.stringify(receipt,null,2)+'\n',{flag:'wx'});console.log(file,JSON.stringify({stages,readBack,reloadedInk,faultEvidence,passivePending:pendingRequests,parity,realFrames,admissions:[aAdmit,bAdmit],streams:[aRows,bRows],sourceCompleteness,transport:[aseal.coverage.transport,bseal.coverage.transport],guestCount:persisted.guests,dbCount:persisted.count}))
+ const receipt={...mark(),nativeSHA256:nativeHash,backend:{head,sourceArchiveSHA256:sourceHash,binarySHA256:backendHash,offlineBuild:true,sourceVariant:variant?.receipt??null,bytes:readFileSync(backendExe).length,goReal:true,goVersion:provenance.goVersion,freshDB:true,signedTestCatalog:catalog,apgPackageHashes:apgHashes,trustPolicy:'require-signed (fixture-only public key)',initial:before,after:persisted,outputBytes:backendOutputBytes},frontend:{artifactManifest:manifest,served:[...served],provenance:'Bytes snapshotted from existing ignored dist; not claimed to match committed backend source',userCheckoutStatusUnchanged:sha(git(['status','--short','--untracked-files=no']))===statusHash,realDualUI:stages,reloadStripHashMatches:readBack,reloadInk:reloadedInk,faultEvidence,sourceRepairQualification},network:{sameOriginTransparentRealGoProxy:true,proxiedHttp,proxiedWs,servedHttpStatuses,unauthorized,deniedExternal,independentFrames:{a:frameCounts(wa.frames),b:frameCounts(wb.frames),duringStrokes:realFrames,socketQueryPresent:true,backendCommandIdMatches:{a:matchingWire(wa),b:matchingWire(wb)}},traceglint:{separateExactTargetDaemons:true,admission:{a:aAdmit,b:bAdmit},aRows,bRows,aSeal:aseal,bSeal:bseal,pendingRequests,parity,queryMetadataOptIn:allow,sourceCompleteness,noBinaryAppDecoderClaim:true}}}
+ const file='output/m23-aevia-real-'+Date.now()+'.json';writeFileSync(file,JSON.stringify(receipt,null,2)+'\n',{flag:'wx'});console.log(file,JSON.stringify({stages,readBack,reloadedInk,faultEvidence,sourceRepairQualification,passivePending:pendingRequests,parity,realFrames,admissions:[aAdmit,bAdmit],streams:[aRows,bRows],sourceCompleteness,transport:[aseal.coverage.transport,bseal.coverage.transport],guestCount:persisted.guests,dbCount:persisted.count}))
+ }
 }catch(error){
  // Only synthetic fixture views, no storage/session values and no raw network payload.
  if(attemptPages.length){
@@ -432,7 +501,7 @@ try{
   finally{
    try{if(proxyUp){for(const s of openSockets)s.destroy();await new Promise<void>(r=>proxy.close(()=>r()))}}
    finally{
-    if(backend&&backend.exitCode===null&&backend.signalCode===null){const done=once(backend,'exit');backend.kill();await Promise.race([done,delay(5000)]);assert.ok(backend.exitCode!==null||backend.signalCode!==null,'owned backend did not exit; preserve scratch')}
+    if(backend&&backend.exitCode===null&&backend.signalCode===null){const done=once(backend,'exit');backend.kill();await Promise.race([done,delay(5000,undefined,{ref:false})]);assert.ok(backend.exitCode!==null||backend.signalCode!==null,'owned backend did not exit; preserve scratch')}
     const runRoot=realpathSync.native(runDir);assert.equal(dirname(runRoot),scratch);assert.match(basename(runRoot),/^real-run-[A-Za-z0-9]{6}$/)
     const verify=(p:string)=>{const s=lstatSync(p),resolved=realpathSync.native(p);assert.ok(!s.isSymbolicLink()&&(resolved===runRoot||resolved.startsWith(runRoot+sep)));if(s.isDirectory())for(const n of readdirSync(p))verify(join(p,n))}
     verify(runDir);rmSync(runDir,{recursive:true,force:false,maxRetries:4,retryDelay:150})
