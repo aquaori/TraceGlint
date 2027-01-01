@@ -1,5 +1,5 @@
 // Compiled as a separate consumer of the packed library, not from the workspace path.
-import {openEvidenceReader,parseSealedSummary,type CountPlan,type EvidenceStatus,type DiagnosticValue} from 'traceglint-evidence-sdk'
+import {openEvidenceReader,openInvestigation,parseSealedSummary,type CountPlan,type EvidenceStatus,type DiagnosticValue,type InvestigationOptions} from 'traceglint-evidence-sdk'
 export async function example(opts:Parameters<typeof openEvidenceReader>[0],run:number){
  const reader=await openEvidenceReader(opts)
  if(opts.programs){const output=await reader.runProgram(run,Object.keys(opts.programs)[0]);const verified:DiagnosticValue=output.result;void verified}
@@ -19,5 +19,16 @@ export async function example(opts:Parameters<typeof openEvidenceReader>[0],run:
  // @ts-expect-error No path / arbitrary text projection in this contract.
  if(false)await reader.count(run,{source:'network.requests',where:{field:'path',op:'==',value:'/private'}})
  reader.close();return s
+}
+export async function investigationExample(opts:InvestigationOptions){
+ const investigation=await openInvestigation(opts)
+ try{
+  const s=await investigation.arm();if(s.run===null)throw new Error('not armed')
+  const observed:number|null=s.counts.requests;void observed
+  // @ts-expect-error A grant does not expose an arbitrary browser mutation API.
+  if(false)await investigation.navigate('https://example.com')
+  const sealed=await investigation.stop();if(sealed.run===null)throw new Error('not observed')
+  return opts.allowAdHocProgram?await investigation.runGlint('let n = network.requests | count\nreturn n.count'):await investigation.summary()
+ }finally{await investigation.close()}
 }
 export const projected=parseSealedSummary

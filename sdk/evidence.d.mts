@@ -37,3 +37,24 @@ export function openEvidenceReader(options:{executable:string;sha256:string;sess
  aggregate(run:number,plan:AggregatePlan):Promise<AggregateResult>;
  projectedConsole(run:number):Promise<Readonly<{run:number;status:EvidenceStatus;matched:number;entries:readonly Readonly<{seq:number;level:string;projection:ValueProjection}>[];coverage:Coverage;businessVerdict:'unknown'}>>; projectedResponse(run:number):Promise<Readonly<{run:number;status:EvidenceStatus;observed:boolean;projection:ValueProjection|null;coverage:Coverage;businessVerdict:'unknown'}>>; summary(run:number):Promise<Summary>; count(run:number,plan:CountPlan):Promise<ObservedCount>; compare(before:number,after:number):Promise<Comparison>; close():void;
 }>>;
+
+/** A one-use metadata-only investigation granted by a trusted host for an exact existing test page. */
+export interface InvestigationOptions {
+ readonly executable:string; readonly sha256:string; readonly session:string;
+ readonly targetId:string; readonly origin:string;
+ readonly sources:'both'|'network'|'console'; readonly maxSeconds:number;
+ readonly allowAdHocProgram?:boolean;
+}
+type InvestigationBase={readonly schema:'traceglint.investigation-state.v1';readonly status:EvidenceStatus;readonly sources:Readonly<{network:boolean;console:boolean}>;readonly counts:Readonly<{requests:number|null;console:number|null}>}
+export type InvestigationState = InvestigationBase & (
+ {readonly state:'not-started';readonly run:null;readonly cleanup:true;readonly epoch:null;readonly coverage:null} |
+ {readonly state:'armed'|SealedState;readonly run:number;readonly cleanup:boolean|null;readonly epoch:number;readonly coverage:Readonly<Coverage&{elapsedMs:number;ttlMs:number}>}
+);
+export function openInvestigation(options:InvestigationOptions):Promise<Readonly<{
+ /** One attempt. A lost reply is recovered using status/cancel, never a repeat arm. */
+ arm(seconds?:number):Promise<InvestigationState>;
+ status():Promise<InvestigationState>; stop():Promise<InvestigationState>;cancel():Promise<InvestigationState>;
+ summary():Promise<Summary>; runGlint(source:string):Promise<FrozenResult>;
+ /** Cancel only this investigation when needed; leaves the host daemon and browser open. */
+ close():Promise<InvestigationState>;
+}>>;

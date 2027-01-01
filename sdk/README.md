@@ -36,4 +36,33 @@ For explicitly tagged console diagnostics in the same fresh-context lease, use `
 
 **Selective observation:** summaries produced by metadata-only `start N --sources network|console` use scope contract 7. The reader exposes `scope.networkEnabled` and `scope.consoleEnabled` (both true for legacy full summaries), and the disabled domain's counts are null, not zero. Count/aggregate on that source is refused with NOT_CAPTURED; composed programs return unknown values/assertions. Comparison requires the same capture source set; delta for unobserved metrics is null. Older readers that do not understand v7 refuse it, instead of interpreting missing data as absence. No new authority to start capture is granted by opening a reader.
 
+## Separately grant a one-shot live investigation
+
+Use only an already-running, isolated loopback Chromium page and an explicitly trusted host. The host attaches the native daemon, gets the exact target ID from its Playwright owner, and keeps the session secret itself. Give the agent a bounded capability object, not the bearer or the entire daemon API:
+
+```ts
+const investigation = await openInvestigation({
+  executable, sha256, session, targetId,
+  origin: "http://127.0.0.1:3000",
+  sources: "network",
+  maxSeconds: 20,
+  allowAdHocProgram: true
+})
+try {
+  const armed = await investigation.arm(10)
+  // The separate trusted Playwright/test driver performs the authorized action.
+  const sealed = await investigation.stop()
+  const result = await investigation.runGlint(
+    "let n = network.requests | where status >= 500 | count\nreturn n.count")
+} finally {
+  await investigation.close()
+}
+```
+
+`import { openInvestigation } from "traceglint-evidence-sdk"`. The operator supplies the actual trusted executable/digest/session, exact target and loopback origin. Sources are both/network/console and maxSeconds is 1–60. No automatic attach, navigation, click, evaluation, user browser access, projection, debugger, arbitrary commands, mutable binding, or repeated arming. The existing openEvidenceReader remains sealed and read-only. The separate investigation can inspect only its own state/summary, and if the operator explicitly enables ad-hoc metadata Glint, run it on its own sealed run. A frozen program never itself drives a browser action.
+
+If arm's response is lost, **do not re-arm**. Use status to recover the same ticket, or cancel to fence a possibly delayed arm. A cancellation before native arm arrival consumes the ticket; late arming is refused. Concurrent calls to the same object are rejected; await the outstanding call (including its timeout) before recovering. A second investigation cannot take over the daemon's active capture. Stop is idempotent over its own retained run, cancel is partial, expiration is not evidence of absence, and close never detaches the host or closes the tested page. If status says NOT_CAPTURED after a lost reply, cancel before abandoning the grant to fence a late arm. A returned cleanup:false means disarming was not confirmed; the native observer connection was closed on this ticket's failed cleanup, but the host must handle the partial result and explicitly recover or detach the daemon. Ticket IDs are not exposed by the SDK; the native daemon retains up to 64 consumed ticket identities, even after the four-run evidence retention expires; a full registry refuses new tickets until the owner explicitly reattaches.
+
+The API is a capability boundary for a cooperating trusted host, not an isolation barrier against someone already holding the full native session secret. IPC remains local authenticated loopback; verify target/origin and profile ownership before constructing a grant. The user must independently authorize and verify the application's side effects. No autonomous recurring capture is implied.
+
 **Packaging direction:** a native release is currently selected explicitly by absolute path plus digest. A future runtime npm package can select an exact-version optional platform-specific native package and a small CLI launcher; the JS SDK stays thin and can also use a separately verified binary. No automatic downloading, registry publication, prebuilt package availability or stable API promise here.

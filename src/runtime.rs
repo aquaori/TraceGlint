@@ -6,7 +6,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -123,6 +123,32 @@ struct StorageView {
     origin: String,
     report: Value,
 }
+// A finite, one-use operator recovery identity. This is not a new security
+// principal against another holder of the daemon's full session credential.
+#[derive(Clone, Copy)]
+enum CaptureTicket {
+    NotStarted,
+    Run(u64),
+    CleanupUnconfirmed,
+}
+const TICKET_LIMIT: usize = 64;
+const TICKET_USED: Error = Error(
+    "INVESTIGATION_USED",
+    "Inspect or close the original investigation; never replay arming.",
+);
+const TICKET_BUDGET: Error = Error(
+    "INVESTIGATION_BUDGET",
+    "This daemon exhausted its investigation ticket budget. Its owner may detach and explicitly reattach.",
+);
+fn ticket_key(raw: &str) -> Result<Uuid> {
+    Uuid::parse_str(raw)
+        .ok()
+        .filter(|id| id.get_version_num() == 4)
+        .ok_or(INPUT)
+}
+fn not_started() -> Value {
+    json!({"status":"ok","state":"not-started","cleanup":true,"run":null})
+}
 struct CaptureSetup {
     sources: Sources,
     route: Option<String>,
@@ -137,6 +163,7 @@ pub struct Runtime {
     last_control: Option<&'static str>,
     binding: Option<(String, String)>,
     active: Option<Run>,
+    tickets: HashMap<Uuid, CaptureTicket>,
     history: VecDeque<Run>,
     next: u64,
     views: VecDeque<View>,
@@ -163,6 +190,7 @@ impl Runtime {
             last_control: None,
             binding: None,
             active: None,
+            tickets: HashMap::new(),
             history: VecDeque::new(),
             next: 1,
             views: VecDeque::new(),
@@ -505,6 +533,104 @@ impl Runtime {
             },
         )
     }
+    fn reserve_ticket(&mut self, key: Uuid) -> Result<()> {
+        if self.tickets.contains_key(&key) {
+            return Err(TICKET_USED);
+        }
+        if self.tickets.len() >= TICKET_LIMIT {
+            return Err(TICKET_BUDGET);
+        }
+        // Reserve before any attempt: failed/late requests are never silently replayed.
+        self.tickets.insert(key, CaptureTicket::NotStarted);
+        Ok(())
+    }
+    fn arm_ticket(
+        &mut self,
+        key: Uuid,
+        target: &str,
+        origin: &str,
+        ttl: u64,
+        sources: Sources,
+    ) -> Result<Value> {
+        if !(1..=60).contains(&ttl)
+            || target.is_empty()
+            || target.len() > 128
+            || !target
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+        {
+            return Err(INPUT);
+        }
+        if local(origin)?.origin().ascii_serialization() != origin {
+            return Err(DENIED);
+        }
+        self.reserve_ticket(key)?;
+        if self.active.is_some() || self.owned.is_some() {
+            return Err(BUSY);
+        }
+        // Exact operator target/origin, not the mutable bound target.
+        let r = self.start_config(
+            ttl,
+            (target.to_owned(), origin.to_owned()),
+            CaptureSetup {
+                sources,
+                route: None,
+                extra: None,
+                grants: Default::default(),
+            },
+        );
+        match r {
+            Ok(summary) => {
+                let id = summary["run"].as_u64().ok_or(SCHEMA)?;
+                self.tickets.insert(key, CaptureTicket::Run(id));
+                Ok(summary)
+            }
+            Err(e) => {
+                if self.browser.broken
+                    || matches!(
+                        e.0,
+                        "CLEANUP_INCOMPLETE" | "CDP_ERROR" | "TIMEOUT" | "DISCONNECTED"
+                    )
+                {
+                    // No unrelated active observation or owned sandbox was admitted.
+                    // Disconnect rather than leave an unconfirmed observer subscribed.
+                    self.browser.close_transport();
+                    self.tickets.insert(key, CaptureTicket::CleanupUnconfirmed);
+                }
+                Err(e)
+            }
+        }
+    }
+    fn ticket_action(&mut self, key: Uuid, op: &str) -> Result<Value> {
+        match self.tickets.get(&key).copied() {
+            None if op == "capture-cancel" => {
+                // Tombstone fences an arm request that might arrive late after its
+                // caller timed out. Never cancel anybody else's active capture.
+                self.reserve_ticket(key)?;
+                Ok(not_started())
+            }
+            None => Err(MISSING),
+            Some(CaptureTicket::NotStarted) => Ok(not_started()),
+            Some(CaptureTicket::CleanupUnconfirmed) => Err(Error(
+                "CLEANUP_INCOMPLETE",
+                "Observer transport closed but cleanup was not confirmed. Its owner must recover explicitly.",
+            )),
+            Some(CaptureTicket::Run(id)) => {
+                let r = self.run(id)?;
+                if op == "capture-status" || r.end.is_some() {
+                    return Ok(r.summary());
+                }
+                if self.active.as_ref().is_none_or(|r| r.id != id) {
+                    return Err(STALE);
+                }
+                self.finish(if op == "capture-stop" {
+                    "done"
+                } else {
+                    "cancelled"
+                })
+            }
+        }
+    }
     fn start_selective(&mut self, ttl: u64, sources: Sources) -> Result<Value> {
         let target = self.binding.clone().ok_or(TARGET)?;
         self.start_config(
@@ -804,6 +930,14 @@ impl Runtime {
         r.cleanup = self
             .call(None, "Target.detachFromTarget", json!({"sessionId":sid}))
             .is_ok();
+        if !r.cleanup
+            && self
+                .tickets
+                .values()
+                .any(|t| matches!(t, CaptureTicket::Run(id) if *id == r.id))
+        {
+            self.browser.close_transport();
+        }
         let summary = r.summary();
         if self.history.len() >= 4 {
             self.history.pop_front();
@@ -1189,6 +1323,18 @@ impl Runtime {
             ["start", s, "--sources", source] => {
                 self.start_selective(number(s)?, Sources::parse(source)?)
             }
+            ["capture-arm", key, target, origin, ttl, source] => {
+                let sources = if *source == "both" {
+                    Sources::Both
+                } else {
+                    Sources::parse(source)?
+                };
+                self.arm_ticket(ticket_key(key)?, target, origin, number(ttl)?, sources)
+            }
+            [
+                op @ ("capture-status" | "capture-stop" | "capture-cancel"),
+                key,
+            ] => self.ticket_action(ticket_key(key)?, op),
             ["start", s, "--read-code", path] => self.start(number(s)?, Some(path), None),
             ["start", s, "--response-match", route, field, expected] => {
                 let check = crate::response_match::ResponseMatch::new(field, expected)?;
