@@ -68,3 +68,27 @@ If arm's response is lost, **do not re-arm**. Use status to recover the same tic
 The API is a capability boundary for a cooperating trusted host, not an isolation barrier against someone already holding the full native session secret. IPC remains local authenticated loopback; verify target/origin and profile ownership before constructing a grant. The user must independently authorize and verify the application's side effects. No autonomous recurring capture is implied.
 
 **Packaging direction:** a native release is currently selected explicitly by absolute path plus digest. A future runtime npm package can select an exact-version optional platform-specific native package and a small CLI launcher; the JS SDK stays thin and can also use a separately verified binary. No automatic downloading, registry publication, prebuilt package availability or stable API promise here.
+
+## Reopenable investigation is not required for offline timeline followups
+
+The host may grant an exact already-existing local artifact and a verified executable to an independent bounded workbench. This uses a foreground child, no Chrome, runtime session secret or arbitrary command. Unlike repeated one-shot trace-slice, the source is validated once. An SDK agent receives a frozen summary/catalog and a typed method for up to the operator-selected number of numeric windows.
+
+```ts
+import { openTimelineWorkbench } from 'traceglint-evidence-sdk'
+const timeline = await openTimelineWorkbench({ executable, sha256, trace,
+  memoryMiB: 32, maxQueries: 8 })
+try {
+  const marker = timeline.summary.optInMarks.find(m => m.name === 'tg.busy.start')
+  if (marker) {
+    const first = await timeline.query({ pid: marker.pid, tid: marker.tid,
+      fromUs: marker.us, toUs: marker.us + 100_000 })
+    // Decide the next window from the prior observation, without reopening the file.
+    if (first.window.observedInstrumentedWallUnionUs !== null) {
+      const narrowed = await timeline.query({ pid: marker.pid, tid: marker.tid,
+        fromUs: marker.us, toUs: marker.us + 10_000 })
+    }
+  }
+} finally { await timeline.close() }
+```
+
+The verified native runtime owns all interval semantics and budget enforcement. The host's file choice cannot be changed by a query; concurrent requests, arbitrary fields, invalid windows and exceeding the host's query grant are refused. Source loss and empty-window unknown remain partial, not zero. The SDK verifies the protocol/frame and selected numeric results and rejects inconsistent evidence. Await `close()` (idempotent after successful close); it confirms release of only its own child. Initialization has a bounded timeout and failed protocol kills that child; no process or extra browser authority is shared with an Agent. Index memory is temporary while the workbench is open, distinct from the lightweight observation daemon. See [offline timeline limits and measured repeated windows](../docs/large-imports.md). This is a local development API, not a published npm package.

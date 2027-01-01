@@ -60,3 +60,22 @@ export function openInvestigation(options:InvestigationOptions):Promise<Readonly
  /** Cancel only this investigation when needed; leaves the host daemon and browser open. */
  close():Promise<InvestigationState>;
 }>>;
+
+/** One explicitly selected local offline artifact; no browser session or query path authority. */
+export interface TimelineWorkbenchOptions {executable:string;sha256:string;trace:string;memoryMiB?:number;maxQueries?:number}
+export type TimelineRole=''|'other'|'renderer-main'|'browser-main'|'dedicated-worker'|'compositor'|'gpu-main';
+export type TimelineKind='other'|'RunTask'|'FunctionCall'|'EvaluateScript'|'EventDispatch'|'UpdateLayoutTree'|'Layout'|'Paint'|'PrePaint'|'RasterTask'|'V8.Execute'|'TimerFire';
+export interface TimelineQuery {pid:number;tid:number;fromUs:number;toUs:number}
+export interface TimelineSummary {
+ readonly status:EvidenceStatus;readonly fileBytes:number;readonly recordCount:number;readonly unusableOrUnpaired:number;
+ readonly threadCount:number;readonly threads:readonly Readonly<{pid:number;tid:number;role:TimelineRole;instrumentedSpans:number;optInMarks:number}>[];readonly threadsTruncated:boolean;
+ readonly optInMarks:readonly Readonly<{pid:number;tid:number;name:string;us:number}>[];readonly marksTruncated:boolean;
+ readonly index:Readonly<{sourceReads:1;spans:number;blocks:number;payloadBytes:number;budgetBytes:number;maxQueries:number;immutableSnapshot:true;blockOrder:'original'}>;
+}
+export interface TimelineResult {readonly status:EvidenceStatus;readonly window:Readonly<TimelineQuery&{role:TimelineRole|null;matchedSpans:number;observedInstrumentedWallUnionUs:number|null;largestClippedRunTaskUs:number|null;inclusiveUsMayOverlap:readonly Readonly<{kind:TimelineKind;us:number}>[];peakDisjointIntervals:number}>;readonly workbench:Readonly<{sequence:number;sourceReads:1;candidateBlocks:number;candidateSpans:number}>}
+export function openTimelineWorkbench(options:TimelineWorkbenchOptions):Promise<Readonly<{
+ summary:TimelineSummary;
+ query(q:TimelineQuery):Promise<TimelineResult>;
+ /** Verify close and release the child; close after each bounded investigation. */
+ close():Promise<Readonly<{status:EvidenceStatus;queries:number;reason:'eof'|'query-limit'}>>;
+}>>;

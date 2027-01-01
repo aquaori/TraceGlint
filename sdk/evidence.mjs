@@ -1,6 +1,6 @@
 // Local, dependency-free evidence reader and separately granted one-use investigation.
 // The Rust runtime owns semantics. No shell, attach, navigation, generic command, raw CDP or mutation API.
-import {execFile} from 'node:child_process'
+import {execFile,spawn} from 'node:child_process'
 import {promisify} from 'node:util'
 import {createHash,randomUUID} from 'node:crypto'
 import {createReadStream} from 'node:fs'
@@ -138,11 +138,13 @@ function localRequest(session,args){
   socket.once('close',()=>{if(!settled)finish('IPC_ERROR')})
  })
 }
+async function verifyExe(input,expectedSha){
+ if(typeof input!=='string'||!isAbsolute(input)||input.startsWith('\\\\')||input.startsWith('//')||typeof expectedSha!=='string'||!/^[a-f0-9]{64}$/.test(expectedSha))stop('INVALID_CONFIG')
+ try{const st=await lstat(input);if(!st.isFile()||st.size>64*1024*1024||st.size===0)stop('INVALID_BINARY');const exe=await realpath(input);const hash=createHash('sha256');for await(const chunk of createReadStream(exe))hash.update(chunk);if(hash.digest('hex')!==expectedSha)stop('BINARY_MISMATCH');return exe}catch(e){if(e instanceof EvidenceError)throw e;stop('INVALID_BINARY')}
+}
 async function verifyNative(options){
- const input=options.executable,expectedSha=options.sha256;if(typeof input!=='string'||!isAbsolute(input)||input.startsWith('\\\\')||input.startsWith('//')||typeof expectedSha!=='string'||!/^[a-f0-9]{64}$/.test(expectedSha))stop('INVALID_CONFIG')
  const token=options.session;if(typeof token!=='string'||!/^\d{1,5}\.[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(token)||Number(token.split('.')[0])<1||Number(token.split('.')[0])>65535)stop('INVALID_CONFIG')
- let exe;try{const st=await lstat(input);if(!st.isFile()||st.size>64*1024*1024||st.size===0)stop('INVALID_BINARY');exe=await realpath(input);const hash=createHash('sha256');for await(const chunk of createReadStream(exe))hash.update(chunk);if(hash.digest('hex')!==expectedSha)stop('BINARY_MISMATCH')}catch(e){if(e instanceof EvidenceError)throw e;stop('INVALID_BINARY')}
- return {exe,token}
+ return {exe:await verifyExe(options.executable,options.sha256),token}
 }
 function response(raw){
  const out=json(raw);if(out?.error){const e=out.error,loc=Number.isSafeInteger(e.line)&&e.line>0&&e.line<=8193&&Number.isSafeInteger(e.column)&&e.column>0&&e.column<=8193?{line:e.line,column:e.column}:undefined;stop(errors.has(e.code)?e.code:'CLI_ERROR',loc)}
@@ -253,6 +255,109 @@ export async function openInvestigation(options){
     const out=attempted?state(await call(['capture-cancel',ticket])):localIdle()
     closed=true;token='';return out
    })
+  }
+ })
+}
+
+// Offline typed timeline session. The host chooses one artifact and verified
+// executable once. The agent gets only a bounded window operation, not a path
+// selector, live browser session, arbitrary process command or retained daemon.
+const timelineRoles=new Set(['','other','renderer-main','browser-main','dedicated-worker','compositor','gpu-main'])
+const timelineKinds=new Set(['other','RunTask','FunctionCall','EvaluateScript','EventDispatch','UpdateLayoutTree','Layout','Paint','PrePaint','RasterTask','V8.Execute','TimerFire'])
+const timelineErrors=new Set(['ARTIFACT_IO','ARTIFACT_LIMIT','ARTIFACT_SESSION_IO','ARTIFACT_FORMAT','TRACE_FORMAT','INVALID_INPUT'])
+const localPath=p=>typeof p==='string'&&isAbsolute(p)&&!p.startsWith('\\\\')&&!p.startsWith('//')
+const boundedInt=(n,max)=>Number.isSafeInteger(n)&&n>=0&&n<=max
+const exactKeys=(v,keys)=>obj(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k))
+function windowGrant(q){
+ if(!exactKeys(q,['pid','tid','fromUs','toUs'])||!boundedInt(q.pid,0xffffffff)||!boundedInt(q.tid,0xffffffff)||!boundedInt(q.fromUs,Number.MAX_SAFE_INTEGER)||!boundedInt(q.toUs,Number.MAX_SAFE_INTEGER)||q.toUs<=q.fromUs||q.toUs-q.fromUs>120_000_000)stop('INVALID_INPUT')
+ return {pid:q.pid,tid:q.tid,fromUs:q.fromUs,toUs:q.toUs}
+}
+function timelineReady(v,budget,maxQueries){
+ if(!obj(v)||v.schema!=='traceglint.timeline-workbench.v1'||v.state!=='ready'||!['ok','partial'].includes(v.status)||!boundedInt(v.fileBytes,512*1048576)||!boundedInt(v.recordCount,8_000_000)||!boundedInt(v.threadCount,512)||!boundedInt(v.unusableOrUnpaired,16_000_000)||v.status!==(v.unusableOrUnpaired?'partial':'ok'))stop('INVALID_EVIDENCE')
+ const i=v.index
+ if(!exactKeys(i,['sourceReads','spans','blocks','payloadBytes','budgetBytes','maxQueries','immutableSnapshot','blockOrder'])||i.sourceReads!==1||i.immutableSnapshot!==true||i.blockOrder!=='original'||i.maxQueries!==64||i.budgetBytes!==budget*1048576||!boundedInt(i.payloadBytes,i.budgetBytes)||!boundedInt(i.spans,v.recordCount)||!boundedInt(i.blocks,i.spans)||i.blocks!==Math.ceil(i.spans/256))stop('INVALID_EVIDENCE')
+ if(!Array.isArray(v.threads)||v.threads.length!==Math.min(24,v.threadCount)||v.threadsTruncated!==(v.threadCount>24)||!Array.isArray(v.optInMarks)||!boundedInt(v.optInMarkCount,v.recordCount)||v.optInMarks.length!==Math.min(32,v.optInMarkCount)||v.marksTruncated!==(v.optInMarkCount>32))stop('INVALID_EVIDENCE')
+ const threads=v.threads.map(t=>{if(!exactKeys(t,['pid','tid','role','instrumentedSpans','optInMarks'])||!boundedInt(t.pid,0xffffffff)||!boundedInt(t.tid,0xffffffff)||!timelineRoles.has(t.role)||!boundedInt(t.instrumentedSpans,v.recordCount)||!boundedInt(t.optInMarks,v.recordCount))stop('INVALID_EVIDENCE');return {...t}})
+ const marks=v.optInMarks.map(m=>{if(!exactKeys(m,['pid','tid','name','us'])||!boundedInt(m.pid,0xffffffff)||!boundedInt(m.tid,0xffffffff)||typeof m.name!=='string'||!/^tg\.[A-Za-z0-9._$-]{0,45}$/.test(m.name)||!Number.isInteger(m.us)||m.us<0||m.us>2**53)stop('INVALID_EVIDENCE');return {...m}})
+ return deepFreeze({status:v.status,fileBytes:v.fileBytes,recordCount:v.recordCount,unusableOrUnpaired:v.unusableOrUnpaired,threadCount:v.threadCount,threads,threadsTruncated:v.threadsTruncated,optInMarks:marks,marksTruncated:v.marksTruncated,index:{...i,maxQueries}})
+}
+function timelineWindow(v,summary,q,seq){
+ const w=v?.window,p=v?.workbench
+ if(!obj(v)||v.schema!=='traceglint.streaming-timeline.v1'||v.fileBytes!==summary.fileBytes||v.recordCount!==summary.recordCount||v.unusableOrUnpaired!==summary.unusableOrUnpaired||v.threadCount!==summary.threadCount||!obj(w)||!exactKeys(p,['sequence','sourceReads','candidateBlocks','candidateSpans'])||p.sequence!==seq||p.sourceReads!==1||!boundedInt(p.candidateBlocks,summary.index.blocks)||!boundedInt(p.candidateSpans,summary.index.spans)||p.candidateSpans>p.candidateBlocks*256||Object.entries(q).some(([k,x])=>w[k]!==x)||!boundedInt(w.matchedSpans,p.candidateSpans)||!(w.role===null||timelineRoles.has(w.role))||!boundedInt(w.peakDisjointIntervals,65536)||!Array.isArray(w.inclusiveUsMayOverlap)||w.inclusiveUsMayOverlap.length>timelineKinds.size)stop('INVALID_EVIDENCE')
+ const span=q.toUs-q.fromUs,n=w.matchedSpans,union=w.observedInstrumentedWallUnionUs,max=w.largestClippedRunTaskUs
+ if(v.status!==(summary.status==='partial'||!n?'partial':'ok')||(n===0?(union!==null||max!==null||w.peakDisjointIntervals!==0||w.inclusiveUsMayOverlap.length!==0):(!boundedInt(union,span)||union===0||w.role===null||w.peakDisjointIntervals===0||w.peakDisjointIntervals>n))||max!==null&&(!boundedInt(max,union)||max===0))stop('INCONSISTENT_EVIDENCE')
+ const seen=new Set(),cost=w.inclusiveUsMayOverlap.map(c=>{if(!exactKeys(c,['kind','us'])||!timelineKinds.has(c.kind)||seen.has(c.kind)||!boundedInt(c.us,span*n)||c.us===0)stop('INVALID_EVIDENCE');seen.add(c.kind);return {...c}})
+ if((max===null)===seen.has('RunTask'))stop('INCONSISTENT_EVIDENCE')
+ return deepFreeze({status:v.status,window:{...q,role:w.role,matchedSpans:n,observedInstrumentedWallUnionUs:union,largestClippedRunTaskUs:max,inclusiveUsMayOverlap:cost,peakDisjointIntervals:w.peakDisjointIntervals},workbench:{...p}})
+}
+function traceChild(exe,trace,budget){
+ const env={...process.env};delete env.TRACEGLINT_SESSION
+ const child=spawn(exe,['trace-workbench',trace,'--memory-mib',String(budget)],{env,windowsHide:true,stdio:['pipe','pipe','ignore']})
+ let buf=Buffer.alloc(0),ready=[],waiting=null,failure=null,exited=false
+ let ended
+ const exit=new Promise(resolve=>{ended=resolve})
+ const reject=code=>{
+  if(!failure)failure=new EvidenceError(code)
+  if(waiting){const w=waiting;waiting=null;clearTimeout(w.timer);w.reject(failure)}
+  if(!exited)child.kill()
+ }
+ function deliver(v){if(waiting){const w=waiting;waiting=null;clearTimeout(w.timer);w.resolve(v)}else{ready.push(v);if(ready.length>2)reject('INVALID_EVIDENCE')}}
+ child.stdout.on('data',chunk=>{
+  if(failure)return
+  let offset=0
+  while(offset<chunk.length){
+   const end=chunk.indexOf(10,offset),part=chunk.subarray(offset,end<0?chunk.length:end)
+   if(buf.length+part.length>=8192){reject('INVALID_EVIDENCE');return}
+   buf=Buffer.concat([buf,part])
+   if(end<0)break
+   try{const text=new TextDecoder('utf-8',{fatal:true}).decode(buf);const v=JSON.parse(text);buf=Buffer.alloc(0);deliver(v);if(failure)return}
+   catch{reject('INVALID_EVIDENCE');return}
+   offset=end+1
+  }
+ })
+ child.once('error',()=>reject('ARTIFACT_SESSION_IO'))
+ child.stdin.on('error',()=>reject('ARTIFACT_SESSION_IO'))
+ child.once('close',(code,signal)=>{exited=true;ended({code,signal});if(buf.length||waiting&&ready.length===0)reject('ARTIFACT_SESSION_IO')})
+ const take=(ms)=>{
+  if(failure)return Promise.reject(failure)
+  if(ready.length)return Promise.resolve(ready.shift())
+  if(exited)return Promise.reject(new EvidenceError('ARTIFACT_SESSION_IO'))
+  return new Promise((resolve,rejectFrame)=>{waiting={resolve,reject:rejectFrame,timer:setTimeout(()=>reject('TIMEOUT'),ms)}})
+ }
+ async function finish(){let timer;try{return await Promise.race([exit,new Promise((_,rejectExit)=>timer=setTimeout(()=>{reject('TIMEOUT');rejectExit(new EvidenceError('TIMEOUT'))},10000))])}finally{clearTimeout(timer)}}
+ const next=async(ms)=>{const v=await take(ms);if(v?.error)stop(timelineErrors.has(v.error.code)?v.error.code:'CLI_ERROR');return v}
+ return {next,send:q=>child.stdin.write(JSON.stringify(q)+'\n'),end:()=>{if(!exited)child.stdin.end()},finish,abort:()=>{if(!exited)child.kill()}}
+}
+export async function openTimelineWorkbench(options){
+ if(!obj(options)||Object.keys(options).some(k=>!['executable','sha256','trace','memoryMiB','maxQueries'].includes(k))||!localPath(options.trace))stop('INVALID_CONFIG')
+ const budget=options.memoryMiB??32,maxQueries=options.maxQueries??64
+ if(!boundedInt(budget,128)||budget<16||!boundedInt(maxQueries,64)||maxQueries<1)stop('INVALID_CONFIG')
+ const exe=await verifyExe(options.executable,options.sha256)
+ let trace
+ try{const st=await lstat(options.trace);if(!st.isFile()||st.size===0||st.size>512*1048576)stop('ARTIFACT_LIMIT');trace=await realpath(options.trace);if(!localPath(trace))stop('INVALID_CONFIG')}
+ catch(e){if(e instanceof EvidenceError)throw e;stop('ARTIFACT_IO')}
+ const pipe=traceChild(exe,trace,budget)
+ let summary
+ try{summary=timelineReady(await pipe.next(120000),budget,maxQueries)}catch(e){pipe.abort();await pipe.finish().catch(()=>{});throw e}
+ let count=0,busy=false,closed=null,failed=false,partial=summary.status==='partial'
+ const active=()=>{if(failed||closed)stop('TIMELINE_CLOSED');if(busy)stop('CONTROL_BUSY')}
+ return frozen({
+  summary,
+  query:async q=>{
+   active();if(count>=maxQueries)stop('TIMELINE_QUERY_LIMIT');const checked=windowGrant(q);busy=true
+   try{pipe.send(checked);const r=timelineWindow(await pipe.next(10000),summary,checked,count+1);count++;partial||=r.status==='partial';return r}
+   catch(e){failed=true;pipe.abort();await pipe.finish().catch(()=>{});throw e}
+   finally{busy=false}
+  },
+  close:async()=>{
+   if(closed)return closed
+   if(failed)stop('TIMELINE_CLOSED')
+   active();busy=true
+   try{if(count!==64)pipe.end();const r=await pipe.next(10000),exit=await pipe.finish()
+    if(r?.schema!=='traceglint.timeline-workbench.v1'||r.state!=='closed'||r.queries!==count||r.reason!==(count===64?'query-limit':'eof')||r.status!==(partial?'partial':'ok')||exit.signal!==null||exit.code!==(partial?5:0))stop('INVALID_EVIDENCE')
+    closed=frozen({status:r.status,queries:count,reason:r.reason});return closed
+   }catch(e){failed=true;pipe.abort();await pipe.finish().catch(()=>{});throw e}
+   finally{busy=false}
   }
  })
 }

@@ -32,3 +32,14 @@ export async function investigationExample(opts:InvestigationOptions){
  }finally{await investigation.close()}
 }
 export const projected=parseSealedSummary
+
+export async function timelineExample(opts:Parameters<typeof import('traceglint-evidence-sdk').openTimelineWorkbench>[0]){
+ const {openTimelineWorkbench}=await import('traceglint-evidence-sdk')
+ const timeline=await openTimelineWorkbench(opts)
+ try{
+  const thread=timeline.summary.threads[0]
+  if(thread){const result=await timeline.query({pid:thread.pid,tid:thread.tid,fromUs:0,toUs:1000});const observed:number|null=result.window.observedInstrumentedWallUnionUs;void observed}
+  // @ts-expect-error Only the host can choose the artifact once, at opening.
+  if(false)await timeline.query({pid:1,tid:1,fromUs:0,toUs:1000,path:'private.trace.json'})
+ }finally{await timeline.close()}
+}

@@ -19,3 +19,34 @@ The heap census makes two passes over a single handle, allowing up to 8M nodes a
 Both readers deliberately bound individual strings (256 KiB), nested JSON records (512 KiB) and nesting depth (96); not every file below 512 MiB is admissible. Read large generated data with fresh CLI processes. These operations do not increase passive daemon retention; import process peak and browser/daemon resident memory are distinct.
 
 Reproduce corpus and checks from the repository root with `node lab/m7-scale.ts` on Windows after building the native release. It generates 100/500 **decimal** MB of actual event/table records, records byte counts/digests, measures native child OS memory, verifies including trace windows at both ends, and removes the generated inputs. The scale datasets are synthetic, not captured application data; Chrome traces/snapshots and a real Playwright/TodoMVC workload are separate checks.
+
+## Reuse one validated timeline for several questions
+
+The current development source includes a separate foreground `trace-workbench` mode, useful when discovering a busy interval and then narrowing it several times. Unlike `trace-slice`, which rereads the complete file each time, it validates the input once and keeps a compact 16-byte projection of each positive instrumented span. Its original-order 256-span block boundaries permit skipping time ranges without reordering event completion or changing the window union/cost semantics. It does **not** retain raw event JSON, arbitrary names/args, CPU stack data or heap contents. No on-disk index, network listener, browser attachment or persistent daemon is created.
+
+The operator selects one explicit file and an index payload budget of 16–128 MiB. The initial JSON line describes the opened immutable snapshot, available thread catalog/opt-in markers (bounded first 24/32), source losses and charged index memory. The owner can then write up to 64 newline-terminated JSON objects (at most 1024 bytes including LF), each with exactly `pid,tid,fromUs,toUs`. Each window is at most 120,000,000 microseconds. Each response is the same `trace-slice` JSON plus sequence and candidate-block/span statistics. EOF or the native 64-query limit returns a final closed receipt and releases all memory. Invalid frame, budget excess or invalid artifact fails closed; there is no fallback to a truncated index. A partial source or empty interval is still partial/unknown. Windows denies concurrent writers during initial read using the existing reader contract; after successful validation the input handle closes. Renaming/replacing the original path after opening does not change this snapshot; re-open explicitly to analyze replacement data. This is not a file-change monitor or hash-based identity across sessions.
+
+For a shell batch of two known windows in PowerShell (use actual local test file/thread/marks):
+
+```powershell
+$requests = @(
+    @{pid=7;tid=9;fromUs=0;toUs=1000},
+    @{pid=7;tid=9;fromUs=200;toUs=400}
+) | ForEach-Object { $_ | ConvertTo-Json -Compress }
+$requests | & $tg trace-workbench 'recording.trace.json' --memory-mib 32
+```
+
+For adaptive investigation from TypeScript, the existing SDK's [openTimelineWorkbench](../sdk/README.md) exposes a typed bounded capability: the host selects the file, binary SHA-256, memory and maximum queries **once**. Agent code can query only that opened snapshot and see its discovery catalog. Close the object to release its child. Ordinary read-only `trace-slice` remains preferable for a single question on a very large trace or tight memory. Index budget is charged for allocated block/record payload only; parser metadata, the existing bounded interval union (max 65,536 components), allocator/OS overhead and any SDK process are separate.
+
+### Same-file local validation (2027-01-01)
+
+Actual saved independent Chromium fixture: one workbench opening discovered the marker/thread, queried the full interval and then chose the two narrower windows from the observed result; every value matched direct `trace-slice`. Independent interval oracle and adversarial fixture covered 512 tracks, cross-block interval overlap, deliberately unordered records, high timestamps, nested begin/end, an empty window, malformed/partial input, explicit grant and oversize/duplicate/extra fields, and the 64-query limit. Replacement of the test file after opening independently confirmed the retained snapshot is not reread. Installed SDK and source CLI tests preserve partial results and confirmed the child exits.
+
+Synthetic actual event records, not whitespace padding or recorded production data:
+
+| File bytes | Three direct scans | One indexed open + three queries | Hot queries | Index payload | Native peak working set |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100,362,905 | 2,921.84 ms | 975.50 ms | 0.23–0.68 ms | 17,485,432 B | 21,856,256 B |
+| 500,394,841 | 14,250.39 ms | 4,763.51 ms | 0.26–0.72 ms | 81,448,568 B | 87,465,984 B |
+
+One trial per size, direct-first for 100 MB and indexed-first for 500 MB, OS cache and machine workload not controlled. Full opening+CLI latency includes process startup; individual hot latency is round-trip from sending each line; sampled own native process private commit at the larger trial was 86,409,216 bytes. Explicit 16 MiB index budget rejected the 500 MB dataset before becoming ready. Each of these three windows agreed exactly with streamed analysis and independent generated interval/count expectations. This deliberately trades temporary analysis memory for repeated-query time; it is not a resident-memory, universal speed, DevTools, CPU or heap benchmark. Scale test native SHA-256 `3B47372D1B470B7A77BA87C83DB908956E34F3A0EE6702BB370400F9C6C587D2`. The final native SHA-256 `285742EF430B5F48D7991290FDDBBB8C70006A8A80CBCEADDDA28032F856056E` (3,376,640 bytes) only adds catalog discovery to that native workbench implementation, and reran the short adversarial/real Chrome CLI, installed SDK and seven existing import edges, not the two large stress inputs. Reproduce short checks with `node lab/m25-timeline-workbench.ts` and opt into the synthetic scale test with environment `TRACEGLINT_M25_SCALE=1` (temporary ~500 MB file, automatically removed).

@@ -37,6 +37,7 @@ query <run> 'console.events | where level == \"error\" | count'
 query <run> 'network.requests | where method == \"PUT\" | expect status == 200'
 export <sealed-run> | compare <sealed-run> <sealed-run> (redacted aggregate JSON; no file write)\ninspect <ref> [offset] | plan <run> <JSON> | batch <run> <JSON-array>\nwatch-open <active-run> <100..15000ms> <JSON> | watch-status <watch> | watch-list | watch-cancel <watch> | await <watch> <100..15000ms>\nprogram <sealed-run> <JSON> | program-file <sealed-run> <local.JSON> (frozen let bindings, scalar refs and structured return)
 trace-scan <local.trace.json> | trace-slice <local.trace.json> <pid> <tid> <from-us> <to-us> (streaming timeline, up to 512 MiB)
+trace-workbench <local.trace.json> --memory-mib <16..128> (one validated read; up to 64 JSONL pid/tid/fromUs/toUs queries on stdin; EOF closes)
 trace-profiles <local.trace.json> | trace-cpu <local.trace.json> <pid> <tid> <profile-id> <from-us> <to-us> --symbol <name>
 heap-census <local.heapsnapshot> --class <constructor> (streamed counts and shallow bytes, not retained sizes)
 heap-class-cut <local.heapsnapshot> --class <constructor> --memory-mib <16..384> (rooted reachability with/without the whole class)
@@ -355,6 +356,12 @@ fn cli() -> Result<Value> {
             name,
         ),
         ["trace-scan", path] => traceglint::large_trace::inspect(path, None),
+        ["trace-workbench", path, "--memory-mib", budget] => traceglint::large_trace::workbench(
+            path,
+            budget.parse().map_err(|_| INPUT)?,
+            std::io::stdin().lock(),
+            std::io::stdout().lock(),
+        ),
         ["trace-slice", path, p, t, a, b] => traceglint::large_trace::inspect(
             path,
             Some((

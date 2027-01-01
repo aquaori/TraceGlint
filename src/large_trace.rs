@@ -5,7 +5,12 @@ use serde::{
     de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor},
 };
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, fmt};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    io::{BufRead, Read, Write},
+    mem::size_of,
+};
 const K: [&str; 12] = [
     "other",
     "RunTask",
@@ -38,6 +43,7 @@ struct E {
 }
 #[derive(Default)]
 struct T {
+    slot: u16,
     role: &'static str,
     stack: Vec<(u64, Option<usize>)>,
     spans: u64,
@@ -85,6 +91,117 @@ impl Window {
         Ok(())
     }
 }
+// Packed allowlisted metadata. Ticks <= 2^53 inclusive use 54 bits;
+// four category bits and nine track bits fit in the respective words.
+// Original event/closure order is preserved (including intermediate union peak).
+#[derive(Clone, Copy)]
+struct Span {
+    start_kind: u64,
+    end_slot: u64,
+}
+impl Span {
+    fn new(start: u64, end: u64, kind: usize, slot: u16) -> Self {
+        Self {
+            start_kind: (start << 4) | kind as u64,
+            end_slot: (end << 9) | slot as u64,
+        }
+    }
+    fn start(self) -> u64 {
+        self.start_kind >> 4
+    }
+    fn end(self) -> u64 {
+        self.end_slot >> 9
+    }
+    fn kind(self) -> usize {
+        (self.start_kind & 15) as usize
+    }
+    fn slot(self) -> u16 {
+        (self.end_slot & 511) as u16
+    }
+}
+const BLOCK: usize = 256;
+struct SpanBlock {
+    min: u64,
+    max: u64,
+    spans: Vec<Span>,
+}
+struct Index {
+    budget: usize,
+    charged: usize,
+    spans: u64,
+    blocks: Vec<SpanBlock>,
+}
+impl Index {
+    fn new(mib: usize) -> Result<Self> {
+        if !(16..=128).contains(&mib) {
+            return Err(INPUT);
+        }
+        let budget = mib << 20;
+        let limit = budget / (size_of::<SpanBlock>() + BLOCK * size_of::<Span>());
+        let mut blocks = Vec::new();
+        blocks.try_reserve_exact(limit).map_err(|_| LIMIT)?;
+        let charged = blocks.capacity() * size_of::<SpanBlock>();
+        if charged > budget {
+            return Err(LIMIT);
+        }
+        Ok(Self {
+            budget,
+            charged,
+            spans: 0,
+            blocks,
+        })
+    }
+    fn push(&mut self, start: u64, end: u64, kind: usize, slot: u16) -> Result<()> {
+        // Zero/reversed intervals never overlap any legal window.
+        if end <= start {
+            return Ok(());
+        }
+        if self.blocks.last().is_none_or(|b| b.spans.len() == BLOCK) {
+            if self.blocks.len() == self.blocks.capacity()
+                || self.charged + BLOCK * size_of::<Span>() > self.budget
+            {
+                return Err(LIMIT);
+            }
+            let mut spans = Vec::new();
+            spans.try_reserve_exact(BLOCK).map_err(|_| LIMIT)?;
+            let charge = spans.capacity() * size_of::<Span>();
+            if self.charged + charge > self.budget {
+                return Err(LIMIT);
+            }
+            self.charged += charge;
+            self.blocks.push(SpanBlock {
+                min: start,
+                max: end,
+                spans,
+            });
+        }
+        let block = self.blocks.last_mut().ok_or(LIMIT)?;
+        block.min = block.min.min(start);
+        block.max = block.max.max(end);
+        block.spans.push(Span::new(start, end, kind, slot));
+        self.spans += 1;
+        Ok(())
+    }
+    fn window(&self, slot: Option<u16>, w: &mut Window) -> Result<(usize, u64)> {
+        let mut blocks = 0;
+        let mut inspected = 0;
+        if let Some(slot) = slot {
+            for block in &self.blocks {
+                if block.min >= w.b || block.max <= w.a {
+                    continue;
+                }
+                blocks += 1;
+                inspected += block.spans.len() as u64;
+                for &span in &block.spans {
+                    if span.slot() == slot {
+                        w.add(span.start(), span.end(), span.kind())?;
+                    }
+                }
+            }
+        }
+        Ok((blocks, inspected))
+    }
+}
 #[derive(Default)]
 struct Scan {
     tracks: BTreeMap<(u32, u32), T>,
@@ -95,6 +212,7 @@ struct Scan {
     mark_count: u64,
     profile_rows: u64,
     w: Option<Window>,
+    index: Option<Index>,
 }
 fn tick(v: f64) -> Option<u64> {
     (v.is_finite() && (0.0..=(1u64 << 53) as f64).contains(&v)).then(|| v.round() as u64)
@@ -117,7 +235,11 @@ impl Scan {
         if self.tracks.len() >= 512 && !self.tracks.contains_key(&(pid, tid)) {
             return Err(LIMIT);
         }
-        let tr = self.tracks.entry((pid, tid)).or_default();
+        let slot = self.tracks.len() as u16;
+        let tr = self.tracks.entry((pid, tid)).or_insert_with(|| T {
+            slot,
+            ..T::default()
+        });
         if ph == "M" && name == "thread_name" {
             if let Some(s) = v.args.as_ref().and_then(|a| a.name.as_str()) {
                 tr.role = match s {
@@ -197,6 +319,9 @@ impl Scan {
         };
         if let Some((a, b, k)) = span {
             tr.spans += 1;
+            if let Some(index) = &mut self.index {
+                index.push(a, b, k, tr.slot)?;
+            }
             if let Some(w) = &mut self.w
                 && w.pid == pid
                 && w.tid == tid
@@ -253,14 +378,12 @@ impl<'de> Visitor<'de> for Root<'_> {
         Ok(())
     }
 }
-pub fn inspect(path: &str, window: Option<(u32, u32, u64, u64)>) -> Result<Value> {
-    let (mut f, bytes) = large_input::open(path)?;
-    let mut s = Scan::default();
-    if let Some((pid, tid, a, b)) = window {
+impl Window {
+    fn new(pid: u32, tid: u32, a: u64, b: u64) -> Result<Self> {
         if b <= a || b - a > 120_000_000 {
             return Err(INPUT);
         }
-        s.w = Some(Window {
+        Ok(Self {
             pid,
             tid,
             a,
@@ -272,6 +395,9 @@ pub fn inspect(path: &str, window: Option<(u32, u32, u64, u64)>) -> Result<Value
             max_components: 0,
         })
     }
+}
+fn scan(path: &str, mut s: Scan) -> Result<(Scan, u64)> {
+    let (mut f, bytes) = large_input::open(path)?;
     let mut d = serde_json::Deserializer::from_reader(large_input::reader(&mut f));
     d.deserialize_map(Root(&mut s))
         .map_err(large_input::error)?;
@@ -279,20 +405,124 @@ pub fn inspect(path: &str, window: Option<(u32, u32, u64, u64)>) -> Result<Value
     if s.usable == 0 {
         return Err(FORMAT);
     }
+    // Release the input handle. Subsequent workbench queries use only the
+    // validated in-process snapshot; the source path is never reopened.
+    Ok((s, bytes))
+}
+fn base(s: &Scan, bytes: u64) -> Value {
     let gaps = s.gaps
         + s.tracks
             .values()
             .map(|t| t.gaps + t.stack.len() as u64)
             .sum::<u64>();
-    let mut o = json!({"schema":"traceglint.streaming-timeline.v1","status":if gaps==0{"ok"}else{"partial"},"fileBytes":bytes,"recordCount":s.rows,"unusableOrUnpaired":gaps,"threadCount":s.tracks.len(),"optInMarkCount":s.mark_count,"optInMarks":s.marks,"marksTruncated":s.mark_count>32,"cpuProfileEventCount":s.profile_rows,"scope":"streamed chronology and instrumented wall spans only; CPU samples, stack/call trees and frame presentations are not analyzed in this mode"});
-    if let Some(w) = s.w {
-        o["window"] = json!({"pid":w.pid,"tid":w.tid,"fromUs":w.a,"toUs":w.b,"role":s.tracks.get(&(w.pid,w.tid)).map(|t|t.role),"matchedSpans":w.matched,"observedInstrumentedWallUnionUs":if w.matched>0{Some(w.union.iter().map(|(a,b)|b-a).sum::<u64>())}else{None},"largestClippedRunTaskUs":if w.max_piece>0{Some(w.max_piece)}else{None},"inclusiveUsMayOverlap":K.iter().zip(w.cost).filter(|(_,n)|*n>0).map(|(k,v)|json!({"kind":k,"us":v})).collect::<Vec<_>>(),"peakDisjointIntervals":w.max_components});
-        if w.matched == 0 {
-            o["status"] = json!("partial")
-        }
+    json!({"schema":"traceglint.streaming-timeline.v1","status":if gaps==0{"ok"}else{"partial"},"fileBytes":bytes,"recordCount":s.rows,"unusableOrUnpaired":gaps,"threadCount":s.tracks.len(),"optInMarkCount":s.mark_count,"optInMarks":s.marks,"marksTruncated":s.mark_count>32,"cpuProfileEventCount":s.profile_rows,"scope":"streamed chronology and instrumented wall spans only; CPU samples, stack/call trees and frame presentations are not analyzed in this mode"})
+}
+fn window_result(s: &Scan, w: &Window, o: &mut Value) {
+    o["window"] = json!({"pid":w.pid,"tid":w.tid,"fromUs":w.a,"toUs":w.b,"role":s.tracks.get(&(w.pid,w.tid)).map(|t|t.role),"matchedSpans":w.matched,"observedInstrumentedWallUnionUs":if w.matched>0{Some(w.union.iter().map(|(a,b)|b-a).sum::<u64>())}else{None},"largestClippedRunTaskUs":if w.max_piece>0{Some(w.max_piece)}else{None},"inclusiveUsMayOverlap":K.iter().zip(w.cost).filter(|(_,n)|*n>0).map(|(k,v)|json!({"kind":k,"us":v})).collect::<Vec<_>>(),"peakDisjointIntervals":w.max_components});
+    if w.matched == 0 {
+        o["status"] = json!("partial")
+    }
+}
+fn threads(s: &Scan, o: &mut Value) {
+    o["threads"]=json!(s.tracks.iter().take(24).map(|((p,i),t)|json!({"pid":p,"tid":i,"role":t.role,"instrumentedSpans":t.spans,"optInMarks":t.marks})).collect::<Vec<_>>());
+    o["threadsTruncated"] = json!(s.tracks.len() > 24);
+}
+pub fn inspect(path: &str, window: Option<(u32, u32, u64, u64)>) -> Result<Value> {
+    let w = window
+        .map(|(pid, tid, a, b)| Window::new(pid, tid, a, b))
+        .transpose()?;
+    let (s, bytes) = scan(
+        path,
+        Scan {
+            w,
+            ..Scan::default()
+        },
+    )?;
+    let mut o = base(&s, bytes);
+    if let Some(w) = &s.w {
+        window_result(&s, w, &mut o)
     } else {
-        o["threads"]=json!(s.tracks.iter().take(24).map(|((p,i),t)|json!({"pid":p,"tid":i,"role":t.role,"instrumentedSpans":t.spans,"optInMarks":t.marks})).collect::<Vec<_>>());
-        o["threadsTruncated"] = json!(s.tracks.len() > 24)
+        threads(&s, &mut o)
     }
     Ok(o)
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct WindowQuery {
+    pid: u32,
+    tid: u32,
+    from_us: u64,
+    to_us: u64,
+}
+const SESSION_IO: crate::Error = crate::Error(
+    "ARTIFACT_SESSION_IO",
+    "Use one local stdin/stdout session. Start a new session after an invalid or interrupted request.",
+);
+const SESSION_LINE: u64 = 1024;
+const SESSION_QUERIES: usize = 64;
+fn write_frame(out: &mut impl Write, v: &Value) -> Result<()> {
+    let text = v.to_string();
+    if text.len() >= 8192 {
+        return Err(LIMIT);
+    }
+    writeln!(out, "{text}")
+        .and_then(|_| out.flush())
+        .map_err(|_| SESSION_IO)
+}
+// Foreground, input/output only. Query messages have no path, browser,
+// evaluator or capture authority. EOF or the query limit drops all memory.
+pub fn workbench(
+    path: &str,
+    mib: usize,
+    mut input: impl BufRead,
+    mut output: impl Write,
+) -> Result<Value> {
+    let index = Index::new(mib)?;
+    let (s, bytes) = scan(
+        path,
+        Scan {
+            index: Some(index),
+            ..Scan::default()
+        },
+    )?;
+    let index = s.index.as_ref().ok_or(LIMIT)?;
+    let mut opened = base(&s, bytes);
+    threads(&s, &mut opened);
+    opened["schema"] = json!("traceglint.timeline-workbench.v1");
+    opened["state"] = json!("ready");
+    opened["index"] = json!({"sourceReads":1,"spans":index.spans,"blocks":index.blocks.len(),"payloadBytes":index.charged,"budgetBytes":index.budget,"maxQueries":SESSION_QUERIES,"immutableSnapshot":true,"blockOrder":"original"});
+    write_frame(&mut output, &opened)?;
+    let mut served = 0;
+    let mut partial = opened["status"] == "partial";
+    let mut closed = "eof";
+    for seq in 1..=SESSION_QUERIES {
+        let mut line = Vec::new();
+        let n = input
+            .by_ref()
+            .take(SESSION_LINE + 1)
+            .read_until(b'\n', &mut line)
+            .map_err(|_| SESSION_IO)?;
+        if n == 0 {
+            break;
+        }
+        if n as u64 > SESSION_LINE || line.last() != Some(&b'\n') {
+            return Err(INPUT);
+        }
+        let q: WindowQuery = serde_json::from_slice(&line).map_err(|_| INPUT)?;
+        let mut w = Window::new(q.pid, q.tid, q.from_us, q.to_us)?;
+        let (blocks, inspected) =
+            index.window(s.tracks.get(&(q.pid, q.tid)).map(|t| t.slot), &mut w)?;
+        let mut o = base(&s, bytes);
+        window_result(&s, &w, &mut o);
+        o["workbench"] = json!({"sequence":seq,"sourceReads":1,"candidateBlocks":blocks,"candidateSpans":inspected});
+        partial |= o["status"] == "partial";
+        write_frame(&mut output, &o)?;
+        served = seq;
+        if seq == SESSION_QUERIES {
+            closed = "query-limit"
+        }
+    }
+    Ok(
+        json!({"schema":"traceglint.timeline-workbench.v1","state":"closed","status":if partial{"partial"}else{"ok"},"queries":served,"reason":closed}),
+    )
 }
