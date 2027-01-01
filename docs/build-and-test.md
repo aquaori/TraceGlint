@@ -124,3 +124,19 @@ connection/read/request counts and fixed navigation error categories are
 disclosed when this fixture fails; no raw request, URL or browser output.
 The sandbox, I/O and readiness timeouts and cleanup/app gates remain. The
 macOS live cause is not established and this change does not qualify macOS.
+
+Latest verified development-source run on 87f19b6 (2027-01-01 UTC):
+[native/offline 53176425649](https://github.com/aquaori/TraceGlint/actions/runs/53176425649)
+passed Windows x64, Ubuntu x64 and macOS ARM64.
+[Live 53176425551](https://github.com/aquaori/TraceGlint/actions/runs/53176425551)
+passed Ubuntu x64, including the actual disposable 409/204 app/reload
+independent oracle, startup refusal and abrupt owner death cleanup.
+macOS ARM64 was **not** qualified: explicit CDP navigation timed out,
+three accepted synthetic fixture connections each encountered the bounded
+read timeout without receiving any bytes, zero document loads, no EOF,
+malformed or unexpected complete HTTP command. The native regression
+using a deliberately delayed actual loopback request passed on macOS.
+These observations narrow but do not establish the browser/runner cause;
+no proxy or sandbox weakening, timeout extension, false check or further
+blind retry was applied. The separate hosted live job is correctly red
+on macOS. This does not change the released Windows-only alpha-2 assets.

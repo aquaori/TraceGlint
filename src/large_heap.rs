@@ -1,16 +1,18 @@
 //! Two passes over the same local file: identify constructor-string indexes and schema;
 //! then stream the numeric tables. Keep compact node IDs for duplicate detection, not the edges.
+//! Discovery makes one additional bounded pass over the same held file to resolve eligible labels.
 use crate::{INPUT, Result, artifacts::LIMIT, large_input, trace::FORMAT};
 use serde::{
     Deserializer,
     de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor},
 };
 use serde_json::{Value, json};
-use std::fmt;
+use std::{collections::BTreeMap, fmt, fs::File, time::SystemTime};
 const N: usize = 8_000_000;
 const E: usize = 40_000_000;
+const CLASS_INDEX_LIMIT: usize = 4096;
 struct Names<'a> {
-    selected: &'a str,
+    selected: Option<&'a str>,
     indices: Vec<u64>,
     count: u64,
     conditional: Vec<u8>,
@@ -30,7 +32,7 @@ impl<'de> Visitor<'de> for Table<'_, '_> {
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> std::result::Result<(), A::Error> {
         while let Some(v) = a.next_element::<String>()? {
-            if v == self.0.selected {
+            if self.0.selected.is_some_and(|selected| v == selected) {
                 if self.0.indices.len() >= 64 {
                     return Err(de::Error::custom("ARTIFACT_LIMIT"));
                 }
@@ -166,6 +168,18 @@ fn schema(h: &Value, bytes: u64) -> Result<Schema> {
         ek,
     })
 }
+#[derive(Clone, Copy, Default)]
+struct ClassCount {
+    objects: u64,
+    shallow: u64,
+}
+impl ClassCount {
+    fn merge(&mut self, other: Self) -> Result<()> {
+        self.objects = self.objects.checked_add(other.objects).ok_or(LIMIT)?;
+        self.shallow = self.shallow.checked_add(other.shallow).ok_or(LIMIT)?;
+        Ok(())
+    }
+}
 struct Totals {
     graph: Option<crate::heap_group::Graph>,
     ids: Vec<u64>,
@@ -174,6 +188,7 @@ struct Totals {
     all_self: u64,
     count: u64,
     bytes: u64,
+    classes: Option<BTreeMap<u64, ClassCount>>,
 }
 struct Numbers<'a, 'b> {
     s: &'a Schema,
@@ -222,9 +237,25 @@ impl<'de> Visitor<'de> for Numbers<'_, '_> {
                 self.t.ids.push(row[s.id]);
                 self.t.outgoing = self.t.outgoing.checked_add(row[s.count]).ok_or_else(bad)?;
                 self.t.all_self = self.t.all_self.checked_add(row[s.size]).ok_or_else(bad)?;
-                if row[s.ty] == s.object && self.n.indices.contains(&row[s.name]) {
+                if is_selected {
                     self.t.count += 1;
                     self.t.bytes = self.t.bytes.checked_add(row[s.size]).ok_or_else(bad)?
+                }
+                if row[s.ty] == s.object
+                    && let Some(classes) = self.t.classes.as_mut()
+                {
+                    let name = row[s.name];
+                    if !classes.contains_key(&name) && classes.len() == CLASS_INDEX_LIMIT {
+                        return Err(de::Error::custom("ARTIFACT_LIMIT"));
+                    }
+                    classes
+                        .entry(name)
+                        .or_default()
+                        .merge(ClassCount {
+                            objects: 1,
+                            shallow: row[s.size],
+                        })
+                        .map_err(|e| de::Error::custom(e.0))?;
                 }
             } else {
                 let k = usize::try_from(row[s.et])
@@ -304,6 +335,38 @@ fn analyze(path: &str, selected: &str, budget: Option<u32>) -> Result<Value> {
     {
         return Err(INPUT);
     }
+    let checked = load_checked(path, Some(selected), budget, false)?;
+    let mut t = checked.totals;
+    let s = checked.schema;
+    let bytes = checked.bytes;
+    if let Some(mut graph) = t.graph.take() {
+        drop(t.ids);
+        let g = graph.result()?;
+        return Ok(
+            json!({"schema":"traceglint.heap-class-cut.v1","status":"ok","fileBytes":bytes,"nodes":s.nn,"edges":s.ne,"class":selected,"objectCount":t.count,"shallowBytes":t.bytes,"projection":g}),
+        );
+    }
+    Ok(
+        json!({"schema":"traceglint.streaming-heap-census.v1","status":"ok","fileBytes":bytes,"nodes":s.nn,"edges":s.ne,"allSelfBytes":t.all_self,"selected":{"constructor":selected,"objectCount":t.count,"shallowBytes":t.bytes},"retainedBytes":null,"passes":2,"compactIdBytes":s.nn*8,"scope":"object-typed exact constructor label; validated flat widths, string/type/edge indexes, unique IDs, edge counts. Shallow size is not retained size or leak evidence; this streaming mode does not construct dominators."}),
+    )
+}
+
+// Shared input checks. Preserve exact numeric/schema validation in every
+// supported analysis; do not create a second, weaker heap parser.
+struct Checked {
+    file: File,
+    bytes: u64,
+    modified: SystemTime,
+    schema: Schema,
+    string_count: u64,
+    totals: Totals,
+}
+fn load_checked(
+    path: &str,
+    selected: Option<&str>,
+    budget: Option<u32>,
+    aggregate: bool,
+) -> Result<Checked> {
     let (mut f, bytes) = large_input::open(path)?;
     let before = f
         .metadata()
@@ -340,6 +403,7 @@ fn analyze(path: &str, selected: &str, budget: Option<u32>) -> Result<Value> {
         all_self: 0,
         count: 0,
         bytes: 0,
+        classes: aggregate.then(BTreeMap::new),
     };
     {
         let mut d = serde_json::Deserializer::from_reader(large_input::heap_reader(&mut f));
@@ -358,14 +422,279 @@ fn analyze(path: &str, selected: &str, budget: Option<u32>) -> Result<Value> {
     {
         return Err(FORMAT);
     }
-    if let Some(mut graph) = t.graph.take() {
-        drop(t.ids);
-        let g = graph.result()?;
-        return Ok(
-            json!({"schema":"traceglint.heap-class-cut.v1","status":"ok","fileBytes":bytes,"nodes":s.nn,"edges":s.ne,"class":selected,"objectCount":t.count,"shallowBytes":t.bytes,"projection":g}),
-        );
+    Ok(Checked {
+        file: f,
+        bytes,
+        modified: before,
+        schema: s,
+        string_count: n.count,
+        totals: t,
+    })
+}
+
+#[derive(Default)]
+struct ClassLabels {
+    by_name: BTreeMap<String, ClassCount>,
+    withheld: ClassCount,
+    withheld_indexes: usize,
+}
+fn eligible_label(s: &str) -> bool {
+    if s.is_empty()
+        || s.len() > 64
+        || !(s.as_bytes()[0].is_ascii_alphabetic() || b"_$".contains(&s.as_bytes()[0]))
+        || !s
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_$".contains(&b))
+        || crate::projection::sensitive(s)
+    {
+        return false;
     }
-    Ok(
-        json!({"schema":"traceglint.streaming-heap-census.v1","status":"ok","fileBytes":bytes,"nodes":s.nn,"edges":s.ne,"allSelfBytes":t.all_self,"selected":{"constructor":selected,"objectCount":t.count,"shallowBytes":t.bytes},"retainedBytes":null,"passes":2,"compactIdBytes":s.nn*8,"scope":"object-typed exact constructor label; validated flat widths, string/type/edge indexes, unique IDs, edge counts. Shallow size is not retained size or leak evidence; this streaming mode does not construct dominators."}),
-    )
+    let lower = s.to_ascii_lowercase();
+    ![
+        "secret",
+        "token",
+        "credential",
+        "cookie",
+        "auth",
+        "session",
+        "password",
+        "privatekey",
+        "privkey",
+        "keymaterial",
+        "apikey",
+        "api_key",
+        "email",
+        "phone",
+        "address",
+    ]
+    .iter()
+    .any(|k| lower.contains(k))
+}
+struct ResolveNames<'a> {
+    indexes: &'a mut BTreeMap<u64, ClassCount>,
+    labels: &'a mut ClassLabels,
+    expected: u64,
+}
+impl<'de> DeserializeSeed<'de> for ResolveNames<'_> {
+    type Value = ();
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> std::result::Result<(), D::Error> {
+        d.deserialize_seq(self)
+    }
+}
+impl<'de> Visitor<'de> for ResolveNames<'_> {
+    type Value = ();
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("validated V8 name table")
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> std::result::Result<(), A::Error> {
+        let mut index = 0;
+        while let Some(v) = a.next_element::<String>()? {
+            if index >= self.expected {
+                return Err(de::Error::custom("string table changed"));
+            }
+            if let Some(count) = self.indexes.remove(&index) {
+                let target = if eligible_label(&v) {
+                    self.labels.by_name.entry(v).or_default()
+                } else {
+                    self.labels.withheld_indexes += 1;
+                    &mut self.labels.withheld
+                };
+                target.merge(count).map_err(|e| de::Error::custom(e.0))?;
+            }
+            index += 1;
+        }
+        if index != self.expected || !self.indexes.is_empty() {
+            return Err(de::Error::custom("string table changed"));
+        }
+        Ok(())
+    }
+}
+struct ResolveHeader<'a>(ResolveNames<'a>);
+impl<'de> Visitor<'de> for ResolveHeader<'_> {
+    type Value = ();
+    fn expecting(&self, f: &mut fmt::Formatter) -> std::fmt::Result {
+        f.write_str("V8 snapshot")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> std::result::Result<(), A::Error> {
+        let mut mask = 0;
+        while let Some(k) = a.next_key::<String>()? {
+            let bit = bit(&k);
+            if mask & bit != 0 {
+                return Err(de::Error::custom("duplicate heap key"));
+            }
+            mask |= bit;
+            if bit == 8 {
+                a.next_value_seed(ResolveNames {
+                    indexes: self.0.indexes,
+                    labels: self.0.labels,
+                    expected: self.0.expected,
+                })?;
+            } else {
+                a.next_value::<IgnoredAny>()?;
+            }
+        }
+        if mask != 15 {
+            return Err(de::Error::custom("missing heap key"));
+        }
+        Ok(())
+    }
+}
+struct Classes {
+    labels: ClassLabels,
+    total: ClassCount,
+    file_bytes: u64,
+    nodes: usize,
+    edges: usize,
+}
+fn class_labels(path: &str) -> Result<Classes> {
+    let mut checked = load_checked(path, None, None, true)?;
+    let mut indexes = checked.totals.classes.take().ok_or(FORMAT)?;
+    let mut total = ClassCount::default();
+    for count in indexes.values() {
+        total.merge(*count)?;
+    }
+    // The compact report is JSON consumed by JavaScript as well as Rust.
+    // Never emit a maliciously large size that loses integer precision.
+    if total.shallow > 9_007_199_254_740_991 {
+        return Err(LIMIT);
+    }
+    // Compact ID checks have completed; release the large ID vector before
+    // the final name pass. Only object-used names, not the entire string table,
+    // can enter the bounded map. No property/value/edge strings are returned.
+    drop(checked.totals);
+    let mut labels = ClassLabels::default();
+    large_input::rewind(&mut checked.file)?;
+    {
+        let mut d =
+            serde_json::Deserializer::from_reader(large_input::heap_reader(&mut checked.file));
+        d.deserialize_map(ResolveHeader(ResolveNames {
+            indexes: &mut indexes,
+            labels: &mut labels,
+            expected: checked.string_count,
+        }))
+        .map_err(large_input::error)?;
+        d.end().map_err(large_input::error)?;
+    }
+    let after = checked.file.metadata().map_err(|_| FORMAT)?;
+    if after.len() != checked.bytes || after.modified().map_err(|_| FORMAT)? != checked.modified {
+        return Err(FORMAT);
+    }
+    Ok(Classes {
+        labels,
+        total,
+        file_bytes: checked.bytes,
+        nodes: checked.schema.nn,
+        edges: checked.schema.ne,
+    })
+}
+impl Classes {
+    fn metadata(&self) -> Value {
+        json!({
+            "fileBytes": self.file_bytes,
+            "nodes": self.nodes,
+            "edges": self.edges,
+            "objectCount": self.total.objects,
+            "objectShallowBytes": self.total.shallow,
+            "eligibleClassLabels": self.labels.by_name.len(),
+            "withheldNameIndexes": self.labels.withheld_indexes,
+            "withheldObjectCount": self.labels.withheld.objects,
+            "withheldShallowBytes": self.labels.withheld.shallow
+        })
+    }
+}
+struct GrowthRow<'a> {
+    name: &'a str,
+    before: ClassCount,
+    after: ClassCount,
+    object_delta: i64,
+    shallow_delta: i64,
+}
+impl GrowthRow<'_> {
+    fn row(&self, names: bool) -> Value {
+        json!({
+            "constructor": if names {Some(self.name)} else {None},
+            "beforeObjects": self.before.objects,
+            "afterObjects": self.after.objects,
+            "objectDelta": self.object_delta,
+            "beforeShallowBytes":self.before.shallow,
+            "afterShallowBytes":self.after.shallow,
+            "shallowDeltaBytes":self.shallow_delta
+        })
+    }
+}
+fn delta(a: u64, b: u64) -> Result<i64> {
+    i64::try_from(i128::from(b) - i128::from(a)).map_err(|_| LIMIT)
+}
+fn growth_rows<'a>(before: &'a Classes, after: &'a Classes) -> Result<Vec<GrowthRow<'a>>> {
+    let mut rows = BTreeMap::<&str, (ClassCount, ClassCount)>::new();
+    for (name, count) in &before.labels.by_name {
+        rows.entry(name).or_default().0 = *count;
+    }
+    for (name, count) in &after.labels.by_name {
+        rows.entry(name).or_default().1 = *count;
+    }
+    rows.into_iter()
+        .map(|(name, (before, after))| {
+            Ok(GrowthRow {
+                name,
+                before,
+                after,
+                object_delta: delta(before.objects, after.objects)?,
+                shallow_delta: delta(before.shallow, after.shallow)?,
+            })
+        })
+        .collect()
+}
+pub fn growth(older: &str, newer: &str, names: bool, limit: usize) -> Result<Value> {
+    if !(1..=10).contains(&limit) {
+        return Err(INPUT);
+    }
+    let before = class_labels(older)?;
+    let after = class_labels(newer)?;
+    let mut rows = growth_rows(&before, &after)?;
+    let by_count = rows.iter().filter(|r| r.object_delta > 0).count();
+    let by_bytes = rows.iter().filter(|r| r.shallow_delta > 0).count();
+    let shrinking = rows.iter().filter(|r| r.object_delta < 0).count();
+    rows.sort_by(|a, b| {
+        b.object_delta
+            .cmp(&a.object_delta)
+            .then(b.shallow_delta.cmp(&a.shallow_delta))
+            .then(a.name.cmp(b.name))
+    });
+    let count_top: Vec<_> = rows
+        .iter()
+        .filter(|r| r.object_delta > 0)
+        .take(limit)
+        .map(|r| r.row(names))
+        .collect();
+    rows.sort_by(|a, b| {
+        b.shallow_delta
+            .cmp(&a.shallow_delta)
+            .then(b.object_delta.cmp(&a.object_delta))
+            .then(a.name.cmp(b.name))
+    });
+    let bytes_top: Vec<_> = rows
+        .iter()
+        .filter(|r| r.shallow_delta > 0)
+        .take(limit)
+        .map(|r| r.row(names))
+        .collect();
+    let withheld = before.labels.withheld.objects != 0 || after.labels.withheld.objects != 0;
+    Ok(json!({
+        "schema":"traceglint.heap-growth.v1",
+        "status":if withheld{"partial"}else{"ok"},
+        "verdict":"unknown",
+        "nameDisclosureRequested":names,
+        "before":before.metadata(),"after":after.metadata(),
+        "objectDelta":delta(before.total.objects,after.total.objects)?,
+        "objectShallowDeltaBytes":delta(before.total.shallow,after.total.shallow)?,
+        "eligibleClassLabels":rows.len(),
+        "growingByCount":by_count,"growingByShallowBytes":by_bytes,
+        "shrinkingByCount":shrinking,
+        "topByCount":count_top,"topByShallowBytes":bytes_top,
+        "countListTruncated":by_count>limit,"shallowListTruncated":by_bytes>limit,
+        "rowLimit":limit,"passesPerFile":3,"maxClassNameIndexesPerFile":CLASS_INDEX_LIMIT,
+        "retainedBytes":null,
+        "scope":"Caller-ordered local snapshots; object-typed V8 name labels and shallow bytes only. Withheld names are not matched across snapshots; growing labels are not evidence of a leak. Verify retaining paths, matched GC/workload/teardown and independent app state."
+    }))
 }

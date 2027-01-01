@@ -48,6 +48,7 @@ trace-workbench <local.trace.json> --memory-mib <16..128> (one validated read; u
 trace-focus <local.trace.json> [--mark label] [--hotspots] (auto renderer task/window and unique recorded profile; no names without explicit opt-in)
 trace-profiles <local.trace.json> | trace-cpu <local.trace.json> <pid> <tid> <profile-id> <from-us> <to-us> --symbol <name> | --hotspots (opt-in bounded function-name projection)
 heap-census <local.heapsnapshot> --class <constructor> (streamed counts and shallow bytes, not retained sizes)
+heap-growth <older.heapsnapshot> <newer.heapsnapshot> [--names] [--limit 1..10] (bounded candidate labels; growth is not a leak)
 heap-class-cut <local.heapsnapshot> --class <constructor> --memory-mib <16..384> (rooted reachability with/without the whole class)
 trace-store-stdin <new.trace.json> --local-raw (framed owner capture; never attach)
 heap-store-stdin <new.heapsnapshot> --local-raw --max-mib <1..32> (framed verified owner capture; no browser access)
@@ -430,8 +431,8 @@ fn topic_help(topic: &str) -> Result<Value> {
         "trace-workbench" => {
             "traceglint trace-workbench FILE --memory-mib 64 (16..128 MiB budget; indexed instrumented timeline, not CPU samples)\nRead initial JSON summary, then send at most 64 lines of JSON with pid, tid, fromUs and toUs selected from actual tracks, for example {\"pid\":123,\"tid\":456,\"fromUs\":1000,\"toUs\":4000}. EOS/EOF closes. Do not guess process/thread identity. Use trace-cpu for CPU samples."
         }
-        "memory" | "heap-compare" => {
-            "Existing authorized heaps: traceglint heap-census FILE --class NAME; heap-inspect FILE --class NAME; heap-compare --class NAME OLDER NEWER; heap-class-cut FILE --class NAME --memory-mib 64. Compare matched workload/teardown; growth alone is not a leak. Explicit local raw consent and owned test page required before a snapshot; GC selection and pauses matter."
+        "memory" | "heap-compare" | "heap-growth" => {
+            "Discover candidates: traceglint heap-growth OLDER NEWER --names [--limit 1..10]. Without --names, top object-class rows are anonymous. Then heap-census FILE --class NAME; heap-inspect FILE --class NAME; heap-compare --class NAME OLDER NEWER; heap-class-cut FILE --class NAME --memory-mib 64. Growth is not leak proof. Use authorized raw files, matched GC/teardown, retaining paths and independent app evidence."
         }
         "debugging" | "hit-test" | "accessibility" | "storage" => {
             "Read-only exact bound page: traceglint hit-test SELECTOR [--suspect SELECTOR]; accessibility SELECTOR; storage-snapshot local KEY. Explicitly authorized fresh own lease for control, actual-value projection and scoped source-map/debug-arm. No arbitrary eval, personal browser, or debugger ownership takeover. Run capabilities for detailed scope."
@@ -624,6 +625,21 @@ fn cli() -> Result<Value> {
             )
         }
         ["heap-census", path, "--class", name] => traceglint::large_heap::census(path, name),
+        ["heap-growth", older, newer] => traceglint::large_heap::growth(older, newer, false, 8),
+        ["heap-growth", older, newer, "--names"] => {
+            traceglint::large_heap::growth(older, newer, true, 8)
+        }
+        ["heap-growth", older, newer, "--limit", n] => {
+            traceglint::large_heap::growth(older, newer, false, n.parse().map_err(|_| INPUT)?)
+        }
+        ["heap-growth", older, newer, "--names", "--limit", n]
+        | ["heap-growth", older, newer, "--limit", n, "--names"] => {
+            traceglint::large_heap::growth(older, newer, true, n.parse().map_err(|_| INPUT)?)
+        }
+        ["heap-growth", ..] => Err(Error(
+            "INPUT_ERROR",
+            "Use heap-growth OLDER NEWER [--names] [--limit 1..10]; names are explicit local label projection, never default.",
+        )),
         ["trace-index", path] => traceglint::trace::index(path),
         ["trace-window", path, pid, tid, lo, hi]
         | ["trace-window", path, pid, tid, lo, hi, "--symbol", _] => traceglint::trace::window(

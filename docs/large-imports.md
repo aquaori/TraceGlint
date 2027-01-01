@@ -53,3 +53,62 @@ Synthetic actual event records, not whitespace padding or recorded production da
 | 500,394,841 | 14,250.39 ms | 4,763.51 ms | 0.26–0.72 ms | 81,448,568 B | 87,465,984 B |
 
 One trial per size, direct-first for 100 MB and indexed-first for 500 MB, OS cache and machine workload not controlled. Full opening+CLI latency includes process startup; individual hot latency is round-trip from sending each line; sampled own native process private commit at the larger trial was 86,409,216 bytes. Explicit 16 MiB index budget rejected the 500 MB dataset before becoming ready. Each of these three windows agreed exactly with streamed analysis and independent generated interval/count expectations. This deliberately trades temporary analysis memory for repeated-query time; it is not a resident-memory, universal speed, DevTools, CPU or heap benchmark. Scale test native SHA-256 `3B47372D1B470B7A77BA87C83DB908956E34F3A0EE6702BB370400F9C6C587D2`. The final native SHA-256 `285742EF430B5F48D7991290FDDBBB8C70006A8A80CBCEADDDA28032F856056E` (3,376,640 bytes) only adds catalog discovery to that native workbench implementation, and reran the short adversarial/real Chrome CLI, installed SDK and seven existing import edges, not the two large stress inputs. Reproduce short checks with `node lab/m25-timeline-workbench.ts` and opt into the synthetic scale test with environment `TRACEGLINT_M25_SCALE=1` (temporary ~500 MB file, automatically removed).
+
+## Discover a growing object class before choosing a constructor
+
+In the current development source, `traceglint heap-growth BEFORE AFTER
+--names [--limit 1..10]` provides a compact starting point when the name is
+not known. It requires two explicitly selected, caller-ordered local V8
+heap snapshots; it neither attaches to a browser nor creates a new capture.
+The default ranking returns anonymous rows. `--names` opts into eligible
+identifier-like object labels (up to 64 ASCII bytes); sensitive and
+nonidentifier labels are counted and withheld, never matched or emitted.
+Such a result remains partial, and a truncated top list is explicitly
+reported. The two rankings compare positive object-count and shallow-size
+changes separately, not retained-size estimates. Only object-typed nodes
+are counted, and equal eligible text labels are merged even if string-table
+indexes differ. The exact-name grouping is not constructor function or
+individual object identity; same labels can denote different classes.
+
+This uses the same strict streaming schema/width/index/edge/duplicate-ID
+validation and file caps as `heap-census` (512 MiB, 8M nodes, 40M edges),
+plus a third bounded pass to resolve at most 4,096 distinct object-name
+indexes per file. It discards the compact duplicate-ID array before name
+resolution; the graph and complete string table are not retained. Oversize
+or invalid artifacts and counts outside exact JSON integer precision
+are refused. Input snapshots should be stable and representative of a
+matched action, GC choice and teardown; the tool cannot prove their app
+identity or temporal ordering. Raw heaps contain potentially sensitive
+strings; keep them private and use `--names` only when label disclosure is
+authorized. No raw values, retained bytes, paths, or leak verdict are
+returned; exit code 5 reflects the deliberately unknown leak verdict even
+when numeric analysis is valid. Follow candidates with `heap-census`,
+`heap-inspect`, `heap-compare` and independent application/retaining-path
+checks. No additional resident process or mandatory JavaScript engine.
+
+Same-file replay of the actual synthetic lifecycle defect from the
+independent memory pilot (see agent-memory-pilot.md): 6,517,628 and
+7,014,571 byte V8 snapshots from the original app after zero/three cycles,
+verified against the recorded raw hashes. The unknown-class ranking
+found `ResponsiveHint` in first place (21 to 93 objects, +72; 504 to
+2,232 shallow bytes). An independent raw V8 table reader checked all 20
+returned ranking rows (the same class can occur in both lists), and exact
+census confirmed 93. 91 eligible class labels were compared, 16 grew by
+count; withheld-name aggregates made the result partial, with leak verdict
+unknown. This was a replay of already qualified synthetic browser data, not
+a new independent blind task or a competitor efficiency comparison.
+Reproduce structural controls with `node lab/m45-heap-growth.ts`; optional
+actual snapshot paths are explicitly supplied by the test owner (the
+private pilot's raw artifacts are not part of the source distribution).
+
+Final integrated native Windows release build SHA-256
+`5134ede27863fba394b719fc46600d0ccbb266af5874b18b3c05d6ba65b991a2`
+(4,086,272 bytes). Structural controls and that actual snapshot replay
+passed, including anonymous/sensitive names, duplicate/reordered string
+indexes and wrong-type nodes, truncation, malformed/over-budget options
+and artifacts. Same-version strict Rust lint/43+1 tests, TypeScript,
+eight existing import checks, actual metadata-only diagnostic presets
+and current discovery catalog (8,158 bytes within the existing wire cap),
+owned-page real heap lifecycle (0/16/32/0 and cancellation) and 4 MiB
+heap-specific lexical boundary tests passed. No new page-impact or
+large-file speed benchmark is claimed.
