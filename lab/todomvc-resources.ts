@@ -8,7 +8,7 @@ const commit='ff43b02e59dfa604386bb382034b2cd07c2bcd8a',pins:Record<string,strin
 const blob=(path:string,object:string)=>{const bytes=execFileSync('git',['--no-lazy-fetch','-C',checkout,'show',commit+':'+path],{env,windowsHide:true,timeout:8000,maxBuffer:65536});assert.equal(createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex'),object);return bytes}
 const license=blob('license.md','9275d4371020294b6a107e454a0d1819f8b71c31');assert.ok(license.includes('MIT License'))
 for(const [f,obj]of Object.entries(pins))cache.set(f,blob('examples/javascript-es5/dist/'+f,obj))
-export {cache,commit,sha};
+export {cache,commit,sha,license};
 export function todoHandler(onRequest:(path:string)=>void){return (req:IncomingMessage,res:ServerResponse)=>{const path=(req.url??'/').slice(1)||'index.html';onRequest(path);res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'")
  if(path==='base.js'){res.writeHead(200,{'Content-Type':'text/javascript'}).end('/* unrelated upstream website analytics/sidebar intentionally not served */');return}
  if(path==='favicon.ico'){res.writeHead(204).end();return}if(!cache.has(path)){res.writeHead(404).end();return}res.writeHead(200,{'Content-Type':path.endsWith('.html')?'text/html':path.endsWith('.css')?'text/css':'text/javascript'}).end(cache.get(path))}}
