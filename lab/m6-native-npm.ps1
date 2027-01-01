@@ -5,6 +5,8 @@
  [switch]$Live)
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+. (Join-Path $PSScriptRoot 'native-provenance.ps1')
+$schemaV2=$false;$engineCommit=$null;$engineDigest=$null
 if(!$IsWindows -or [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'X64'){throw 'Windows x64 pack rehearsal only'}
 $alpha=$PSCmdlet.ParameterSetName -eq 'Alpha'
 if($alpha){
@@ -23,6 +25,16 @@ if($alpha){
  if($digest -cnotmatch '^[a-f0-9]{64}$' -or $expectedBytes -lt 1 -or $expectedBytes -ge 10000000){throw 'Invalid candidate identity'}
  $release='local-candidate-'+$digest.Substring(0,12);$v='0.1.0-dev.b'+$digest.Substring(0,12)
  $src=(Resolve-Path -LiteralPath (Join-Path $candidate 'portable')).Path
+ if($manifest.nativeBuild){
+  $b=$manifest.nativeBuild
+  if($b.schema -ne 'traceglint.native-build.v1' -or $b.platform -ne 'win32-x64' -or $b.nativeSHA256 -cne $digest -or $b.nativeBytes -ne $expectedBytes -or ($null -ne $b.nativeSourceCommit -and $b.nativeSourceCommit -cnotmatch '^[a-f0-9]{40}$') -or $b.engineSourceSha256 -cnotmatch '^[a-f0-9]{64}$'){throw 'Candidate v2 needs verified native engine provenance'}
+  $sourceZip=Join-Path $candidate 'traceglint-source.zip'
+  $sourceRecord=@($manifest.archives|Where-Object file -eq 'traceglint-source.zip')
+  if($sourceRecord.Count -ne 1 -or (Get-Item -LiteralPath $sourceZip).Length -ne $sourceRecord[0].bytes -or (Get-FileHash -LiteralPath $sourceZip).Hash -ne $sourceRecord[0].sha256){throw 'Candidate source ZIP differs from verified manifest'}
+  $actual=Get-TraceGlintEngineIdentity (Join-Path $candidate 'source')
+  if($actual.engineSourceSha256 -cne $b.engineSourceSha256){throw 'Candidate engine source digest mismatch'}
+  $engineCommit=$b.nativeSourceCommit;$schemaV2=$null -ne $engineCommit;$engineDigest=$b.engineSourceSha256
+ }
  $record=@($manifest.archives|Where-Object file -eq 'traceglint-windows-x64.zip')
  $zip=Join-Path $candidate 'traceglint-windows-x64.zip'
  if($record.Count -ne 1 -or (Get-Item -LiteralPath $zip).Length -ne $record[0].bytes -or (Get-FileHash -LiteralPath $zip).Hash -ne $record[0].sha256){throw 'Candidate ZIP differs from its verified manifest'}
@@ -46,8 +58,8 @@ Manifest $js ([ordered]@{name='traceglint-local-cli';version=$v;private=$true;ty
 foreach($f in @('traceglint.exe','THIRD-PARTY-NOTICES.txt','LICENSE')){Copy-Item -LiteralPath (Join-Path $src $f) -Destination (Join-Path $np $f)}
 Copy-Item -LiteralPath (Join-Path $root LICENSE) -Destination (Join-Path $js LICENSE)
 foreach($f in @('cli.mjs','resolve.mjs','resolve.d.mts','README.md')){Copy-Item -LiteralPath (Join-Path $root ('packaging/npm/'+$f)) -Destination (Join-Path $js $f)}
-$pin=[ordered]@{release=$release;platform='win32';arch='x64';name='traceglint-native-win32-x64';sha256=$digest;bytes=$expectedBytes}
-[IO.File]::WriteAllText((Join-Path $js 'native-target.json'),($pin|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
+$pin=if($schemaV2){[ordered]@{schema='traceglint.native-targets.v2';release=$release;version=$v;commit=$engineCommit;targets=[ordered]@{'win32-x64'=[ordered]@{name='traceglint-native-win32-x64';binary='traceglint.exe';sha256=$digest;bytes=$expectedBytes}}}}else{[ordered]@{release=$release;platform='win32';arch='x64';name='traceglint-native-win32-x64';sha256=$digest;bytes=$expectedBytes}}
+[IO.File]::WriteAllText((Join-Path $js 'native-target.json'),($pin|ConvertTo-Json -Depth 6),[Text.UTF8Encoding]::new($false))
 $packs=@();foreach($d in @($np,$js)){$raw=(& npm.cmd pack "$d" --offline --ignore-scripts --json --pack-destination "$dir") -join [Environment]::NewLine;if($LASTEXITCODE){throw 'Pack failed'};$packs+=($raw|ConvertFrom-Json)[0]}
 $native=Join-Path $dir $packs[0].filename;$wrapper=Join-Path $dir $packs[1].filename
 if(@(Compare-Object (@('LICENSE','THIRD-PARTY-NOTICES.txt','package.json','traceglint.exe')|Sort-Object) ($packs[0].files.path|Sort-Object)).Count){throw 'Unexpected native members'}
@@ -90,7 +102,7 @@ $fs=[IO.File]::Open($copy,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.Fil
 try{$b=$fs.ReadByte();$fs.Position=0;$fs.WriteByte($b -bxor 1);$fs.Flush()}finally{$fs.Dispose()}
 $bad=(& $shim capabilities 2>&1)|Out-String
 if($LASTEXITCODE -ne 2 -or !$bad.Contains('NATIVE_HASH_MISMATCH') -or (Get-FileHash -LiteralPath $bin).Hash -ne $digest){throw 'Tamper gate failed'}
-$report=[ordered]@{utc=[datetimeoffset]::UtcNow.ToString('o');version=$v;release=$release;nativeSHA256=$digest;nativeBytes=$expectedBytes;nativeTarBytes=$packs[0].size;wrapperTarBytes=$packs[1].size;nativeIntegrity=$packs[0].integrity;wrapperIntegrity=$packs[1].integrity;sdkTarBytes=if($sdkMeta){$sdkMeta.size}else{$null};sdkIntegrity=if($sdkMeta){$sdkMeta.integrity}else{$null};noInstallHooks=$true;offlineInstalled=$true;installedBinCallsNative=$true;localNpmExec=$true;consumerPathWithSpaces=$true;liveBrowserAndSDK=[bool]$Live;simulatedUnsupportedPlatformRefused=$true;missingPackageRefused=$true;modifiedBinaryRefused=$true;published=$false}
+$report=[ordered]@{utc=[datetimeoffset]::UtcNow.ToString('o');version=$v;release=$release;nativeManifestSchema=if($schemaV2){'traceglint.native-targets.v2'}else{'legacy'};nativeSourceCommit=$engineCommit;engineSourceSha256=$engineDigest;nativeSHA256=$digest;nativeBytes=$expectedBytes;nativeTarBytes=$packs[0].size;wrapperTarBytes=$packs[1].size;nativeIntegrity=$packs[0].integrity;wrapperIntegrity=$packs[1].integrity;sdkTarBytes=if($sdkMeta){$sdkMeta.size}else{$null};sdkIntegrity=if($sdkMeta){$sdkMeta.integrity}else{$null};noInstallHooks=$true;offlineInstalled=$true;installedBinCallsNative=$true;localNpmExec=$true;consumerPathWithSpaces=$true;liveBrowserAndSDK=[bool]$Live;simulatedUnsupportedPlatformRefused=$true;missingPackageRefused=$true;modifiedBinaryRefused=$true;published=$false}
 # Keep the tiny report and the tested tarballs; drop only own known unpacked staging/consumer copies.
 $removed=[int64]0
 foreach($d in @($np,$js,$use,$minus)){$target=(Resolve-Path -LiteralPath $d).Path;if(!$target.StartsWith($dir+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Outside staging area'}
