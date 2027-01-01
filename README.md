@@ -116,4 +116,4 @@ These figures exclude Chrome and the external test client; summed working sets c
 - Windows x64 Chromium is the exercised live platform; Linux x64 offline/native protocol checks passed on an independent source build, while Linux live Chromium and macOS remain unqualified. The native MCP entry currently supports one live metadata investigation; other supported modes have the optional Node adapter.
 - The product is experimental, unsigned and not a full DevTools replacement.
 
-[Independent repair pilot](docs/agent-tool-pilot.md) and [natural performance pilot](docs/agent-performance-pilot.md) (small exploratory comparisons, no superiority claim). [Build and test from source](docs/build-and-test.md) · [Release verification](docs/release-validation.md) · [License](LICENSE)
+[Independent repair](docs/agent-tool-pilot.md), [natural performance](docs/agent-performance-pilot.md) and [memory investigation](docs/agent-memory-pilot.md) pilots (small exploratory comparisons, no superiority claim). [Build and test from source](docs/build-and-test.md) · [Release verification](docs/release-validation.md) · [License](LICENSE)
