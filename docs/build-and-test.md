@@ -111,3 +111,16 @@ socket is covered by a regression test on all native targets. Additional
 failure-only counts distinguish accepted synthetic connections from I/O
 errors without exposing input. This is a hypothesis for the actual macOS
 failure; the next hosted run is needed to establish its outcome.
+
+Run 53175781140 on 54d187b again passed Linux live and the complete
+three-platform native/offline run 53175781119 passed. The actual macOS
+readiness failure persisted after the socket normalization: zero document
+loads, three accepted connections, two I/O errors. The next scoped change
+uses the private guardian's sole initial blank page and explicit Page.enable
+and Page.navigate, as the previously verified owned launch flow does. A
+real navigation result and exact frame/loader, document, origin and
+independent stored-state evidence are required. Only bounded synthetic
+connection/read/request counts and fixed navigation error categories are
+disclosed when this fixture fails; no raw request, URL or browser output.
+The sandbox, I/O and readiness timeouts and cleanup/app gates remain. The
+macOS live cause is not established and this change does not qualify macOS.

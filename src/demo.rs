@@ -68,8 +68,32 @@ struct Model {
     loads: AtomicU32,
     accepted: AtomicU32,
     io_errors: AtomicU32,
+    received: AtomicU32,
+    read_timeouts: AtomicU32,
+    eof: AtomicU32,
+    malformed: AtomicU32,
+    other_request: AtomicU32,
 }
 impl Model {
+    fn report_readiness(&self) {
+        eprintln!(
+            "TraceGlint demo readiness document loads: {}",
+            self.loads.load(Ordering::SeqCst)
+        );
+        eprintln!(
+            "TraceGlint demo fixture accepted connections: {}; I/O errors: {}",
+            self.accepted.load(Ordering::Relaxed),
+            self.io_errors.load(Ordering::Relaxed)
+        );
+        eprintln!(
+            "TraceGlint demo fixture received: {}; read timeouts: {}; EOF: {}; malformed: {}; other request: {}",
+            self.received.load(Ordering::Relaxed),
+            self.read_timeouts.load(Ordering::Relaxed),
+            self.eof.load(Ordering::Relaxed),
+            self.malformed.load(Ordering::Relaxed),
+            self.other_request.load(Ordering::Relaxed)
+        );
+    }
     fn current(&self) -> (u32, u32) {
         (
             self.attempts.load(Ordering::SeqCst),
@@ -151,10 +175,30 @@ fn serve_fixture(mut stream: TcpStream, model: &Model) -> io::Result<()> {
     let deadline = Instant::now() + Duration::from_millis(400);
     while !data.windows(4).any(|x| x == b"\r\n\r\n") {
         if Instant::now() >= deadline {
+            model.read_timeouts.fetch_add(1, Ordering::Relaxed);
             return Ok(());
         }
-        let n = stream.read(&mut buf)?;
-        if n == 0 || data.len() + n > 8192 {
+        let n = match stream.read(&mut buf) {
+            Ok(n) => n,
+            Err(e) => {
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                ) {
+                    model.read_timeouts.fetch_add(1, Ordering::Relaxed);
+                }
+                return Err(e);
+            }
+        };
+        if n == 0 {
+            model.eof.fetch_add(1, Ordering::Relaxed);
+            return Ok(());
+        }
+        if data.is_empty() {
+            model.received.fetch_add(1, Ordering::Relaxed);
+        }
+        if data.len() + n > 8192 {
+            model.malformed.fetch_add(1, Ordering::Relaxed);
             return Ok(());
         }
         data.extend_from_slice(&buf[..n]);
@@ -163,6 +207,7 @@ fn serve_fixture(mut stream: TcpStream, model: &Model) -> io::Result<()> {
         .ok()
         .and_then(|s| s.lines().next())
     else {
+        model.malformed.fetch_add(1, Ordering::Relaxed);
         return Ok(());
     };
     let (status, kind, body) = match line {
@@ -197,7 +242,12 @@ fn serve_fixture(mut stream: TcpStream, model: &Model) -> io::Result<()> {
             }
         }
         "GET /favicon.ico HTTP/1.1" => ("204 No Content", "text/plain", String::new()),
-        _ => ("404 Not Found", "text/plain", String::new()),
+        _ => {
+            // Classify an unexpected synthetic request without retaining or
+            // logging its path, method, headers, contents, or peer address.
+            model.other_request.fetch_add(1, Ordering::Relaxed);
+            ("404 Not Found", "text/plain", String::new())
+        }
     };
     write!(
         stream,
@@ -388,19 +438,44 @@ fn stage<T>(phase: &'static str, result: Result<T>) -> Result<T> {
     }
     result
 }
+fn navigation_failure(nav: &Value) -> &'static str {
+    if nav["isDownload"] == true {
+        return "download";
+    }
+    match nav["errorText"].as_str() {
+        Some("net::ERR_CONNECTION_REFUSED") => "connection-refused",
+        Some("net::ERR_CONNECTION_RESET") => "connection-reset",
+        Some("net::ERR_TIMED_OUT" | "net::ERR_CONNECTION_TIMED_OUT") => "timed-out",
+        Some("net::ERR_ADDRESS_UNREACHABLE") => "address-unreachable",
+        Some("net::ERR_ABORTED") => "aborted",
+        Some("net::ERR_NETWORK_ACCESS_DENIED") => "network-access-denied",
+        Some("net::ERR_BLOCKED_BY_CLIENT" | "net::ERR_BLOCKED_BY_ADMINISTRATOR") => "blocked",
+        Some("net::ERR_SSL_PROTOCOL_ERROR") => "ssl-protocol",
+        Some("net::ERR_EMPTY_RESPONSE") => "empty-response",
+        Some("net::ERR_INVALID_HTTP_RESPONSE") => "invalid-http-response",
+        _ => "other",
+    }
+}
 fn exercise(fx: &Fixture, guardian: &Recorder) -> Result<Value> {
     let id = guardian.browser_id.ok_or(DEMO)?;
     let mut driver = stage("driver-connect", Browser::open_owned(guardian.port, id))?;
-    let created = stage(
-        "create-target",
-        driver.call(
-            None,
-            "Target.createTarget",
-            json!({"url":format!("{}/",fx.origin)}),
-            |_| {},
-        ),
+    // Use the guardian's sole existing blank page, as the owned launch path
+    // does. Explicit navigation gives a real CDP result rather than assuming
+    // createTarget(url) performed a successful network navigation.
+    let targets = stage(
+        "list-targets",
+        driver.call(None, "Target.getTargets", json!({}), |_| {}),
     )?;
-    let target = created["targetId"].as_str().ok_or(DEMO)?;
+    let pages: Vec<_> = targets["targetInfos"]
+        .as_array()
+        .ok_or(DEMO)?
+        .iter()
+        .filter(|v| v["type"] == "page")
+        .collect();
+    if pages.len() != 1 || pages[0]["url"] != "about:blank" {
+        return stage("blank-target", Err(DEMO));
+    }
+    let target = pages[0]["targetId"].as_str().ok_or(DEMO)?;
     let attached = stage(
         "attach-target",
         driver.call(
@@ -411,19 +486,43 @@ fn exercise(fx: &Fixture, guardian: &Recorder) -> Result<Value> {
         ),
     )?;
     let sid = attached["sessionId"].as_str().ok_or(DEMO)?;
+    stage(
+        "enable-page",
+        driver.call(Some(sid), "Page.enable", json!({}), |_| {}),
+    )?;
+    let nav = driver.call(
+        Some(sid),
+        "Page.navigate",
+        json!({"url":format!("{}/",fx.origin)}),
+        |_| {},
+    );
+    if nav.is_err() {
+        fx.model.report_readiness();
+    }
+    let nav = stage("navigate", nav)?;
+    if nav["errorText"].is_string() || nav["isDownload"] == true {
+        eprintln!(
+            "TraceGlint demo navigation result: {}",
+            navigation_failure(&nav)
+        );
+        fx.model.report_readiness();
+        return stage("navigate-result", Err(DEMO));
+    }
+    let frame = nav["frameId"].as_str().ok_or(DEMO)?;
+    let loader = nav["loaderId"].as_str().ok_or(DEMO)?;
     let ready = wait_output(&mut driver, sid, "Ready");
     if ready.is_err() {
-        eprintln!(
-            "TraceGlint demo readiness document loads: {}",
-            fx.model.loads.load(Ordering::SeqCst)
-        );
-        eprintln!(
-            "TraceGlint demo fixture accepted connections: {}; I/O errors: {}",
-            fx.model.accepted.load(Ordering::Relaxed),
-            fx.model.io_errors.load(Ordering::Relaxed)
-        );
+        fx.model.report_readiness();
     }
     stage("ready-document", ready)?;
+    let tree = stage(
+        "ready-frame",
+        driver.call(Some(sid), "Page.getFrameTree", json!({}), |_| {}),
+    )?;
+    let current = &tree["frameTree"]["frame"];
+    if current["id"] != frame || current["loaderId"] != loader {
+        return stage("ready-frame", Err(DEMO));
+    }
     if fx.model.loads.load(Ordering::SeqCst) != 1 {
         return Err(DEMO);
     }
@@ -550,6 +649,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn navigation_failure_diagnostic_never_exports_unrecognized_error_text() {
+        assert_eq!(
+            navigation_failure(&json!({"errorText":"net::ERR_CONNECTION_REFUSED"})),
+            "connection-refused"
+        );
+        assert_eq!(
+            navigation_failure(&json!({"errorText":"private unrecognized data"})),
+            "other"
+        );
+        assert_eq!(navigation_failure(&json!({"isDownload":true})), "download");
+    }
+
+    #[test]
     fn fixture_accepts_delayed_http_on_inherited_nonblocking_socket() {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let address = listener.local_addr().unwrap();
@@ -579,5 +691,7 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 200 OK"));
         assert!(response.contains("<output id=\"result\">Ready</output>"));
         assert_eq!(model.loads.load(Ordering::SeqCst), 1);
+        assert_eq!(model.received.load(Ordering::Relaxed), 1);
+        assert_eq!(model.read_timeouts.load(Ordering::Relaxed), 0);
     }
 }

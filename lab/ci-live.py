@@ -78,7 +78,8 @@ def failure_diagnostic(value, stderr):
              "CDP_ERROR", "DISCONNECTED", "IPC_ERROR", "UNSUPPORTED",
              "CONTROL_BUSY", "PERMISSION_DENIED", "STALE_REF",
              "ARTIFACT_IO", "INPUT_ERROR", "OUTPUT_LIMIT"}
-    phases = {"driver-connect", "create-target", "attach-target", "ready-document",
+    phases = {"driver-connect", "create-target", "list-targets", "blank-target", "attach-target",
+              "enable-page", "navigate", "navigate-result", "ready-document", "ready-frame",
               "origin-read", "origin-mismatch", "observer-connect", "observer-bind",
               "observer-bind-scope", "first-save", "second-save", "reload-start",
               "reload-state", "observer-detach", "observer-detach-receipt",
@@ -86,6 +87,8 @@ def failure_diagnostic(value, stderr):
     code = value.get("error", {}).get("code") if isinstance(value, dict) and isinstance(value.get("error"), dict) else None
     code = code if isinstance(code, str) and code in known else "unavailable"
     phase, detail, loads, accepts, io_errors = "not-reported", "not-reported", None, None, None
+    counts = (None, None, None, None, None)
+    navigation = "not-reported"
     for line in stderr.splitlines():
         m = re.fullmatch(r"TraceGlint demo stage ([a-z-]{1,32}) failed: ([A-Z_]{1,32})", line)
         if m and m.group(1) in phases and m.group(2) in known:
@@ -96,6 +99,12 @@ def failure_diagnostic(value, stderr):
         m = re.fullmatch(r"TraceGlint demo fixture accepted connections: ([0-9]{1,4}); I/O errors: ([0-9]{1,4})", line)
         if m:
             accepts, io_errors = int(m.group(1)), int(m.group(2))
+        m = re.fullmatch(r"TraceGlint demo fixture received: ([0-9]{1,4}); read timeouts: ([0-9]{1,4}); EOF: ([0-9]{1,4}); malformed: ([0-9]{1,4}); other request: ([0-9]{1,4})", line)
+        if m:
+            counts = tuple(int(x) for x in m.groups())
+        m = re.fullmatch(r"TraceGlint demo navigation result: ([a-z-]{1,32})", line)
+        if m and m.group(1) in {"download", "connection-refused", "connection-reset", "timed-out", "address-unreachable", "aborted", "network-access-denied", "blocked", "ssl-protocol", "empty-response", "invalid-http-response", "other"}:
+            navigation = m.group(1)
         for prefix, category in (
             ("Demo could not arm", "arm"),
             ("Demo synthetic observation mismatch", "observation"),
@@ -106,7 +115,7 @@ def failure_diagnostic(value, stderr):
             if line.startswith(prefix):
                 detail = category
                 break
-    return f"native code={code}; phase={phase}; detail={detail}; readinessLoads={loads}; fixtureAccepts={accepts}; fixtureIoErrors={io_errors}"
+    return f"native code={code}; phase={phase}; detail={detail}; readinessLoads={loads}; fixtureAccepts={accepts}; fixtureIoErrors={io_errors}; fixtureReceived={counts[0]}; fixtureReadTimeouts={counts[1]}; fixtureEof={counts[2]}; fixtureMalformed={counts[3]}; fixtureOtherRequest={counts[4]}; navigation={navigation}"
 
 
 def command(args, expected=0, override=None):
