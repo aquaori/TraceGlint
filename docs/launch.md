@@ -63,3 +63,45 @@ Actual detach, 3-second TTL (3.73–3.77 seconds including cleanup), and abrupt 
 The separate actual [guardian fallback](../lab/m39-guardian.ts) kept its private owner pipe open and sent no termination signal: with TTL=2 and independent 20-second grace, the guardian closed at 22.713 s, exited normally, and independently left no owned Chrome process, listening endpoint or temporary profile. The earlier interrupted combined test was retained as an incomplete attempt, then split into these successful foreground and idle-fallback runs.
 
 Compatibility: Rust 41 + 1 tests, fmt, strict Clippy, TS typecheck; original M1 attach, M21 one-use SDK lost-reply/cleanup, M35 standalone demo and old guardian, M38 entry/inspect, and M33 official MCP client legacy/modern tests passed on the same candidate. The existing one-daemon ordinary attach baseline in that M33 run was 5,894,144 B working set / 962,560 B private. This does not imply the additional guardian is free.
+
+## SDK-owned page and private MCP setup (development source)
+
+Use [launchTestPage](../sdk/README.md#launch-your-local-test-page-current-development-sdk)
+for an explicitly authorized new local test page. It wraps the same native
+owner, exact executable pin, foreground TTL and existing one-use typed
+investigation. There is no arbitrary CDP/Playwright WebSocket attach
+fallback. The default SDK exposes the disposable endpoint and exact target
+for an independent authorized test driver, but not the session bearer.
+Explicit MCP mode instead emits a one-use private trusted-host configuration,
+with a temporary exact manifest that contains no bearer and is cleaned on
+exit if unchanged. SDK and MCP modes are separate. Neither mode grants
+browser actions, projections or raw profiling. The host has responsibility
+to keep its debugging endpoint and MCP credentials private.
+
+Windows x64 actual current source candidate SHA-256
+8c772a618007e907b82ebb3b291387b852b1045f709667f9835511e017cc0951,
+4,032,000 bytes (4.032 MB / 3.845 MiB). The [real SDK/MCP test](../lab/m43-sdk-launch.ts)
+used independent Playwright CDP driving of the exact native owner page.
+Default SDK rejection really observed one HTTP 409, one warning, independently
+one attempted write and zero records; same-browser sibling 503 was excluded
+and reload confirmed zero. Explicit MCP mode generated its temporary native
+grant, real official client discovered six tools, and actual 204 retest
+independently reached two attempts/one stored record, reload still one.
+Both owners reported capture cleanup and browser closure. The private
+manifest was removed. Explicit active capture cancellation, repeated close,
+bad URLs/TTL, bad SHA, actual cross-origin redirect, invalid getter not invoked,
+mode misuse and closed reader denial were checked.
+A separate three-second TTL closed the browser and automatically deleted the
+unused MCP manifest in about 3.756 seconds, with no surviving owned profile.
+The first test attempted an unprefixed MCP tool name and failed; the real
+discovered names use traceglint_ prefix. The test was corrected and rerun,
+not the native permission contract. No new browser authority.
+
+Same executable fmt, strict Clippy, 41+1 Rust tests, TS typecheck, existing
+foreground owner/M39, standalone doctor/demo/M35, previous SDK reader/M6,
+one-use investigation/M21, and real official client native MCP/M33 regression
+all passed. Ordinary standalone daemon baseline 5,873,664 B WS / 958,464 B
+private; foreground owner/guardian combined idle WS 12,337,152 B/private
+2,240,512 B (browser/player excluded). The new SDK introduces no native
+resident process beyond the existing owner and the caller's Node runtime.
+No new package release or broad page-performance claim.

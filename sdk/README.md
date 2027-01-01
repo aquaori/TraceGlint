@@ -1,6 +1,6 @@
 # TraceGlint evidence reader (local SDK preview)
 
-A dependency-free ESM package with TypeScript declarations. The Rust executable and its existing local daemon perform the queries; JavaScript validates a narrow input/output contract. The default `transport: 'ipc'` sends bounded authenticated single-request frames directly to the existing operator-owned loopback daemon. It opens no new listener and launches no CLI child for a read. Choose `transport: 'cli'` explicitly for the prior compatibility route; errors never trigger an automatic fallback. No copy of the Rust query engine, generic JS evaluation, mutation tool, browser launcher, global install, postinstall script or network download. This is an unpublished developer preview; the package name is local, not an npm registry claim.
+A dependency-free ESM package with TypeScript declarations. The Rust executable and its existing local daemon perform the queries; JavaScript validates a narrow input/output contract. The default `transport: 'ipc'` sends bounded authenticated single-request frames directly to the existing operator-owned loopback daemon. It opens no new listener and launches no CLI child for a read. Choose `transport: 'cli'` explicitly for the prior compatibility route; errors never trigger an automatic fallback. The reader itself does not launch browsers. No copy of the Rust query engine, generic JS evaluation, mutation tool, global install, postinstall script or network download. A separate explicitly owned local launch helper is described below. This is an unpublished developer preview; the package name is local, not an npm registry claim.
 
 ```js
 import { openEvidenceReader, parseSealedSummary } from 'traceglint-evidence-sdk'
@@ -111,3 +111,67 @@ try {
 ```
 
 One plan only per grant. Optional `planStatus(waitMs)` bounded at 5 seconds (underlying individual authenticated IPC still has its own failure timeout); caller timeout leaves the watch alive within its plan. If an actual arm reply is lost, call planStatus or cancel; don't begin again. No values or imported views, no arbitrary browser movement, no raw watch or ticket ID exposed. Watch partial/not matched and sealed program evidence are deliberately separate. Existing arm/status/stop, registered recipes, and sealed readers remain usable. On successful normal finish the host still owns the independent page and daemon; close fences any incomplete arm/observation. Native compiled plan is retained only with its run, subject to the existing bounded run/watch histories.
+
+## Launch your local test page (current development SDK)
+
+For a new explicitly authorized disposable test page, skip the manual
+session/bind setup. Provide the verified native executable, its trusted
+SHA-256, and the exact local HTTP application URL with a non-default port.
+The native foreground launcher creates one isolated browser and binds the
+designated page; this SDK simply owns that process and the existing typed
+investigation grant.
+
+~~~ts
+import { launchTestPage } from 'traceglint-evidence-sdk'
+const owner = await launchTestPage({
+  executable, sha256, url: 'http://127.0.0.1:3000/',
+  sources: 'network', maxSeconds: 15, ttlSeconds: 60,
+})
+try {
+  // Connect your authorized test driver to owner.page.browserEndpoint.
+  // Verify owner.page.targetId before acting; the SDK does not click.
+  await owner.investigation.arm()
+  // Perform the actual authorized UI action with your existing test driver.
+  await owner.investigation.stop()
+  const summary = await owner.investigation.summary()
+  // Independently validate the application outcome.
+} finally {
+  const receipt = await owner.close()
+  // Check receipt.browserClosed and captureCleanupConfirmed.
+}
+~~~
+
+For a trusted MCP host instead, explicitly set mode: 'mcp'. The same native
+owner prepares a temporary non-secret investigation manifest with exact
+scope and verified executable identity, and provides a one-use private
+stdio configuration:
+
+~~~ts
+const owner = await launchTestPage({
+  executable, sha256, url: 'http://127.0.0.1:3000/',
+  sources: 'both', maxSeconds: 20, ttlSeconds: 90,
+  allowAdHocProgram: true, mode: 'mcp',
+})
+try {
+  const privateConfig = owner.takeMcpConfiguration()
+  // Pass command, args and env ONLY to your trusted MCP client transport.
+  // Do not print, serialize, expose in conversation, or pass to page content.
+  // Connect your independent authorized page driver to owner.page.
+  // Close your MCP client before closing the page owner.
+} finally { await owner.close() }
+~~~
+
+These modes are intentionally mutually exclusive on one wrapper grant. A trusted caller can copy credentials, so this is not adversarial privilege isolation. Default SDK
+mode never returns the bearer; explicit MCP configuration contains the
+private TRACEGLINT_SESSION environment credential and is not an agent-visible
+tool result. The generated manifest contains no bearer, is read once by the
+existing native MCP, and is removed on owner cleanup/exit if still the
+original unchanged file. A replaced manifest is never deleted. This API
+does not authorize arbitrary Page objects/Playwright WebSocket endpoints,
+other origins, production or personal browsers, actual-value projections,
+or raw profiling. It is not a network firewall and not OS-level isolation.
+The exact native launch authorization and TTL remain authoritative. Native
+expiry bounds abandoned work; an unconfirmed closure is explicitly partial,
+not a proof the browser closed. Finish the MCP transport or investigation
+and close the owner in a finally block. Older alpha-2 executables do not
+implement the new native launch command; no fallback to arbitrary attachment.

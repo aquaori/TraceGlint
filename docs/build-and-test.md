@@ -61,3 +61,24 @@ Further documentation: [DOM, storage, transport](m2-guide.md),
 [agent workflow evidence](agent-repair-holdout.md). Use independent
 application/UI/server truth in every new genuine investigation. Do not
 interpret synthetic fixtures as a universal performance or quality guarantee.
+
+## Additional live browser CI (development source, not yet qualified)
+
+An independent prospective live workflow selects actual hosted Ubuntu x64
+and macOS ARM64 runners, checks the exact native Rust host and lockfile,
+then uses the system Chrome installation in a fresh portable directory
+with isolated HOME/TMPDIR. It runs the actual CLI doctor/offline oracle,
+isolated real demo with HTTP 409 → 204 and independent UI/server/reload,
+startup refusal on an unusable temporary directory, and abrupt termination
+of only its own disposable demo owner. It confirms private process/profile
+cleanup and an unrelated temporary canary. Browser sandbox is not disabled;
+no personal profile, credential, arbitrary executable override, external
+application or package installation is used. Linux discovery checks only
+fixed ordinary system paths (google-chrome, google-chrome-stable, chromium,
+in that order). An actual launch failure is not retried with weakened flags.
+
+This prospective workflow does not turn the earlier green native/offline
+CI into live-browser evidence. Check actual hosted run results before
+claiming any new live support; the source-only addition has not yet been
+run on Linux or macOS. Even a green live demo is not full platform,
+profiling, packaging or release qualification.

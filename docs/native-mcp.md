@@ -95,3 +95,11 @@ sealed-session grants across runs, named recipes and separately authorized
 projected actual values. The old Node entry point remains supported, including
 historical releases without the native MCP executable mode. The typed SDK and
 ordinary native CLI continue to work without starting any MCP process.
+
+For a new authorized local test page in the development SDK, the
+[explicit launchTestPage MCP mode](../sdk/README.md#launch-your-local-test-page-current-development-sdk)
+can generate this exact temporary non-secret manifest and hand its private
+stdio configuration to the trusted MCP host. The native permissions, session
+scope, TTL and tool contracts above are unchanged. Do not copy that private
+environment into a conversation or page content. Close the MCP client before
+closing the foreground owner.

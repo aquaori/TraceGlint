@@ -94,3 +94,39 @@ export function openTimelineWorkbench(options:TimelineWorkbenchOptions):Promise<
  /** Verify close and release the child; close after each bounded investigation. */
  close():Promise<Readonly<{status:EvidenceStatus;queries:number;reason:'eof'|'query-limit'}>>;
 }>>;
+
+/** Explicit operator-owned disposable test-page launch. Native runtime owns
+ * authorization and closes only this browser. It is not a generic CDP attach. */
+export interface LaunchTestPageOptions {
+ readonly executable:string; readonly sha256:string; readonly url:string;
+ readonly sources:'network'|'console'|'both'; readonly maxSeconds:number;
+ /** Foreground native TTL, 2..600 seconds, greater than maxSeconds (default 120). */
+ readonly ttlSeconds?:number; readonly allowAdHocProgram?:boolean;
+ /** Separate explicit SDK or private native MCP grant; default SDK. */
+ readonly mode?:'sdk'|'mcp';
+}
+export interface LaunchedPage {
+ readonly origin:string; readonly targetId:string;
+ /** Local endpoint for an independently authorized test driver, not an agent permission. */
+ readonly browserEndpoint:string; readonly ttlSeconds:number;
+ readonly scope:'exact-owned-test-page-metadata';
+}
+export type LaunchCloseReceipt=Readonly<{
+ status:'ok'|'partial';state:'closed';reason:'detached'|'ttl';
+ captureCleanupConfirmed:boolean;browserClosed:true;manifestRemoved?:boolean
+}|{
+ status:'partial';state:'unconfirmed';reason:'cleanup-unconfirmed';
+ captureCleanupConfirmed:null;browserClosed:null;manifestRemoved?:boolean
+}>;
+export interface PrivateMcpConfiguration {
+ readonly command:string; readonly args:readonly string[];
+ /** Sensitive private host-only environment; never print, serialize or give it to page content. */
+ readonly env:Readonly<Record<string,string>>;
+}
+type LaunchedSdk=Readonly<{mode:'sdk';page:LaunchedPage;investigation:Awaited<ReturnType<typeof openInvestigation>>;close():Promise<LaunchCloseReceipt>}>;
+type LaunchedMcp=Readonly<{mode:'mcp';page:LaunchedPage;
+ /** One-use, trusted MCP host setup. Close that MCP client before closing the owner. */
+ takeMcpConfiguration():PrivateMcpConfiguration;close():Promise<LaunchCloseReceipt>}>;
+export function launchTestPage(options:LaunchTestPageOptions&{mode:'mcp'}):Promise<LaunchedMcp>;
+export function launchTestPage(options:LaunchTestPageOptions&{mode?:'sdk'}):Promise<LaunchedSdk>;
+export function launchTestPage(options:LaunchTestPageOptions):Promise<LaunchedSdk|LaunchedMcp>;

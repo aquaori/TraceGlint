@@ -4,8 +4,9 @@ import {execFile,spawn} from 'node:child_process'
 import {promisify} from 'node:util'
 import {createHash,randomUUID} from 'node:crypto'
 import {createReadStream} from 'node:fs'
-import {lstat,realpath} from 'node:fs/promises'
-import {isAbsolute} from 'node:path'
+import {lstat,realpath,mkdtemp,writeFile,readFile,unlink,rmdir} from 'node:fs/promises'
+import {isAbsolute,join,dirname} from 'node:path'
+import {tmpdir} from 'node:os'
 import {createConnection} from 'node:net'
 const fileExec=promisify(execFile),counts=['requests','console','httpErrors','finished','redirects','cancelled','failed'],cov=['dropped','gaps','pending','excluded'],scope2=['targets','nestedTargets','stream','scalarStreamProjection','correlationLedger']
 const frozen=Object.freeze,states=new Set(['done','cancelled','expired','target_closed','scope_changed','disconnected'])
@@ -416,4 +417,157 @@ export async function openTimelineWorkbench(options){
    finally{busy=false}
   }
  })
+}
+
+// Thin operator-owned launch wrapper. Native foreground launch is the only
+// browser creator/authorization authority. This consumes its private ready
+// receipt, never attaches to a guessed CDP/Playwright endpoint or provides
+// browser actions. Only the explicit MCP mode can hand a trusted host a
+// private session-bearing stdio configuration.
+const launchErrors=new Set(['LAUNCH_URL','LAUNCH_TTL','LAUNCH_NAVIGATION','BROWSER_STARTUP','LAUNCH_SCOPE','CLEANUP_INCOMPLETE','ARTIFACT_IO'])
+function launchOptions(value){
+ const keys=['executable','sha256','url','sources','maxSeconds','ttlSeconds','allowAdHocProgram','mode']
+ if(!obj(value)||![Object.prototype,null].includes(Object.getPrototypeOf(value)))stop('INVALID_CONFIG')
+ const descriptors=Object.getOwnPropertyDescriptors(value)
+ if(Reflect.ownKeys(descriptors).some(k=>typeof k!=='string'||!keys.includes(k)||!Object.hasOwn(descriptors[k],'value')))stop('INVALID_CONFIG')
+ const v=Object.fromEntries(Object.entries(descriptors).map(([k,d])=>[k,d.value]))
+ const ttl=v.ttlSeconds??120,mode=v.mode??'sdk'
+ if(typeof v.url!=='string'||v.url.length>2048||!v.url.startsWith('http://127.0.0.1:')||!['network','console','both'].includes(v.sources)||!Number.isSafeInteger(v.maxSeconds)||v.maxSeconds<1||v.maxSeconds>60||!Number.isSafeInteger(ttl)||ttl<2||ttl>600||v.maxSeconds>=ttl||!['sdk','mcp'].includes(mode)||v.allowAdHocProgram!==undefined&&typeof v.allowAdHocProgram!=='boolean')stop('INVALID_CONFIG')
+ let u;try{u=new URL(v.url)}catch{stop('INVALID_CONFIG')}
+ if(u.protocol!=='http:'||u.hostname!=='127.0.0.1'||!u.port||Number(u.port)<1||u.username||u.password)stop('INVALID_CONFIG')
+ return {...v,origin:u.origin,ttlSeconds:ttl,mode,allowAdHocProgram:v.allowAdHocProgram===true}
+}
+function ownerChild(exe,url,ttl){
+ const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>k.toUpperCase()!=='TRACEGLINT_SESSION'))
+ let child;try{child=spawn(exe,['launch',url,'--ttl',String(ttl)],{env,windowsHide:true,stdio:['ignore','pipe','ignore']})}catch{stop('LAUNCH_START_FAILED')}
+ let buf=Buffer.alloc(0),frames=[],failed=false,ended=false,exitValue=null,signalWait=null
+ const notify=()=>{if(signalWait){const f=signalWait;signalWait=null;f()}}
+ const failure=()=>{failed=true;notify()}
+ child.once('error',failure)
+ child.stdout.on('error',failure)
+ child.stdout.on('data',data=>{
+  if(failed)return
+  buf=Buffer.concat([buf,data])
+  for(;;){
+   const i=buf.indexOf(10)
+   if(i<0){if(buf.length>8192)failure();break}
+   if(i>8192||frames.length>=2){failure();break}
+   try{const v=json(new TextDecoder('utf-8',{fatal:true}).decode(buf.subarray(0,i)));frames.push(v)}catch{failure();break}
+   buf=buf.subarray(i+1);notify()
+  }
+ })
+ let exitDone
+ const exit=new Promise(r=>exitDone=r)
+ child.once('close',(code,signal)=>{ended=true;exitValue={code,signal};if(buf.length)failed=true;notify();exitDone(exitValue)})
+ const read=async(index,ms)=>{
+  const until=Date.now()+ms
+  for(;;){
+   if(failed)stop('LAUNCH_PROTOCOL')
+   if(frames.length>index)return frames[index]
+   if(ended)stop('LAUNCH_START_FAILED')
+   const remaining=until-Date.now();if(remaining<=0)stop('TIMEOUT')
+   await new Promise(resolve=>{const t=setTimeout(()=>{signalWait=null;resolve()},remaining);signalWait=()=>{clearTimeout(t);resolve()}})
+  }
+ }
+ const finish=async(ms)=>{
+  let timer
+  try{return await Promise.race([exit,new Promise((_,reject)=>timer=setTimeout(()=>reject(new EvidenceError('TIMEOUT')),ms))])}
+  finally{clearTimeout(timer)}
+ }
+ return {pid:child.pid,read,finish,exit,forgetReady:()=>{if(frames.length)frames[0]=null},ended:()=>ended,frameCount:()=>frames.length,protocolFailed:()=>failed,kill:()=>{if(!ended&&child.pid)child.kill()}}
+}
+async function privateManifest(exe,sha,targetId,origin,options){
+ let dir,file,raw
+ try{
+  const base=await realpath(tmpdir())
+  dir=await realpath(await mkdtemp(join(base,'traceglint-grant-')))
+  if(dirname(dir)!==base)stop('MANIFEST_IO')
+  file=join(dir,'investigation.json')
+  raw=JSON.stringify({schema:'traceglint.mcp.investigation.v1',executable:exe,sha256:sha,targetId,origin,sources:options.sources,maxSeconds:options.maxSeconds,allowAdHocProgram:options.allowAdHocProgram})+'\n'
+  await writeFile(file,raw,{flag:'wx',mode:0o600})
+  return {path:await realpath(file),dir,raw}
+ }catch(e){
+  // Remove only an unchanged, owned file; never follow replacement links.
+  if(file&&raw)try{const st=await lstat(file);if(st.isFile()&&!st.isSymbolicLink()&&await readFile(file,'utf8')===raw)await unlink(file)}catch{}
+  if(dir)await rmdir(dir).catch(()=>{})
+  if(e instanceof EvidenceError)throw e
+  stop('MANIFEST_IO')
+ }
+}
+async function cleanManifest(m){
+ if(!m)return true
+ try{
+  if(await realpath(m.dir)!==m.dir)return false
+  const st=await lstat(m.path).catch(e=>{if(e.code==='ENOENT')return null;throw e})
+  if(st){if(!st.isFile()||st.isSymbolicLink()||await realpath(m.path)!==m.path||await readFile(m.path,'utf8')!==m.raw)return false;await unlink(m.path)}
+  await rmdir(m.dir);return true
+ }catch{return false}
+}
+function launchReady(v,child,o){
+ if(v?.error)stop(launchErrors.has(v.error.code)?v.error.code:'LAUNCH_START_FAILED')
+ if(!obj(v)||v.status!=='ok'||v.state!=='ready'||v.pid!==child.pid||v.origin!==o.origin||v.ttlSeconds!==o.ttlSeconds||v.headless!==true||v.scope!=='exact-owned-test-page-metadata'||typeof v.targetId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(v.targetId)||!Number.isInteger(v.browserPort)||v.browserPort<1||v.browserPort>65535||typeof v.session!=='string'||!/^\d{1,5}\.[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(v.session)||Number(v.session.split('.')[0])<1||Number(v.session.split('.')[0])>65535)stop('LAUNCH_PROTOCOL')
+ return {targetId:v.targetId,port:v.browserPort,token:v.session}
+}
+function launchClosed(v,exit,child){
+ if(child.protocolFailed()||child.frameCount()!==2||!obj(v)||Object.hasOwn(v,'session')||!['ok','partial'].includes(v.status)||v.state!=='closed'||!['detached','ttl'].includes(v.reason)||v.browserClosed!==true||typeof v.captureCleanupConfirmed!=='boolean'||(v.status==='ok')!==v.captureCleanupConfirmed||exit.signal!==null||exit.code!==(v.status==='ok'?0:5))stop('LAUNCH_PROTOCOL')
+ return frozen({status:v.status,state:'closed',reason:v.reason,captureCleanupConfirmed:v.captureCleanupConfirmed,browserClosed:true})
+}
+export async function launchTestPage(options){
+ const o=launchOptions(options),exe=await verifyExe(o.executable,o.sha256),child=ownerChild(exe,o.url,o.ttlSeconds)
+ let token='',manifest=null,investigation=null,configurationIssued=false,closing=null,manifestCleanup=null
+ const cleanup=()=>manifestCleanup??(manifestCleanup=cleanManifest(manifest))
+ try{
+  const ready=launchReady(await child.read(0,20000),child,o);token=ready.token;child.forgetReady()
+  if(o.mode==='sdk')investigation=await openInvestigation({executable:exe,sha256:o.sha256,session:token,targetId:ready.targetId,origin:o.origin,sources:o.sources,maxSeconds:o.maxSeconds,allowAdHocProgram:o.allowAdHocProgram})
+  else manifest=await privateManifest(exe,o.sha256,ready.targetId,o.origin,o)
+  // Automatic owner exit also clears the ephemeral manifest. Explicit close
+  // awaits the same cleanup receipt (not a second delete).
+  child.exit.then(()=>{token='';return cleanup()}).catch(()=>{})
+  const close=()=>{
+   if(closing)return closing
+   closing=(async()=>{
+    let receipt
+    try{
+     // SDK close fences its own capture ticket. Native detach remains the
+     // authority for cleanup, including if the in-flight SDK call failed.
+     if(!child.ended()&&investigation)await investigation.close().catch(()=>{})
+     if(!child.ended()&&token)await localRequest(token,['detach']).catch(()=>{})
+     const v=await child.read(1,15000),exit=await child.finish(5000)
+     receipt=launchClosed(v,exit,child)
+    }catch{
+     child.kill();await child.finish(3000).catch(()=>{})
+     receipt=frozen({status:'partial',state:'unconfirmed',reason:'cleanup-unconfirmed',captureCleanupConfirmed:null,browserClosed:null})
+    }finally{token=''}
+    const manifestRemoved=await cleanup()
+    return frozen({...receipt,...(manifest?{manifestRemoved}:{})})
+   })()
+   return closing
+  }
+  const page=frozen({origin:o.origin,targetId:ready.targetId,browserEndpoint:'http://127.0.0.1:'+ready.port,ttlSeconds:o.ttlSeconds,scope:'exact-owned-test-page-metadata'})
+  if(o.mode==='sdk'){
+   const publicInvestigation={get hasPlan(){return investigation.hasPlan}}
+   // A closed owner must not make a new IPC call to an expired port. All
+   // active investigation semantics stay in the existing native+SDK handle.
+   for(const key of ['beginPlan','planStatus','finishPlan','arm','status','stop','cancel','summary','glintCatalog','runGlint','close'])publicInvestigation[key]=async(...args)=>{
+    if(closing||child.ended())stop('CLOSED')
+    return investigation[key](...args)
+   }
+   return frozen({mode:'sdk',page,investigation:frozen(publicInvestigation),close})
+  }
+  const takeMcpConfiguration=()=>{
+   if(closing||child.ended())stop('CLOSED')
+   if(configurationIssued)stop('INVESTIGATION_USED')
+   configurationIssued=true
+   const env=Object.fromEntries(['SystemRoot','WINDIR'].filter(k=>typeof process.env[k]==='string').map(k=>[k,process.env[k]]))
+   env.TRACEGLINT_SESSION=token
+   return frozen({command:exe,args:frozen(['mcp','--investigation-manifest',manifest.path]),env:frozen(env)})
+  }
+  return frozen({mode:'mcp',page,takeMcpConfiguration,close})
+ }catch(e){
+  if(token&&!child.ended())await localRequest(token,['detach']).catch(()=>{})
+  try{await child.finish(5000)}catch{child.kill();await child.finish(3000).catch(()=>{})}
+  await cleanManifest(manifest)
+  if(e instanceof EvidenceError)throw e
+  stop('LAUNCH_START_FAILED')
+ }
 }

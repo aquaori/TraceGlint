@@ -157,6 +157,16 @@ fn chrome_program() -> PathBuf {
         PathBuf::from(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
     } else if cfg!(target_os = "macos") {
         PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+    } else if cfg!(target_os = "linux") {
+        [
+            "/usr/bin/google-chrome",
+            "/usr/bin/google-chrome-stable",
+            "/usr/bin/chromium",
+        ]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("/usr/bin/chromium"))
     } else {
         PathBuf::from("/usr/bin/chromium")
     }
