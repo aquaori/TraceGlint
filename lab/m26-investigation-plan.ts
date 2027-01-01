@@ -111,7 +111,7 @@ try{
   const prefix=resolve(process.env.TRACEGLINT_MCP_PREFIX??'output/m6-official-mcp-oracle'),req=createRequire(join(prefix,'package.json')),{Client}=req('@modelcontextprotocol/client'),{StdioClientTransport}=req('@modelcontextprotocol/client/stdio')
   const manifest=save('mcp.json',JSON.stringify({schema:'traceglint.mcp.investigation.v1',executable:bin,sha256:nativeSHA256,targetId:pageId,origin:lab.origin,sources:'both',maxSeconds:30,allowAdHocProgram:true}))
   const client=new Client({name:'traceglint-plan-workflow',version:'0.1.0'},{versionNegotiation:{mode:'legacy'}})
-  const trans=new StdioClientTransport({command:process.execPath,args:[join(prefix,'node_modules','traceglint-evidence-mcp','server.mjs'),'--investigation-manifest',manifest],env:{TRACEGLINT_SESSION:sdkSession},stderr:'pipe'})
+  const nativeMcp=process.env.TRACEGLINT_NATIVE_MCP==='1',trans=new StdioClientTransport({command:nativeMcp?bin:process.execPath,args:[...(nativeMcp?['mcp']:[join(prefix,'node_modules','traceglint-evidence-mcp','server.mjs')]),'--investigation-manifest',manifest],env:{TRACEGLINT_SESSION:sdkSession},stderr:'pipe'})
   const tool=async(name:string,args:object)=>{const r=await client.callTool({name,arguments:args});assert.ok(!r.isError,JSON.stringify(r));return r.structuredContent}
   try{
    await client.connect(trans)
@@ -120,7 +120,7 @@ try{
    const start=await tool('traceglint_begin_investigation',{plan});assert.equal(start.ready,true);assert.equal(start.witness.state,'armed')
    const waiting=tool('traceglint_investigation_status',{waitMs:3000});await invoke(lab.page,'actual-mcp');const w=await waiting;assert.equal(w.witness.state,'matched')
    const end=await tool('traceglint_finish_investigation',{mode:'stop'});assert.equal(end.analysis.verdict,'pass');assert.deepEqual(end.analysis.result,{errors:1,warnings:1});assert.equal(end.capture.cleanup,true);assert.equal(end.witness.state,'matched')
-   report.push({mcp:{tools:names,toolDefinitionBytes:Buffer.byteLength(JSON.stringify(listed)),start,witness:w.witness,end,independentServer503:1}})
+   report.push({mcp:{adapter:nativeMcp?'native':'node',tools:names,toolDefinitionBytes:Buffer.byteLength(JSON.stringify(listed)),start,witness:w.witness,end,independentServer503:1}})
   }finally{await client.close()}
  }
  assert.equal(direct(['status']).binding[0],peerId)

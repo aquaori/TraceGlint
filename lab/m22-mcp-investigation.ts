@@ -16,6 +16,7 @@ import {bin,cli} from './client.ts'
 const sha=createHash('sha256').update(readFileSync(bin)).digest('hex')
 const prefix=resolve(process.env.TRACEGLINT_MCP_PREFIX??'output/m6-official-mcp-oracle'),req=createRequire(join(prefix,'package.json')),{Client}=req('@modelcontextprotocol/client'),{StdioClientTransport}=req('@modelcontextprotocol/client/stdio')
 const exe=join(prefix,'node_modules','traceglint-evidence-mcp','server.mjs')
+const nativeMcp=process.env.TRACEGLINT_NATIVE_MCP==='1',command=nativeMcp?bin:process.execPath,serverArgs=nativeMcp?['mcp']:[exe]
 const dir=mkdtempSync(join(realpathSync.native('output'),'m22-mcp-investigation-')),files:string[]=[]
 const save=(name:string,v:unknown)=>{const p=join(dir,name);writeFileSync(p,JSON.stringify(v),{flag:'wx'});files.push(p);return p}
 const names=['traceglint_begin_investigation','traceglint_finish_investigation','traceglint_investigation_status','traceglint_investigation_summary']
@@ -37,7 +38,7 @@ async function processMemory(adapterPid:number){
  return {native:select(nativePid),adapter:select(adapterPid)}
 }
 async function rawClient(manifest:string,sessionOverride=session){
- const child=spawn(process.execPath,[exe,'--investigation-manifest',manifest],{env:{...process.env,TRACEGLINT_SESSION:sessionOverride},stdio:['pipe','pipe','pipe'],windowsHide:true})
+ const child=spawn(command,[...serverArgs,'--investigation-manifest',manifest],{env:{...process.env,TRACEGLINT_SESSION:sessionOverride},stdio:['pipe','pipe','pipe'],windowsHide:true})
  owned.add(child);const exited=once(child,'exit');let stderr='',next=0
  child.stderr!.on('data',b=>{stderr+=String(b);assert.ok(stderr.length<8192)})
  const rl=createInterface({input:child.stdout!}),pending=new Map<number,(value:any)=>void>()
@@ -56,12 +57,12 @@ try{
  call(['bind',peerId])
  const base={schema:'traceglint.mcp.investigation.v1',executable:bin,sha256:sha,targetId:pageId,origin:app.origin,sources:'network',maxSeconds:10}
  const invalid=save('invalid.json',{...base,rawCdp:true})
- const bad=spawnSync(process.execPath,[exe,'--investigation-manifest',invalid],{env:{...process.env,TRACEGLINT_SESSION:session},encoding:'utf8',windowsHide:true,timeout:10000})
+ const bad=spawnSync(command,[...serverArgs,'--investigation-manifest',invalid],{env:{...process.env,TRACEGLINT_SESSION:session},encoding:'utf8',windowsHide:true,timeout:10000})
  assert.notEqual(bad.status,0);assert.match(bad.stderr,/INVALID_CONFIGURATION/);assert.ok(!bad.stderr.includes(session))
  for(const allow of [true,false]){
   const manifest=save('grant-'+allow+'.json',{...base,sources:allow?'network':'console',allowAdHocProgram:allow})
   const c=new Client({name:'mcp-investigation-oracle',version:'0.1.0'},{versionNegotiation:{mode:allow?'legacy':{pin:'2026-07-28'}}})
-  const transport=new StdioClientTransport({command:process.execPath,args:[exe,'--investigation-manifest',manifest],env:{TRACEGLINT_SESSION:session},stderr:'pipe'})
+  const transport=new StdioClientTransport({command,args:[...serverArgs,'--investigation-manifest',manifest],env:{TRACEGLINT_SESSION:session},stderr:'pipe'})
   try{
    await c.connect(transport)
    const listed=(await c.listTools()).tools,tools=listed.map((t:any)=>t.name).sort()
@@ -98,7 +99,7 @@ try{
  eof.child.stdin!.end();const end=await Promise.race([eof.exited,delay(5000).then(()=>{throw Error('EOF cleanup did not finish')})]);assert.equal(end[0],0,eof.stderr())
  eof.closeReader();owned.delete(eof.child)
  const closed=call(['status']).runs.find((r:any)=>r.run===ar.run);assert.equal(closed.state,'cancelled');assert.equal(closed.cleanup,true)
- rows.push({normalEof:{run:ar.run,state:closed.state,cleanup:true},processMemory:{idle:idleMemory,armed:armedMemory,meaning:'one Windows sample; separate native and Node adapter processes, not matched benchmark or total browser memory'}})
+ rows.push({normalEof:{run:ar.run,state:closed.state,cleanup:true},processMemory:{idle:idleMemory,armed:armedMemory,meaning:'one Windows sample; separate daemon and adapter processes, not matched benchmark or total browser memory'}})
  // Native arm has really executed, but its reply is still in flight when stdin
  // closes. The adapter must await that bounded operation then cancel its ticket.
  const [daemonPort,secret]=session.split('.'),relaySockets=new Set<Socket>()
@@ -142,7 +143,7 @@ try{
  assert.equal(call(['status']).runs.find((r:any)=>r.run===legacy).state,'armed')
  assert.equal(call(['stop',String(legacy)]).cleanup,true);rows.push({foreignActiveUnaffected:true})
  assert.deepEqual(hits,['/api/peer-ignored','/api/network','/api/peer-ignored','/api/console'])
- const path='output/m22-mcp-investigation-'+Date.now()+'.json';writeFileSync(path,JSON.stringify({utc:new Date().toISOString(),sha256:sha,hits,rows,limitations:'Task driver was Playwright, not an autonomous model. Tool-schema bytes are not tokens. One local isolated Chromium fixture.'},null,2)+'\n',{flag:'wx'});console.log(path,'actual legacy/modern MCP grant, normal EOF cancellation, abrupt TTL, foreign owner untouched')
+ const path='output/m22-mcp-investigation-'+Date.now()+'.json';writeFileSync(path,JSON.stringify({utc:new Date().toISOString(),sha256:sha,adapter:nativeMcp?'native':'node',hits,rows,limitations:'Task driver was Playwright, not an autonomous model. Tool-schema bytes are not tokens. One local isolated Chromium fixture.'},null,2)+'\n',{flag:'wx'});console.log(path,'actual legacy/modern MCP grant, normal EOF cancellation, abrupt TTL, foreign owner untouched')
 }finally{
  for(const p of owned){if(p.exitCode===null){p.kill();await Promise.race([once(p,'exit'),delay(2000)])}}
  try{if(session)cli(session,['detach'])}finally{await app.close();for(const p of files){assert.ok(lstatSync(p).isFile()&&!lstatSync(p).isSymbolicLink()&&dirname(realpathSync.native(p))===realpathSync.native(dir));unlinkSync(p)}rmdirSync(dir)}

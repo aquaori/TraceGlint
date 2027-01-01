@@ -11,11 +11,14 @@ use std::{
 use traceglint::{Error, INPUT, Result, Runtime, STALE, TIMEOUT, exit_code, glint, glint_script};
 use uuid::Uuid;
 
+mod mcp;
+
 const IPC: Error = Error(
     "IPC_ERROR",
     "Check TRACEGLINT_SESSION and runtime lifetime. Inspect status before retrying.",
 );
 const HELP: &str = "traceglint attach --port <isolated Chromium port>   (loopback only)
+traceglint mcp --investigation-manifest <absolute local grant.json> (native stdio; one investigation, host session required)
 Keep the returned session secret in TRACEGLINT_SESSION. Expires after 15 idle minutes.
 pages [offset] | bind <targetId> | start [seconds:1..300] | status
 start 60 --sources network|console (metadata only; subscribe to one CDP domain; unselected counts unknown)
@@ -242,6 +245,10 @@ fn send(args: &[String]) -> Result<Value> {
     send_timed(args, None)
 }
 fn send_timed(args: &[String], limit: Option<Instant>) -> Result<Value> {
+    let session = env::var("TRACEGLINT_SESSION").map_err(|_| IPC)?;
+    send_session(&session, args, limit)
+}
+fn send_session(session: &str, args: &[String], limit: Option<Instant>) -> Result<Value> {
     let time_left = |normally: Duration| -> Result<Duration> {
         let t = limit.map_or(normally, |until| {
             until
@@ -250,7 +257,6 @@ fn send_timed(args: &[String], limit: Option<Instant>) -> Result<Value> {
         });
         if t.is_zero() { Err(TIMEOUT) } else { Ok(t) }
     };
-    let session = env::var("TRACEGLINT_SESSION").map_err(|_| IPC)?;
     let (port, secret) = session.split_once('.').ok_or(STALE)?;
     let port = port.parse::<u16>().map_err(|_| STALE)?;
     Uuid::parse_str(secret).map_err(|_| STALE)?;
@@ -272,8 +278,33 @@ fn send_timed(args: &[String], limit: Option<Instant>) -> Result<Value> {
     stream
         .write_all(format!("{msg}\n").as_bytes())
         .map_err(|_| IPC)?;
-    let s = line(stream, 8192).map_err(|_| TIMEOUT)?;
-    serde_json::from_str(&s).map_err(|_| IPC)
+    // Read exactly one bounded native response until EOF. A finite deadline
+    // applies to the whole message, not independently to each fragment.
+    let until = Instant::now() + time_left(Duration::from_secs(24))?;
+    let mut data = Vec::new();
+    let mut buf = [0; 2048];
+    loop {
+        let remaining = until.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(TIMEOUT);
+        }
+        stream.set_read_timeout(Some(remaining)).map_err(|_| IPC)?;
+        let n = stream.read(&mut buf).map_err(|_| TIMEOUT)?;
+        if n == 0 {
+            break;
+        }
+        if data.len() + n > 8192 {
+            return Err(IPC);
+        }
+        data.extend_from_slice(&buf[..n]);
+    }
+    if data.is_empty() {
+        return Err(TIMEOUT);
+    }
+    if data.last() != Some(&b'\n') || data[..data.len() - 1].contains(&b'\n') {
+        return Err(IPC);
+    }
+    serde_json::from_slice(&data).map_err(|_| IPC)
 }
 
 fn file(path: &str) -> Result<String> {
@@ -301,6 +332,13 @@ fn cli() -> Result<Value> {
         ["__profile_guard"] => {
             traceglint::artifacts::serve_guard()?;
             std::process::exit(0)
+        }
+        ["mcp", "--investigation-manifest", path] => std::process::exit(mcp::run(path)),
+        ["mcp", ..] => {
+            eprintln!(
+                "TraceGlint: INVALID_CONFIGURATION. Native stdio supports only mcp --investigation-manifest <absolute local grant.json>; use the Node adapter for sealed-session or offline exports."
+            );
+            std::process::exit(2)
         }
         ["--version"] => Ok(json!({"status":"ok","version":env!("CARGO_PKG_VERSION")})),
         ["capabilities"] => Ok(glint::capabilities()),

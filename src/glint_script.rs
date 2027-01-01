@@ -956,6 +956,11 @@ pub fn compile(input: &str) -> CResult<Compiled> {
     }
 }
 
+/// Native metadata-only discovery. The same catalog backs the authenticated
+/// daemon endpoint; there is no second catalog or parser in the MCP transport.
+pub fn metadata_catalog() -> Value {
+    ad_hoc_catalog(false)
+}
 pub(crate) fn ad_hoc_catalog(allow_values: bool) -> Value {
     let mut fields = glint::field_catalog();
     if let Some(sources) = fields.as_object_mut() {
