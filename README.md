@@ -84,7 +84,7 @@ See the [release validation guide](docs/release-validation.md) and [explicit S01
 
 ## Development branch preview
 
-The released alpha and locally tested post-alpha work are not interchangeable. See [the preview guide](docs/post-alpha-preview.md) for the Rust comparison fixes, Glint group/summary/window operators, optional TypeScript/MCP evidence readers and explicitly bounded live investigation grants, selective capture, text Glint and unpublished native npm rehearsal. Published alpha users should not rely on cross-run comparisons across different worker depths or correlation-operation selections.
+The released alpha and locally tested post-alpha work are not interchangeable. See [the preview guide](docs/post-alpha-preview.md) for the Rust comparison fixes, Glint group/summary/window operators, optional TypeScript/MCP evidence readers and explicitly bounded live investigation grants, selective capture, text Glint and the [unpublished native npm rehearsal](packaging/npm/README.md) (actual Windows offline install; no registry publication). Published alpha users should not rely on cross-run comparisons across different worker depths or correlation-operation selections.
 
 ## License
 

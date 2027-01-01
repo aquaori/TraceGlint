@@ -2,12 +2,15 @@ import {createReadStream} from 'node:fs'
 import {lstat,realpath} from 'node:fs/promises'
 import {createHash} from 'node:crypto'
 import {fileURLToPath} from 'node:url'
-import {dirname,basename,join} from 'node:path'
-// This preview pins the released alpha, not a mutable dev build. No environment or registry fallback.
-const target=Object.freeze({platform:'win32',arch:'x64',name:'traceglint-native-win32-x64',sha256:'7410619def5003b09d08c861d96713cf792b8754192e6c9ae56a98258e9b0206',bytes:2272768})
-export const nativeRelease=Object.freeze({release:'v0.1.0-alpha',platform:target.platform,arch:target.arch,sha256:target.sha256,bytes:target.bytes})
+import {basename} from 'node:path'
+import identity from './native-target.json' with {type:'json'}
+// This wrapper's own package pins one reviewed native binary. Never trust a
+// digest supplied by the native dependency itself, PATH or the environment.
+const target=Object.freeze({...identity})
+export const nativeRelease=Object.freeze({release:target.release,platform:target.platform,arch:target.arch,sha256:target.sha256,bytes:target.bytes})
 const refuse=code=>{const e=new Error(code);e.code=code;throw e}
 export async function nativeBinaryPath(){
+ if(target.platform!=='win32'||target.arch!=='x64'||target.name!=='traceglint-native-win32-x64'||typeof target.release!=='string'||!/^([a-f0-9]{64})$/.test(target.sha256)||!Number.isSafeInteger(target.bytes)||target.bytes<=0||target.bytes>=10_000_000)refuse('INVALID_NATIVE')
  if(process.platform!==target.platform||process.arch!==target.arch)refuse('UNSUPPORTED_PLATFORM')
  let path;try{const candidate=fileURLToPath(import.meta.resolve(target.name+'/binary'));if(basename(candidate)!=='traceglint.exe')refuse('INVALID_NATIVE');const st=await lstat(candidate)
   if(!st.isFile()||st.size!==target.bytes)refuse('INVALID_NATIVE');path=await realpath(candidate)
