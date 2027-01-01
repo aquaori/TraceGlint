@@ -54,7 +54,7 @@ export function openInvestigation(options:InvestigationOptions):Promise<Readonly
  /** One attempt. A lost reply is recovered using status/cancel, never a repeat arm. */
  arm(seconds?:number):Promise<InvestigationState>;
  status():Promise<InvestigationState>; stop():Promise<InvestigationState>;cancel():Promise<InvestigationState>;
- summary():Promise<Summary>; runGlint(source:string):Promise<FrozenResult>;
+ summary():Promise<Summary>; glintCatalog():Promise<GlintCatalog>; runGlint(source:string):Promise<FrozenResult>;
  /** Cancel only this investigation when needed; leaves the host daemon and browser open. */
  close():Promise<InvestigationState>;
 }>>;

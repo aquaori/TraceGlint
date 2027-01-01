@@ -214,6 +214,7 @@ export async function openInvestigation(options){
   stop:()=>guard(async()=>{if(!attempted)stop('NOT_CAPTURED');return state(await call(['capture-stop',ticket]))}),
   cancel:()=>guard(async()=>{attempted=true;return state(await call(['capture-cancel',ticket]))}),
   summary:()=>guard(async()=>{const id=await sealed(),s=summary(await call(['export',String(id)]));if(s.run!==id||s.scope.networkEnabled!==network||s.scope.consoleEnabled!==consoleEnabled||s.scope.integerCodeRequested||s.scope.additionalOrigin||!s.scope.extended||Object.values(s.scope.extended).some(Boolean))stop('INVALID_EVIDENCE');return s}),
+  glintCatalog:()=>guard(async()=>{if(!allowProgram)stop('AD_HOC_NOT_GRANTED');const id=await sealed();return glintSchema(await call(['glint-catalog','metadata']),id,false)}),
   runGlint:source=>guard(async()=>{
    if(!allowProgram)stop('AD_HOC_NOT_GRANTED')
    if(typeof source!=='string'||!source.length||Buffer.byteLength(source)>4096||source.includes('\0'))stop('INVALID_INPUT')

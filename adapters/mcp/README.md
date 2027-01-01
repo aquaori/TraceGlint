@@ -52,3 +52,32 @@ Only available tools/refs are advertised. If the manifest intentionally has no m
 The optional stdio process uses the official MCP server library; no install/download or registry publishing at runtime. Maximum 8 KiB input frame/256 lines/512 KiB lifetime input and 8 KiB serialized tool result (including compatibility text plus structured result). Output exceeding that limit returns `MCP_OUTPUT_LIMIT` without partial values; narrow the operator-approved recipe. The existing SDK has four concurrent read slots. Closing the adapter does not detach or close the user's daemon/browser. Resource accounting distinguishes this optional Node process from the native resident daemon.
 
 For local offline-package testing with the independent official MCP client, run `pwsh -NoProfile -File lab/m6-mcp.ps1 -Offline -Live` from the repository after building the selected preview executable and caching the explicit test dependencies. Real tests use disposable Chromium, strictly synthetic backend/data and both legacy and modern MCP negotiation. No arbitrary remote access or OS-level privilege isolation is claimed; don't give an untrusted process the original token. The adapter and SDK remain a local preview, not npm publication; official dependencies carry their own licenses.
+
+## Separately configured one-shot live investigation
+
+This is an additional opt-in launch mode, not an upgrade to the privileges of the sealed-session or offline modes. The trusted host first attaches TraceGlint to an existing isolated loopback Chromium test profile and obtains the exact target ID from its Playwright/test owner. Save a private local manifest, for example:
+
+```json
+{
+  "schema": "traceglint.mcp.investigation.v1",
+  "executable": "C:/test-tools/traceglint.exe",
+  "sha256": "<actual 64-digit lowercase release SHA-256>",
+  "targetId": "<actual page target ID>",
+  "origin": "http://127.0.0.1:3000",
+  "sources": "network",
+  "maxSeconds": 20,
+  "allowAdHocProgram": true
+}
+```
+
+Set TRACEGLINT_SESSION only in the trusted MCP process environment. Launch the installed adapter with `--investigation-manifest ABSOLUTE-CANONICAL-MANIFEST.json`. Never put the bearer in the manifest or tool arguments. The profile and exact target/origin must be explicitly owned/authorized by the host. Choose sources both/network/console and a 1–60 s maximum. The agent cannot choose another target, widen the source set, or gain value projections in this mode.
+
+- `traceglint_begin_investigation` arms the one permitted window, optionally with a shorter duration.
+- `traceglint_investigation_status` reads the same ticket, including recovery after a lost arm reply.
+- `traceglint_finish_investigation` (stop or cancel) closes only that observation. Trigger the application action separately through the authorized Playwright/test driver.
+- `traceglint_investigation_summary` reads the sealed counts/coverage; null is not collected, not zero.
+- If explicitly enabled, `traceglint_investigation_glint_schema` and `traceglint_investigation_glint` discover static metadata fields and compose a bounded read-only program over the same sealed run. No imported views, actual-value projection, or new observation from Glint.
+
+The one-use grant is not a browser controller or a persistent background recorder. On a lost reply, do not call begin again; inspect status or cancel, which fences a late arm. A normal stdin EOF cancels the adapter's own active window, leaving the host daemon and browser open; an abrupt process termination is bounded by the native capture TTL. Cleanup unconfirmed is signaled as a partial receipt/error, not optimistic success. Another holder of the full native session credential is already trusted with its broader native interface. Keep the session in the host and do not expose it to model-generated arbitrary commands.
+
+The real local holdout for this adapter is lab/m22-mcp-investigation.ts. It uses both official protocol versions, independent application server/Playwright evidence, a normal stdin EOF while armed, another EOF while an already-successful native arm's reply is delayed, a hard termination of the fixture's own adapter process followed by native expiry, and an overlapping foreign capture. These are tool integration tests, not autonomous Agent or production safety scores.

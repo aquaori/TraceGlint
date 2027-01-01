@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// Optional, operator-selected stdio evidence reader. Never exposes browser control or caller paths.
+// Optional operator-selected stdio reader or explicit one-use observation grant.
+// No arbitrary browser control, caller paths, page selection or bearer tool arguments.
 import {McpServer} from '@modelcontextprotocol/server'
 import {serveStdio,StdioServerTransport} from '@modelcontextprotocol/server/stdio'
 import {z} from 'zod/v4'
-import {parseSealedSummary,openEvidenceReader,EvidenceError} from 'traceglint-evidence-sdk'
+import {parseSealedSummary,openEvidenceReader,openInvestigation,EvidenceError} from 'traceglint-evidence-sdk'
 import {open,lstat,realpath} from 'node:fs/promises'
 import {isAbsolute,resolve} from 'node:path'
 import {Transform} from 'node:stream'
@@ -70,6 +71,50 @@ async function sessionMode(path){
  }catch(e){reader.close();throw e}
  return {runs,reader,names}
 }
+// Separate, intentional grant; never extend the privileges of sealed-session mode.
+const investigationShape=z.strictObject({
+ schema:z.literal('traceglint.mcp.investigation.v1'),
+ executable:z.string(),sha256:z.string(),
+ targetId:z.string(),origin:z.string(),sources:z.enum(['both','network','console']),
+ maxSeconds:z.number().int().min(1).max(60),allowAdHocProgram:z.boolean().optional()
+})
+async function investigationMode(path){
+ const {text}=await localText(path,8192),cfg=investigationShape.parse(JSON.parse(text))
+ const session=process.env.TRACEGLINT_SESSION
+ delete process.env.TRACEGLINT_SESSION
+ const investigation=await openInvestigation({executable:cfg.executable,sha256:cfg.sha256,session,targetId:cfg.targetId,origin:cfg.origin,sources:cfg.sources,maxSeconds:cfg.maxSeconds,allowAdHocProgram:cfg.allowAdHocProgram===true})
+ const pending=new Set();let closing=false,closed
+ const perform=fn=>{
+  if(closing)return Promise.resolve(err('CLOSED'))
+  const p=guarded(fn);pending.add(p);void p.then(()=>pending.delete(p),()=>pending.delete(p));return p
+ }
+ const close=()=>{
+  if(closed)return closed
+  closing=true
+  return closed=(async()=>{
+   // An EOF can arrive while an arm request is awaiting its reply.
+   // Let that one bounded request settle, then cancel only this ticket.
+   await Promise.allSettled([...pending])
+   try{const final=await investigation.close();if(final.cleanup===false){process.stderr.write('TraceGlint: CLEANUP_INCOMPLETE\n');process.exitCode=4}}
+   catch(e){process.stderr.write('TraceGlint: '+(e instanceof EvidenceError?e.code:'CLEANUP_INCOMPLETE')+'\n');process.exitCode=4}
+  })()
+ }
+ return {investigation,perform,close,sources:cfg.sources,maxSeconds:cfg.maxSeconds,allowAdHocProgram:cfg.allowAdHocProgram===true}
+}
+function investigationFactory({investigation,perform,sources,maxSeconds,allowAdHocProgram}){
+ const srv=base('One operator-granted isolated page investigation, '+sources+' metadata, at most '+maxSeconds+' seconds. Arm before the separately authorized application action, then seal and inspect. The tool cannot act on the page. Null unobserved counts are not zero. Never re-arm after a lost reply; inspect the same grant or cancel it.')
+ const observe={readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false}
+ const finish={...observe,idempotentHint:true}
+ srv.registerTool('traceglint_begin_investigation',{title:'Arm the granted investigation',description:'Begin the one permitted observation window before the separate test driver acts. Returns the armed state. No prior history.',inputSchema:z.strictObject({seconds:z.number().int().min(1).max(maxSeconds).optional().describe('Observation duration; defaults to the grant maximum.')}),annotations:observe},async({seconds})=>perform(()=>investigation.arm(seconds)))
+ srv.registerTool('traceglint_investigation_status',{title:'Check the same investigation',description:'Read the current or terminal state, including recovery after a lost arm reply. Does not arm a new run.',inputSchema:z.strictObject({}),annotations},async()=>perform(()=>investigation.status()))
+ srv.registerTool('traceglint_finish_investigation',{title:'Finish or cancel the investigation',description:'Seal this capture after the action, or cancel incomplete work (also fences a delayed arm). Never closes the browser or host daemon.',inputSchema:z.strictObject({mode:z.enum(['stop','cancel']).describe('stop after the action; cancel for incomplete or abandoned observation.')}),annotations:finish},async({mode})=>perform(()=>mode==='stop'?investigation.stop():investigation.cancel()))
+ srv.registerTool('traceglint_investigation_summary',{title:'Read the sealed investigation summary',description:'Counts and coverage for the finished observation. Null counts were not collected; incomplete data is not proof of absence.',inputSchema:z.strictObject({}),annotations},async()=>perform(()=>investigation.summary()))
+ if(allowAdHocProgram){
+  srv.registerTool('traceglint_investigation_glint_schema',{title:'Discover allowed Glint fields',description:'Read the static metadata field and syntax catalog for the sealed investigation. Check its actual source coverage separately.',inputSchema:z.strictObject({}),annotations},async()=>perform(()=>investigation.glintCatalog()))
+  srv.registerTool('traceglint_investigation_glint',{title:'Analyze the sealed investigation with Glint',description:'Compose retained metadata into typed values and tri-state assertions. For example: let n = network.requests | count; return n.count. No new capture, browser action, actual-value projection, or imported view.',inputSchema:z.strictObject({source:z.string().min(1).max(4096).describe('Bounded Glint program source, not JavaScript or a file path.')}),annotations},async({source})=>perform(()=>investigation.runGlint(source)))
+ }
+ return srv
+}
 function base(instructions){
  return new McpServer({name:'traceglint-evidence',version:'0.1.0-dev.0'},{capabilities:{tools:{}},instructions})
 }
@@ -114,12 +159,12 @@ function liveFactory({runs,reader,names}){
 }
 async function main(){
  const args=process.argv.slice(2)
- const live=args[0]==='--session-manifest'
+ const live=args[0]==='--session-manifest',investigate=args[0]==='--investigation-manifest'
  let state
- if(live){if(args.length!==2)invalid();state=await sessionMode(args[1])}
+ if(live||investigate){if(args.length!==2)invalid();state=await (investigate?investigationMode(args[1]):sessionMode(args[1]))}
  else state=await loadFiles(args)
- const factory=()=>live?liveFactory(state):offlineFactory(state)
- const close=()=>{if(live)state.reader.close()}
+ const factory=()=>investigate?investigationFactory(state):live?liveFactory(state):offlineFactory(state)
+ const close=()=>{if(investigate)return state.close();if(live)state.reader.close()}
  // Bound stdin frames, total input and work; the native read API also bounds its own wire frames.
  let nlines=0,total=0,remaining=0
  const cap=new Transform({transform(chunk,_,next){
