@@ -56,7 +56,7 @@ try {
 
 Wait for the capture to be ready before performing the action. Seal it with stop before an independent reload: a navigation during capture can invalidate the document boundary. Partial/unknown is not zero or success. Use a short capture, avoid your signed-in browser, and keep the session credential private. The program leaves your test browser open when detached.
 
-Discover the actual schema using traceglint capabilities (all source names and typed fields) and traceglint help glint (syntax). The main sources are network.requests, console.events and run.coverage; the names are not bare "network" or "console". Try a small query such as network.requests | where status >= 400 | count. Do not guess a field or treat inaccessible data as empty.
+Discover the actual schema using traceglint capabilities (alpha-2 source names and typed fields) and traceglint help glint (syntax). In later development builds, `traceglint capabilities topics` lists focused offline guides; `traceglint capabilities network`, `dom`, `memory`, or `performance` provides the relevant commands and permission boundaries; `traceglint capabilities sources` supplies the shared exact typed-field registry. The main sources are network.requests, console.events and run.coverage; the names are not bare "network" or "console". Try a small query such as network.requests | where status >= 400 | count. Do not guess a field or treat inaccessible data as empty.
 
 For a more involved investigation, write a few lines of Glint:
 

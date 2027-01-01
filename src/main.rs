@@ -37,7 +37,7 @@ response-project <own-lease> <1..30 seconds> <loopback route> <local-shape.json>
 start 60 --response-match /path result.state enum:saved (opt in: only equality boolean, check state; int:N and bool:true/false also available)
 start 60 --include-origin http://127.0.0.1:3001   (one additional test API, metadata only)
 storage-snapshot local|session|cookie|indexed-db|cache|service-worker <key> [--integer]\nrecord-snapshot idb <db> <store> <key> [--field name] | record-snapshot cache <cache> </path> --field name\nstorage-diff <old-ref> <new-ref> (same key, scope and projection)\nsource-map <own-lease> <build-manifest.json> <original-source> <line:1-based> <column:1-based>\ndebug-arm <own-lease> <manifest> <source> <line> <column> <local-name> <seconds:1..20>\nsandbox <own-lease> debug-status | debug-cancel\nstart <seconds> --correlate </endpoint> <numeric-op> | correlate <sealed-run>\nsandbox-open <same-origin-test-URL> <TTL:2..180> (new empty temporary context)\nsandbox <own-lease> offline | throttle <latencyMs> <kilobitsPerSec> | cache-off | viewport <w> <h> | probe-style <selector> <px-property> | clear | close (never on borrowed pages)\naccessibility <simple-selector> [--in-open-shadow <host-selector>] (bounded role/state/box, no name text)\nvisibility <simple-selector> (computed CSS self/ancestor blockers; not pixel visibility)\nhit-test <simple-selector> [--suspect <simple-selector>] (read-only center point)\nelement-snapshot <label> <simple-selector> [--suspect <simple-selector>] (frozen before/after boundary ref, not during capture)\nstop <run> | cancel <run> | detach
-capabilities | capabilities sources | help <topic> (offline focused discovery) | check <file.glint> | compile <file.glint> | run <run> <file.glint>
+capabilities | capabilities topics | capabilities <topic> | help <topic> (offline focused discovery) | check <file.glint> | compile <file.glint> | run <run> <file.glint>
 watch <active-run> <watch.glint> | project <own-lease> <project.glint> (explicit typed file forms; no browser action)
 query <run> 'network.requests | where status >= 400 | sort durationMs desc | take 5'
 query <run> 'console.events | where level == \"error\" | count'
@@ -407,7 +407,7 @@ fn topic_help(topic: &str) -> Result<Value> {
             "traceglint start 30 --sources network (or console; omit --sources for both)\nWait for state armed, perform one authorized action via the external driver, traceglint stop RUN; then query RUN. Seal before independent reload. Unselected or incomplete evidence is unknown. cancel RUN releases abandoned observation."
         }
         "query" | "plan" | "batch" | "run" | "capabilities" => {
-            "traceglint capabilities sources (compact exact source/field catalog + text aliases)\ntraceglint query RUN 'requests | where status >= 400 | count'\ntraceglint query RUN 'logs | where level == \"error\" | select seq,level | take 8'\nText aliases requests/network/http = network.requests, logs/console = console.events, coverage = run.coverage, messages = transport.messages, channels = transport.channels, targets = targets.events, projected = diagnostics.projected (grant still required). Typed JSON uses canonical names. Explicitly select fields; inspect REF OFFSET for paging. For cross-source composition see help glint. See help inspect for read-only shortcuts."
+            "traceglint capabilities topics (small topic index: choose a focused command page)\ntraceglint capabilities sources (compact exact source/field catalog + text aliases)\ntraceglint query RUN 'requests | where status >= 400 | count'\ntraceglint query RUN 'logs | where level == \"error\" | select seq,level | take 8'\nText aliases requests/network/http = network.requests, logs/console = console.events, coverage = run.coverage, messages = transport.messages, channels = transport.channels, targets = targets.events, projected = diagnostics.projected (grant still required). Typed JSON uses canonical names. Explicitly select fields; inspect REF OFFSET for paging. For cross-source composition see help glint. See help inspect for read-only shortcuts."
         }
         "inspect" | "errors" | "failed-requests" | "slow-requests" | "console-errors"
         | "http-errors" => {
@@ -434,8 +434,14 @@ fn topic_help(topic: &str) -> Result<Value> {
         "memory" | "heap-compare" | "heap-growth" => {
             "Discover candidates: traceglint heap-growth OLDER NEWER --names [--limit 1..10]. Without --names, top object-class rows are anonymous. Then heap-census FILE --class NAME; heap-inspect FILE --class NAME; heap-compare --class NAME OLDER NEWER; heap-class-cut FILE --class NAME --memory-mib 64. Growth is not leak proof. Use authorized raw files, matched GC/teardown, retaining paths and independent app evidence."
         }
-        "debugging" | "hit-test" | "visibility" | "accessibility" | "storage" => {
-            "Read-only exact bound page: traceglint visibility SELECTOR (self/ancestor computed CSS blockers, not a pixel/click guarantee); hit-test SELECTOR [--suspect SELECTOR]; accessibility SELECTOR; storage-snapshot local KEY. Explicitly authorized fresh own lease for control, actual-value projection and scoped source-map/debug-arm. No arbitrary eval, personal browser, or debugger ownership takeover. Run capabilities for detailed scope."
+        "dom" | "hit-test" | "visibility" | "accessibility" => {
+            "Read-only exact bound page, not during capture.\ntraceglint visibility SELECTOR (computed self/ancestor CSS blockers; no pixel/click guarantee)\ntraceglint hit-test SELECTOR [--suspect SELECTOR]\ntraceglint accessibility SELECTOR [--in-open-shadow HOST]\ntraceglint element-snapshot LABEL SELECTOR [--suspect SELECTOR]\nUse a unique simple selector. No scrolling/clicking; verify actual action and application state separately. See capabilities dom."
+        }
+        "storage" => {
+            "Read named entries from the exact bound local test page.\ntraceglint storage-snapshot local KEY [--integer] (also session, cookie, indexed-db, cache, service-worker; integer is for permitted named local/session values)\ntraceglint record-snapshot idb DB STORE KEY --field FIELD\ntraceglint record-snapshot cache CACHE /path --field FIELD\ntraceglint storage-diff OLD_REF NEW_REF\nOnly the same scoped key/projection can be compared. Actual integer/record fields require explicit authority; no arbitrary dump or storage mutation. Independent state/reload remains necessary."
+        }
+        "debugging" => {
+            "Explicit authorized fresh exclusive disposable lease only.\ntraceglint source-map OWN_LEASE BUILD_MANIFEST SOURCE LINE COLUMN\ntraceglint debug-arm OWN_LEASE BUILD_MANIFEST SOURCE LINE COLUMN LOCAL_NAME SECONDS (1..20)\ntraceglint sandbox OWN_LEASE debug-status (or debug-cancel)\nCoordinates are one-based and exact; source/map digests must match. No arbitrary eval, personal browser or debugger ownership takeover. Bounded simulation only on own lease; see capabilities debugging. For passive element inspection use capabilities dom."
         }
         "mcp" | "sdk" => {
             "The native CLI is standalone. Native MCP: traceglint mcp --investigation-manifest ABSOLUTE_GRANT_JSON with an operator-provided one-use authorized scope/session. SDK uses the same authenticated local runtime, no duplicate engine. Do not invent an authority grant or print a session bearer."
@@ -445,7 +451,7 @@ fn topic_help(topic: &str) -> Result<Value> {
         _ => {
             return Err(Error(
                 "HELP_TOPIC",
-                "Use traceglint help attach, launch, capture, query, inspect, transport, network, performance, memory, debugging, mcp, or glint; or traceglint --help. Help never attaches to a browser.",
+                "Use traceglint capabilities topics or help attach, launch, capture, query, inspect, transport, network, performance, memory, dom, storage, debugging, mcp, or glint; or traceglint --help. Help never attaches to a browser.",
             ));
         }
     };
@@ -480,6 +486,18 @@ fn cli() -> Result<Value> {
         ["--version"] => Ok(json!({"status":"ok","version":env!("CARGO_PKG_VERSION")})),
         ["capabilities"] => Ok(glint::capabilities()),
         ["capabilities", "sources"] => Ok(glint::source_capabilities()),
+        ["capabilities", "topics"] => Ok(glint::capability_topics()),
+        ["capabilities", topic] => {
+            let mut page = glint::capability_topic(topic)?;
+            let help = page["helpTopic"].as_str().ok_or(INPUT)?;
+            let usage = topic_help(help)?;
+            page["usage"] = usage["help"].clone();
+            Ok(page)
+        }
+        ["capabilities", ..] => Err(Error(
+            "CAPABILITY_TOPIC",
+            "Use traceglint capabilities topics to list the exact topic names.",
+        )),
         [
             "inspect",
             "errors" | "failed-requests" | "http-errors" | "console-errors" | "slow-requests",

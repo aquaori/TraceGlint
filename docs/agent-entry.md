@@ -24,3 +24,53 @@ Same Windows x64 optimized candidate, Chrome 159.0.8154.113. SHA-256 a4c3dc93e15
 This closes the deterministic discovery/inspection functionality, not the independent Agent usability benchmark. The earlier alpha-2 real Aevia blind repair used mostly CLI despite Glint; an independent next-use comparison with the improved entry, equally scoped alternatives and hidden application oracle is needed to establish whether agent learning, time-to-evidence, invalid calls and task efficiency improve. Do not infer token reduction from output bytes.
 
 Source packaging review: 227 staged source files including the five Skill documents and real entry test, no private architecture/decision/handoff/output paths. The packaging privacy scan deliberately refused the ordinary unremapped development executable; no new release archive was generated. A future distribution must use the remapped release build and its own complete release gate.
+
+## Focused capability discovery (current development source)
+
+Do not read a complete capability manifest merely to find one operation.
+The standalone executable can answer these questions offline before a
+browser, daemon or session exists:
+
+```text
+traceglint capabilities topics
+traceglint capabilities network
+traceglint capabilities dom
+traceglint capabilities storage
+traceglint capabilities performance
+traceglint capabilities memory
+traceglint capabilities sources
+```
+
+`topics` is the explicit discoverable index of 15 task areas. A focused
+page combines relevant details from the existing registered operations
+and exact canonical source/type registry, its explicit permission
+boundaries, and the same command usage as `help` for that topic. No field
+or permission is inferred from a guessed name. The alias names still
+apply only to textual Glint and do not change the canonical typed IR.
+An unknown topic produces an actionable `CAPABILITY_TOPIC` error, with
+no attempt to attach. Directly request a known topic; the index is useful
+when you do not know the available categories. Browse the complete exact
+typed-field registry with `capabilities sources`. These catalog reads do
+not require or inspect a session and do not grant actual access.
+
+The compatibility overview `capabilities` keeps its previous groups, source
+arrays and field types, with compact descriptions of some verbose entries.
+Use focused pages for future operation details rather than adding them to
+the finite legacy overview. The released alpha-2 binary does not include
+this new topic index; use its existing `capabilities` and exact help.
+
+Actual standalone Windows release binary SHA-256
+`7a16fe56b4568f9c4dcb2e2b8fdbcc46c983609d6f1278770a252df08a8c0a45`
+(4,180,480 bytes): prior full overview 8,170 bytes, current compatibility
+overview 8,015 bytes, focused registry 2,860 bytes, index 2,870 bytes.
+15 actual focused replies ranged from 1,012 to 5,177 bytes; network 2,224,
+DOM 1,441, storage 1,719, performance 1,617, memory 1,269. All replies are
+within the existing 8,192-byte limit without relaxing it. Same-build
+`lab/m47-capability-topics.ts` verified topic and command-help/authority
+parity, every canonical source across the pages and identical types, the
+legacy keys, aliases, invalid topics, and refusal to reveal the deliberately
+invalid inherited session canary. Same candidate strict Rust/TypeScript
+checks, real selective metadata presets and actual untouched TodoMVC
+visibility workflow passed. These are response sizes, not model token
+measurements or a demonstrated time advantage; an index plus a broad topic
+may cost as much as the old overview.

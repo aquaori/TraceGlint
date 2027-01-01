@@ -112,11 +112,11 @@ pub fn source_capabilities() -> Value {
 
 pub fn capabilities() -> Value {
     json!({"status":"ok","sources":{"network.requests":NETWORK,"console.events":CONSOLE,"transport.messages":crate::streams::FIELDS,"transport.channels":crate::streams::CHANNEL_FIELDS,"targets.events":crate::generations::FIELDS,"run.coverage":COVERAGE,"diagnostics.projected":crate::projected_rows::FIELDS},
-    "fieldTypes":field_catalog(),"discovery":"capabilities sources; help query; help inspect", "importableSnapshots":{"elements.boundary":{"via":"program view ref" ,"fields":crate::boundary::columns(),"maxRetained":8,"maxGapMs":5000,"maxSnapshotMs":2000},"storage.boundary":{"via":"program storage/record view ref; exact doc/side; same-origin reload; integers require allowProjectedValues","fields":crate::storage::boundary_columns(),"maxRetained":8,"maxGapMs":5000,"maxSnapshotMs":2000}}, "inspection":{"accessibility":"role/state/name presence/box; open shadow; no text/values","hit-test":"main document center; local CSS","visibility":"self/ancestor CSS blockers","element-snapshot":"before/after center point; frozen view, single document within 5s, sealed only","storage-snapshot":"named local/session/cookie/IDB/cache/SW entry; no raw values","storage-diff":"same key, projection, origin and target; eight fixed snapshots"},
+    "fieldTypes":field_catalog(),"discovery":"capabilities topics; capabilities sources; help query", "importableSnapshots":{"elements.boundary":{"via":"program view ref" ,"fields":crate::boundary::columns(),"maxRetained":8,"maxGapMs":5000,"maxSnapshotMs":2000},"storage.boundary":{"via":"program storage/record view ref; exact doc/side; same-origin reload; integers require allowProjectedValues","fields":crate::storage::boundary_columns(),"maxRetained":8,"maxGapMs":5000,"maxSnapshotMs":2000}}, "inspection":{"accessibility":"role/state/name presence/box; open shadow; no text/values","hit-test":"main document center; local CSS","visibility":"self/ancestor CSS blockers","element-snapshot":"before/after center point; frozen view, single document within 5s, sealed only","storage-snapshot":"named local/session/cookie/IDB/cache/SW entry; no raw values","storage-diff":"same key, projection, origin and target; eight fixed snapshots"},
     "controls":{"sandbox-open":"new expiring Chromium context; no borrowed pages","sandbox":"offline, throttle latencyMs kbps, cache-off, viewport, clear, close or numeric probe-style only on own lease"},
     "debugger":{"source-map":"pinned ordinary v3 map on owned lease, exact position only","debug-arm":"owned one-shot local; status/cancel","correlate":"opt-in page ledger; delivery, application and visible paint are distinct"},
     "watches":{"watch-open":"active run; four watches, 100..15000ms, metadata predicates/witness fields","await":"wait on a watch, not a browser action; cancel, timeout and seal are distinct"},"programs":{"glint":"help glint; check/compile FILE; run RUN FILE; watch ACTIVE_RUN FILE; project OWN_LEASE FILE; investigate PLAN","program":"sealed run, four typed lets/structured return; bounded JSON or program-file; no writes","run.coverage":"enabled/observed/dropped and metadata source completeness; disabled sources are unknown, not empty","diagnostics.projected":"sealed opt-in scalar leaves; sourceName/eventSeq identify event; programs require allowProjectedValues:true; values require explicit select","project-capture":"own lease, atomic 2–3 HTTP/Console/stream grants; missing stays partial"},"offlineArtifacts":{"trace-cpu":"two-pass CPU samples of one file-local profile, 512 MiB; --symbol exact or --hotspots opt-in bounded names","trace-slice":"streaming selected-thread instrumented union, 512 MiB max","trace-workbench":"one-read indexed timeline; foreground JSONL, up to 64 windows","heap-census":"large offline shallow object counts","heap-growth":"class and shallow diffs; --names opts in","heap-class-cut":"budgeted whole-class removal strong-graph size and shortest path","trace-record":"new local raw file in separately launched browser","trace-index":"Chrome Trace Event object with traceEvents","trace-window":"one OS thread/window in µs; nested/CPU/frame data when present","heap-record":"fresh own lease; existing isolated Playwright page via owner adapter and validated heap-store-stdin","heap-inspect":"named constructor counts and rooted strong projected retained graph","heap-compare":"ordered snapshot series; never infers a leak solely from growth"},
-    "additional":{"record-snapshot":"one named numeric IDB record or small cached JSON projection","transport":"--stream PATH; optional --json-id or --allow-query-metadata (path only). Frozen WS channels: null handshake/close/error time unobserved; errorCount is event count, retainedMessages counts rows. Own lease stream-project for bounded JSON.","targets.events":"--targets main/frame/direct workers; --nested depth2 same-origin dedicated workers; no payloads, foreign frames or pre-arm history"},
+    "additional":{"record-snapshot":"one named numeric IDB record or small cached JSON projection","transport":"--stream PATH, explicit projection/query scope; see capabilities transport","targets.events":"--targets main/frame/direct workers; --nested depth2 same-origin dedicated workers; no payloads, foreign frames or pre-arm history"},
     "aggregates":{"group":"network statusClass/method/outcome; console level; transport direction/format; bounded other/unknown","summarize":"network durationMs/bytes: observed/missing/min/max/mean; null if none","window":"run-relative [fromMs,toMs), 0..300000"},"operators":["where","window","sort","select","take","count","group","summarize","expect"],"comparisons":["==","!=",">",">=","<","<="],
     "scope":"Bind exact loopback page/main frame; arm before action. start 60 --sources network|console; unselected unknown. capture-arm grants target/origin/1..60s, one ticket; capture-status/stop/cancel recover.",
     "omitted":["headers","bodies","URL queries","console arguments","object handles"],
@@ -125,11 +125,259 @@ pub fn capabilities() -> Value {
     "example":"network.requests | where status >= 400 | sort durationMs desc | take 5"})
 }
 
+// Keep the old compatibility overview and typed source registry. New
+// functionality belongs to focused pages rather than an ever-growing
+// single tool reply. Topic discovery does not connect to a runtime.
+struct CapabilityTopic {
+    name: &'static str,
+    purpose: &'static str,
+    authority: &'static str,
+    help: &'static str,
+    sources: &'static [&'static str],
+    sections: &'static [&'static str],
+}
+const RUN_COVERAGE: &str = "run.coverage";
+const TOPICS: &[CapabilityTopic] = &[
+    CapabilityTopic {
+        name: "attach",
+        purpose: "Connect to an already-owned browser and bind the exact page",
+        authority: "Explicit isolated local browser; metadata observation only",
+        help: "attach",
+        sources: &[],
+        sections: &["scope", "limits"],
+    },
+    CapabilityTopic {
+        name: "launch",
+        purpose: "Start one fresh private test browser and obtain a ready handoff",
+        authority: "Explicit loopback URL and bounded owner TTL; never a personal profile",
+        help: "launch",
+        sources: &[],
+        sections: &["scope"],
+    },
+    CapabilityTopic {
+        name: "capture",
+        purpose: "Arm only needed sources, observe action, stop or cancel",
+        authority: "Exact bound page; explicitly grant projections separately",
+        help: "capture",
+        sources: &[RUN_COVERAGE],
+        sections: &[
+            "scope",
+            "limits",
+            "omitted",
+            "optIn",
+            "programs.project-capture",
+            "watches",
+        ],
+    },
+    CapabilityTopic {
+        name: "query",
+        purpose: "Inspect a sealed run with typed queries, grouping and paging",
+        authority: "Existing scoped run; no new capture or value permissions",
+        help: "query",
+        sources: &[],
+        sections: &[
+            "operators",
+            "comparisons",
+            "aggregates",
+            "limits",
+            "example",
+        ],
+    },
+    CapabilityTopic {
+        name: "inspect",
+        purpose: "Find observed HTTP, failed/slow requests and console errors quickly",
+        authority: "Sealed run, no implicit observation",
+        help: "inspect",
+        sources: &[RUN_COVERAGE],
+        sections: &["limits"],
+    },
+    CapabilityTopic {
+        name: "network",
+        purpose: "Request lifecycle, status vs transport failure and sender attribution",
+        authority: "Bound page capture; response values are separate exact grants",
+        help: "network",
+        sources: &["network.requests", RUN_COVERAGE],
+        sections: &["optIn", "omitted", "scope", "aggregates"],
+    },
+    CapabilityTopic {
+        name: "console",
+        purpose: "Error/exception metadata and authorized projected values",
+        authority: "Bound page capture; argument values need an explicit shape grant",
+        help: "console",
+        sources: &["console.events", RUN_COVERAGE],
+        sections: &["omitted", "scope", "programs.diagnostics.projected"],
+    },
+    CapabilityTopic {
+        name: "transport",
+        purpose: "WebSocket/SSE channels, message metadata, target lifetimes",
+        authority: "Explicit selected path and optional target/projection grants",
+        help: "transport",
+        sources: &[
+            "transport.messages",
+            "transport.channels",
+            "targets.events",
+            RUN_COVERAGE,
+        ],
+        sections: &["additional.targets.events", "scope", "limits"],
+    },
+    CapabilityTopic {
+        name: "dom",
+        purpose: "CSS hidden-control diagnosis, hit test and node accessibility",
+        authority: "Read-only, exact bound main document; no caller scripts",
+        help: "dom",
+        sources: &[],
+        sections: &[
+            "inspection.visibility",
+            "inspection.hit-test",
+            "inspection.accessibility",
+            "inspection.element-snapshot",
+            "importableSnapshots.elements.boundary",
+        ],
+    },
+    CapabilityTopic {
+        name: "storage",
+        purpose: "Named storage and record state, compare scoped snapshots",
+        authority: "Explicit key/field; approved numeric values only; no arbitrary dump/write",
+        help: "storage",
+        sources: &[],
+        sections: &[
+            "inspection.storage-snapshot",
+            "inspection.storage-diff",
+            "additional.record-snapshot",
+            "importableSnapshots.storage.boundary",
+        ],
+    },
+    CapabilityTopic {
+        name: "debugging",
+        purpose: "Exact source mapping, bounded local probe and controlled simulation",
+        authority: "Explicit exclusive fresh owned lease; never seize a borrowed debugger",
+        help: "debugging",
+        sources: &[],
+        sections: &["debugger", "controls"],
+    },
+    CapabilityTopic {
+        name: "performance",
+        purpose: "Analyze real trace windows, CPU samples and repeated timeline questions",
+        authority: "Authorized local artifact or explicit owned raw recording",
+        help: "performance",
+        sources: &[],
+        sections: &[
+            "offlineArtifacts.trace-cpu",
+            "offlineArtifacts.trace-slice",
+            "offlineArtifacts.trace-workbench",
+            "offlineArtifacts.trace-record",
+            "offlineArtifacts.trace-index",
+            "offlineArtifacts.trace-window",
+        ],
+    },
+    CapabilityTopic {
+        name: "memory",
+        purpose: "Discover growing objects, confirm counts and retaining graph",
+        authority: "Authorized local raw heaps; label names are opt-in",
+        help: "memory",
+        sources: &[],
+        sections: &[
+            "offlineArtifacts.heap-census",
+            "offlineArtifacts.heap-growth",
+            "offlineArtifacts.heap-class-cut",
+            "offlineArtifacts.heap-record",
+            "offlineArtifacts.heap-inspect",
+            "offlineArtifacts.heap-compare",
+        ],
+    },
+    CapabilityTopic {
+        name: "glint",
+        purpose: "Compose structured read-only investigation and bounded watches",
+        authority: "Explicit run/lease permissions; no implicit actual values or browser actions",
+        help: "glint",
+        sources: &[RUN_COVERAGE, "diagnostics.projected"],
+        sections: &[
+            "programs",
+            "watches",
+            "importableSnapshots",
+            "operators",
+            "scope",
+        ],
+    },
+    CapabilityTopic {
+        name: "mcp",
+        purpose: "Connect an agent to the native entry or authorized SDK adapter",
+        authority: "Owner-issued exact manifest and private authenticated session",
+        help: "mcp",
+        sources: &[],
+        sections: &["scope", "limits"],
+    },
+];
+
+pub fn capability_topics() -> Value {
+    let rows: Vec<_> = TOPICS
+        .iter()
+        .map(|t| json!({"topic":t.name,"purpose":t.purpose,"authority":t.authority}))
+        .collect();
+    json!({"schema":"traceglint.capability-index.v1","status":"ok","open":"traceglint capabilities TOPIC","fieldCatalog":"traceglint capabilities sources","legacyOverview":"traceglint capabilities","topics":rows,"scope":"Offline discovery only; listed capabilities do not authorize browser access, mutation, raw capture or value disclosure."})
+}
+
+// Select an existing actual catalog section, including dotted keys such as
+// elements.boundary. No selector or externally supplied JSON path is evaluated.
+fn copy_section(target: &mut Value, overview: &Value, path: &str) {
+    if let Some((group, key)) = path.split_once('.') {
+        if target[group].is_null() {
+            target[group] = json!({});
+        }
+        target[group][key] = overview[group][key].clone();
+    } else {
+        target[path] = overview[path].clone();
+    }
+}
+pub fn capability_topic(name: &str) -> Result<Value> {
+    let topic=TOPICS.iter().find(|t|t.name==name).ok_or(Error("CAPABILITY_TOPIC","Use traceglint capabilities topics for the exact available topic names; capabilities sources for canonical fields."))?;
+    let overview = capabilities();
+    let actual_types = field_catalog();
+    let mut sections = json!({});
+    for key in topic.sections {
+        copy_section(&mut sections, &overview, key);
+    }
+    if name == "transport" {
+        sections["transportScope"] = json!(
+            "--stream PATH; optional --json-id or --allow-query-metadata (path only). Frozen WS channels: null handshake/close/error time unobserved; errorCount is event count, retainedMessages counts rows. Own lease stream-project for bounded JSON."
+        );
+    }
+    let fields: serde_json::Map<_, _> = topic
+        .sources
+        .iter()
+        .map(|s| ((*s).to_owned(), actual_types[*s].clone()))
+        .collect();
+    let aliases: serde_json::Map<_, _> = TEXT_ALIASES
+        .iter()
+        .filter(|(_, source)| topic.sources.contains(source))
+        .map(|(a, s)| ((*a).to_owned(), json!(s)))
+        .collect();
+    Ok(
+        json!({"schema":"traceglint.capability-topic.v1","status":"ok","topic":topic.name,"purpose":topic.purpose,"authority":topic.authority,"helpTopic":topic.help,"sources":fields,"textAliases":aliases,"details":sections,"seeAlso":"traceglint capabilities topics; traceglint capabilities sources"}),
+    )
+}
+
 #[cfg(test)]
 #[test]
 fn capability_catalog_fits_wire_limit() {
     let bytes = capabilities().to_string().len();
     assert!(bytes < 8192, "capabilities {bytes} bytes");
+    assert!(capability_topics().to_string().len() < 8192);
+    for topic in TOPICS {
+        let page = capability_topic(topic.name).unwrap();
+        assert!(page.to_string().len() < 8192, "topic {}", topic.name);
+        for key in topic.sections {
+            let item = key.split_once('.').map_or_else(
+                || &page["details"][*key],
+                |(group, child)| &page["details"][group][child],
+            );
+            assert!(!item.is_null(), "missing topic section {key}");
+        }
+        for source in topic.sources {
+            assert_eq!(page["sources"][*source], field_catalog()[*source]);
+        }
+    }
+    assert!(capability_topic("unknown-topic").is_err());
 }
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
