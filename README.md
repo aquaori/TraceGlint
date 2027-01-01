@@ -1,91 +1,113 @@
 # TraceGlint
 
-Programmable browser DevTools for AI agents. A lightweight Rust runtime for inspecting, debugging, profiling, and verifying web applications.
+**Programmable browser DevTools for AI agents.** A lightweight, local Rust runtime for inspecting, debugging, profiling and verifying web applications.
 
-**Experimental local Chromium investigation runtime.** The current source includes a Rust CLI, a bounded Glint authoring language, a read-only TypeScript evidence SDK and separately scoped MCP/one-shot investigation adapters. The downloadable v0.1.0-alpha predates these post-alpha features; use a verified build of the current source to try them. [M2: DOM, storage, transport, worker lifetimes and sandbox leases](docs/m2-guide.md) · [M3: pinned source maps, safe one-shot local samples and cross-layer diagnosis](docs/m3-guide.md) · [M4: offline trace and heap investigations](docs/m4-guide.md) · [support matrix](docs/m5-capabilities.md).
+An agent should not have to scroll through DevTools or ingest a huge log dump to figure out why a save failed. TraceGlint observes a specified browser action, lets the agent query the relevant evidence, and makes missing or incomplete evidence visible instead of inventing a conclusion.
 
-Record an action on one explicitly chosen Chromium page. Query what happened from a new process, inspect the same results later, and distinguish an HTTP error from a cancelled request or missing evidence. Playwright owns the browser and drives the UI.
+[Download for Windows x64](https://github.com/aquaori/TraceGlint/releases) · [Quick start](docs/portable-windows.md) · [Glint](docs/glint-quickstart.md) · [MCP](docs/native-mcp.md)
 
-## Start here
+> Alpha-2 preview: Windows x64 and Chromium are the tested platform. The older v0.1.0-alpha download does not include all the features on this page, including the new demo.
 
-Using the portable Windows package? Follow the [five-minute quick start](docs/portable-windows.md). No installer, Rust or Node is required to run the binary. Building from source? Use PowerShell 7 and `pwsh -File lab/release-build.ps1`; add `-Offline` if the exact locked registry crates are already cached. The release build checks for private compiler paths and the 10 MB executable limit. [Qualification and reproducible tests](docs/release-validation.md).
+## Try it in two commands
 
-For the new unified textual workflow, see [Glint in one page](docs/glint-quickstart.md) or run traceglint help glint. Use check/compile offline; explicit run, watch and project forms reuse the existing bounded typed IR. See [measured page interference](docs/interference.md) before enabling broad capture. See the [independent agent holdout](docs/agent-holdout.md) and [second diagnosis-and-repair holdout](docs/agent-repair-holdout.md) for scoped real tool trials and their limitations, and the [optional real Aevia two-client investigation](docs/real-aevia.md) for a separately built local application/backend oracle. A trusted host can also [grant one bounded live metadata investigation](sdk/README.md#separately-grant-a-one-shot-live-investigation) on an explicit existing page without handing the agent the full daemon session; the Playwright driver still owns all UI actions.
+1. Download the alpha-2 Windows ZIP and its checksum from [Releases](https://github.com/aquaori/TraceGlint/releases). Compare the ZIP's SHA-256 against the manifest, then extract it into an ordinary folder.
+2. Open a PowerShell terminal in that folder:
 
-## Run a real investigation locally
+~~~powershell
+.\traceglint.exe doctor
+.\traceglint.exe demo
+~~~
 
-Tested on Windows x64 with Rust 1.100.1, Node 24.15.0 and Chrome 159. The CLI itself has no Node dependency. The lab uses Playwright Core 1.66.1 and a locally installed Chrome, or the executable in `CHROME_PATH`.
+No TraceGlint installer, Rust, Node or npm is needed. The live demo uses the system-installed Chrome/Chromium and creates its own disposable profile. It does not attach to your daily browser. On Windows you may need Microsoft's official x64 Visual C++ runtime if it is not already installed. [Installation details](docs/portable-windows.md).
 
-```powershell
-cargo build --locked
-npm ci --ignore-scripts
-npm run probe
-npm test
-```
+The demo is a real local web app, not prerecorded output. It clicks Save, observes the request and warning, then performs a controlled successful retest. This is the expected result:
 
-The lab starts a temporary browser profile, binds only to loopback, and runs a synthetic save scenario. It checks a conflict, success followed by a reload, and a button that issues no request. See [the test](lab/e2e.ts) for the server-side truth and [qualification](docs/release-validation.md) for scope.
+| What happened | HTTP | Warnings | Records independently verified |
+| --- | ---: | ---: | ---: |
+| First save was rejected | 409 | 1 | 0 |
+| Retest succeeded | 204 | 0 | 1, still visible after reload |
 
-## Use your own isolated fixture
+Each action has an actual observation and a separate check of the application's state. The second row is not inferred from HTTP 204 alone. The demo automatically closes its own browser and temporary profile.
 
-Start Chromium with a fresh user data directory and a loopback CDP port. See [the launcher](lab/browser.ts) and [Chrome's debugging port requirements](https://developer.chrome.com/blog/remote-debugging-port). Use a trusted test instance without real accounts or secrets. A CDP port grants broad browser access. The tool cannot detect whether that profile is safe.
+## Inspect your own application
 
-Have Playwright identify the page after navigation. Two tabs can have the same URL.
+Start a dedicated Chromium test instance with a fresh profile and a loopback debugging port (for example, 9222). Have Playwright or your normal test driver perform browser actions. TraceGlint is the independent observer.
 
-```ts
-const session = await page.context().newCDPSession(page)
-const { targetInfo } = await session.send('Target.getTargetInfo')
-await session.detach()
-console.log(targetInfo.targetId)
-```
+~~~powershell
+$tg = (Resolve-Path .\traceglint.exe).Path
+$conn = & $tg attach --port 9222 | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw 'Check the isolated browser and port.' }
+$env:TRACEGLINT_SESSION = $conn.session
+try {
+    & $tg pages
+    $target = Read-Host "Exact intended test page targetId"
+    & $tg bind $target
+    if ($LASTEXITCODE -ne 0) { throw 'Check the selected test page.' }
+    $run = & $tg start 30 --sources network | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $run.state -ne 'armed') { throw 'Capture not ready.' }
+    Read-Host "Perform one test action, then press Enter"
+    & $tg stop $run.run
+    & $tg query $run.run 'network.requests | where status >= 400 | count'
+} finally {
+    & $tg detach
+    Remove-Item Env:TRACEGLINT_SESSION
+}
+~~~
 
-In PowerShell, use the actual isolated port and target ID. The session string is a bearer credential. Keep it private and pass it only to trusted CLI processes. Do not log it or pass it to the tested page.
+Wait for the capture to be ready before performing the action. Use a short capture, avoid your signed-in browser, and keep the session credential private. The program leaves your test browser open when detached.
 
-```powershell
-$tg = (Resolve-Path .\target\debug\traceglint.exe).Path
-& $tg capabilities
-& $tg check examples/triage.glint
-$connection = & $tg attach --port 9222 | ConvertFrom-Json
-$env:TRACEGLINT_SESSION = $connection.session
-& $tg pages
-& $tg bind 'REPLACE_WITH_TARGET_ID'
-$capture = & $tg start 60 | ConvertFrom-Json
-$capture
-```
+For a more involved investigation, write a few lines of Glint:
 
-Replace `REPLACE_WITH_TARGET_ID` before running. Wait for `armed`. Drive the action once in Playwright and wait for its completion signal. For a metadata-only task needing just HTTP or console, use `start 60 --sources network` or `start 60 --sources console` to subscribe only to that domain; choose before the action. Unselected source counts are null, not zero, and queries/watches are refused. A frozen Glint program makes an assertion on a missing source unknown. Then continue in the same session.
+~~~glint
+investigate within 20s observe network,console
+watch network.requests within 5000ms | where status >= 400 | min 1
+then
+let failures = network.requests | where status >= 400 | count
+let warnings = console.events | where level == "warning" | count
+return {failures:failures.count,warnings:warnings.count}
+~~~
 
-```powershell
-& $tg stop $capture.run
-& $tg run $capture.run examples/triage.glint
-$result = & $tg query $capture.run 'network.requests | where status >= 400' | ConvertFrom-Json
-$result
-if ($null -ne $result.cursor) { & $tg inspect $result.ref $result.cursor }
-& $tg status
-& $tg detach
-Remove-Item Env:TRACEGLINT_SESSION
-```
+With an explicitly authorized investigation, these instructions arm the observation, optionally wait for a new witness and return the final structured analysis after sealing. They cannot perform the UI action. [Glint quickstart](docs/glint-quickstart.md).
 
-Each invocation prints one JSON object. Inspect `status`, `coverage` and `verdict`. A successful HTTP expectation says nothing about persistence without an independent application check. A globally partial capture remains partial; only narrowly verified independent Console or transport metadata may be complete despite unrelated pending HTTP. Read [source completeness](docs/source-completeness.md) before interpreting a partial program verdict. Use `cancel <run>` for an incomplete stop. Closing the CLI leaves the daemon alive. Detach discards its data and leaves the browser open. A new terminal must receive the original session credential via a trusted parent.
+## What can it investigate?
 
-## Limits
+- **Network and Console:** request outcomes, redirects, failures, selected value projections and logs; find which observations are missing rather than treating missing data as zero.
+- **DOM and application state:** bounded hit testing, selected style and accessibility facts, named storage observations and isolated test controls.
+- **Performance:** import a Chrome trace, automatically locate an observed renderer-main task and its recorded CPU profile, or set a precise action window. For example, `traceglint trace-focus recording.trace.json --hotspots` finds bounded named sampled hotspots without manual PID/TID lookup. [Real performance investigation](docs/real-performance.md).
+- **Memory:** capture a V8 heap in an explicitly owned test page, inspect a class, compare snapshots and investigate reachable retained objects. [Real memory investigation](docs/real-memory.md).
+- **Sources, transport and evidence:** scoped source mapping and one-shot probes, selected WebSocket/SSE observations, and repeatable metadata queries across captured boundaries.
 
-- One bound main frame per session. Loopback HTTP(S) only. By default, query parameters, request bodies, headers, console arguments and remote handles are omitted from results. Explicit bounded grants can return selected redacted typed values; see the [Glint guide](docs/glint-quickstart.md). Paths and function names are untrusted metadata and can still contain sensitive data. Only use disposable test data.
-- `start 60 --read-code /list` permits reading one small JSON response transiently at stop. Only an integer `code` is retained. `start 60 --include-origin http://127.0.0.1:3001` expands HTTP metadata scope to one test API. These options are mutually exclusive.
-- In-memory history only. Four sealed runs, eight fixed views, 4,096 rows per source per run. Budget: 6 MiB logical charges per run and a separate 32 MiB for retained fixed views; these do not cap total process/browser memory. Unterminated captures, dropped rows, unknown fields and missing evidence are never certified as a pass. A source-local known assertion does not upgrade global capture completeness. Ordinary pages contain up to 20 rows and 8 KiB including metadata. A truncated preview can be paged. Dropped events cannot be recovered.
-- `export <sealed-run>` returns only scoped aggregate counts, not raw investigation rows. `compare <before> <after>` requires comparable sealed scopes; an HTTP fix is not proof that the application worked. Console `repeatGroup` is opaque, scoped to the single run and epoch, and only available for one string argument. `wireStatus` may differ from effective `status` on a 304; it is unknown when ambiguous (including redirects).
-- `hit-test #save --suspect #shield` observes the selected element center without clicking, changing style, collecting DOM text or scrolling. Use one simple selector in one unzoomed desktop main document, with no active capture. Output includes hit relationship, safe computed `opacity`/`pointer-events`, and bounded same-origin stylesheet candidates, **not** a proven cascade winner. Inspect before/after with independent fixture-owned clicks. See `npm run test:dom`.
-- `storage-snapshot local counter --integer` and `storage-diff <before-ref> <after-ref>` compare one explicitly named same-origin entry across actions/reloads. Presence-only by default. Supports local/session storage, script-visible cookies, IndexedDB database presence, named cache presence and matching service worker registration. Eight snapshot refs per daemon. Never proves the business action or page paint. Run `npm run test:storage` on a disposable fixture.
-- Source-level sampling, trace inspection and heap analysis are supported only within their [M3](docs/m3-guide.md) and [M4](docs/m4-guide.md) contracts. Raw local artifact recording is explicit and distinct from redacted CLI output. The current source has experimental scoped SDK/MCP adapters, not a general CDP proxy, stable production SDK or native DevTools parity claim. The original downloadable alpha has no such adapters. For an actual larger-state application investigation using the current named CPU hotspot mode, see [real TodoMVC performance](docs/real-performance.md) and [existing-owned-page memory investigation](docs/real-memory.md).
+These are scoped capabilities, not a claim to reproduce every Chrome DevTools panel. [Detailed support and limitations](docs/m5-capabilities.md).
 
-[Glint reference](docs/language/glint-spec.md) · [Examples](docs/language/examples.md) · [Support matrix](docs/m5-capabilities.md)
+## Three ways to use it
 
-## Real-app and withheld-case qualification
-See the [release validation guide](docs/release-validation.md) and [explicit S01–S13 support matrix](docs/m5-capabilities.md). These distinguish unmodified local Vue UI, compiler-generated Preact/TypeScript maps, independent trace/heap checks and abnormal recording shutdown. Windows x64 and the recorded Chromium build were exercised, not all browsers/platforms. The published alpha is not a stable SDK, a signed installer, an MCP server or a replacement for every DevTools panel. The newer source includes separate opt-in adapters and additional evidence tests; see the dated [preview](docs/post-alpha-preview.md).
+**CLI:** the native executable above. Use CLI commands for simple queries and local trace/heap files, or Glint for a bounded composition. It works without Node.
 
-## Development branch preview
+**MCP:** point your MCP host at the native executable using a host-provided grant for one specific test page. For example:
 
-The released alpha and locally tested post-alpha work are not interchangeable. See [the preview guide](docs/post-alpha-preview.md) for the Rust comparison fixes, Glint group/summary/window operators, optional TypeScript/MCP evidence readers and explicitly bounded live investigation grants, selective capture, text Glint and the [unpublished native npm rehearsal](packaging/npm/README.md) (actual Windows offline install; no registry publication). Published alpha users should not rely on cross-run comparisons across different worker depths or correlation-operation selections.
+~~~json
+{
+  "command": "C:\\Tools\\TraceGlint\\traceglint.exe",
+  "args": ["mcp", "--investigation-manifest", "C:\\Tools\\TraceGlint\\grant.json"]
+}
+~~~
 
-## License
+The grant defines the exact page, origin, allowed observation domains and time. The host supplies the private session environment. [Copyable configuration and permissions](docs/native-mcp.md). The optional [Node adapter](adapters/mcp/README.md) also reads explicitly authorized sealed runs and offline summaries.
 
-TraceGlint source is [MIT](LICENSE), copyright 2026 Aquaori. Third-party components retain their respective licenses; packets include a generated `THIRD-PARTY-NOTICES.txt`. Chromium and optional lab packages are separate installations.
+**TypeScript SDK:** the source archive includes a thin typed client of the same local runtime. Import `openEvidenceReader` or `openInvestigation` from `sdk/evidence.mjs`. For an operator-created reader, `await reader.summary(run)` reads a specific sealed run without browser access. [Complete minimal SDK setup](sdk/README.md). The npm distribution is being prepared; this package has not been published on npm.
+
+## Designed to stay lightweight
+
+The current Windows executable is about 3.9 MB. In measured Windows development runs, the native daemon used about 5.9 MB working set / 1.0 MB private memory while idle. After observing 20 HTTP requests and 240 console warnings, native MCP plus its daemon used about 3.1–3.8 MB private memory and 14.4–15.2 MB summed working sets. The corresponding optional Node MCP stack used about 112–113 MB private memory in four matched runs.
+
+These figures exclude Chrome and the external test client; summed working sets can count shared pages more than once. They are workload-specific, not a general speed comparison. Live instrumentation itself can affect page performance during event bursts, so prefer short, selective observations over continuous full-domain monitoring. [MCP measurements](docs/native-mcp.md) · [Page interference measurements](docs/interference.md).
+
+## How to interpret an alpha
+
+- Use a disposable, locally authorized Chromium instance. A debugging endpoint can provide broad browser access; TraceGlint is not a substitute for isolating your test setup.
+- Missing evidence, dropped events, expired observations and ambiguous targets stay partial or unknown. Transport success is not proof of persistence, rendering or correctness.
+- Actual selected values, control and raw profiling artifacts have separate explicit permissions. The default workflow is metadata-first.
+- Windows x64 Chromium is the exercised platform; Linux/macOS preparation does not imply qualified releases. The native MCP entry currently supports one live metadata investigation; other supported modes have the optional Node adapter.
+- The product is experimental, unsigned and not a full DevTools replacement.
+
+[Build and test from source](docs/build-and-test.md) · [Release verification](docs/release-validation.md) · [License](LICENSE)

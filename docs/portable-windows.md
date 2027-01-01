@@ -1,48 +1,103 @@
-# TraceGlint portable quick start (Windows x64 alpha)
+# TraceGlint for Windows x64
 
-**No TraceGlint installer is required.** This MSVC build imports `VCRUNTIME140.dll` and the Windows Universal CRT. A clean Windows installation may need Microsoft’s official x64 Visual C++ v14 Redistributable first; do not download individual DLLs from third-party sites. No bundled browser, Rust or Node runtime is required for the CLI itself. Compare the ZIP's SHA-256 with the release manifest obtained from a trusted source: `Get-FileHash .\traceglint-windows-x64.zip`. Extract into a dedicated folder (spaces are fine). Do not put it in System32 or add it to PATH. The portable EXE is unsigned; its hash identifies the file, not the author. If your system requires signed software, do not override your policy.
+**Programmable browser DevTools for AI agents.** Observe one web-app action,
+query what happened, and independently verify the result.
 
-From the folder containing the EXE:
+## Start
 
-```powershell
+Compare the ZIP's SHA-256 to the checksum supplied with the trusted GitHub
+release: Get-FileHash .\traceglint-windows-x64.zip. Extract it to its own
+folder. This unsigned MSVC executable does not need an installer, Node, Rust
+or a PATH change. A clean Windows installation may need Microsoft's official
+x64 Visual C++ v14 Redistributable; do not download individual DLLs from
+untrusted sites or override signing policy.
+
+Open PowerShell in the extracted folder, then:
+
+~~~powershell
+.\traceglint.exe doctor
+.\traceglint.exe demo
+~~~
+
+Doctor reports the local executable hash and whether the known system Chrome
+executable is present. It does not launch or inspect your current browser.
+Demo performs a real save attempt on a tiny local test app in a **new temporary
+Chrome profile**, using a separate driver and TraceGlint observer. Then it
+performs a controlled retest, checks the independent application state and
+reloads the page. The isolated profile and fixture are cleaned up.
+
+Expected output (excerpt):
+
+| Step | HTTP status | Console warnings | Independent stored records |
+| --- | --- | --- | --- |
+| First save | 409 | 1 | 0 |
+| Retest and reload | 204 | 0 | 1 |
+
+The experiment is synthetic, but the browser, network requests, observations
+and reload are real. The final demo status is not inferred from HTTP status
+alone.
+
+No Chrome installed? The native offline reader is still usable:
+
+~~~powershell
+.\traceglint.exe trace-index examples/mini-timeline.json
+.\traceglint.exe trace-window examples/mini-timeline.json 1 7 1000 1100
+~~~
+
+This hand-written educational timeline has an observed wall-time union of
+80 microseconds and parent RunTask self time of 45 microseconds. It is not a
+real browser recording.
+
+## Your own test page
+
+Use a new, dedicated Chromium user data directory and loopback CDP port
+provided by your test launcher, not a signed-in or daily browser. A debugging
+endpoint grants broad browser access; keep the environment isolated. Inspect
+exact page identity because two pages may share a URL.
+
+~~~powershell
 $tg = (Resolve-Path .\traceglint.exe).Path
-& $tg --version
-& $tg help
-& $tg check examples/triage.glint
-```
-
-**Try a useful result immediately, even without Chrome.** This hand-written educational timeline is not a real recording:
-
-```powershell
-& $tg trace-index examples/mini-timeline.json
-& $tg trace-window examples/mini-timeline.json 1 7 1000 1100
-```
-
-Look for `observedInstrumentedWallUnionUs: 80`. The parent task lasted 80 µs. Its 20 µs layout and 15 µs paint are nested, so the parent’s instrumented self time is 45 µs, not 80 + 20 + 15. The 60 µs event on thread 8 is not part of the selected thread.
-
-**An actual local capture** requires a trusted disposable test app, running on HTTP loopback, and a dedicated Chromium debug instance. Start that instance with a *new empty profile* and a loopback debug port. Do not enable debugging on your personal Chrome profile or a signed-in environment. Use your application's test launcher; the source package includes a Playwright example in `lab/browser.ts`. The program does not download Chromium or launch a public website. Find the intended test tab's target ID via your application's test launcher or `pages`; do not guess between identical URLs.
-
-```powershell
-$connection = & $tg attach --port 9222 | ConvertFrom-Json # substitute the fixture's actual port
-if ($LASTEXITCODE -ne 0) { throw 'Check the isolated browser and loopback port.' }
-$env:TRACEGLINT_SESSION = $connection.session     # secret; do not print/log it
+$conn = & $tg attach --port 9222 | ConvertFrom-Json # your actual isolated port
+if ($LASTEXITCODE -ne 0) { throw 'Check the isolated browser and port.' }
+$env:TRACEGLINT_SESSION = $conn.session
 try {
     & $tg pages
-    & $tg bind 'REPLACE_WITH_EXPLICIT_TEST_TARGET_ID'
-    if ($LASTEXITCODE -ne 0) { throw 'Select exactly one intended test page.' }
-    $run = & $tg start 60 | ConvertFrom-Json
-    if ($LASTEXITCODE -ne 0 -or $run.state -ne 'armed') { throw 'Capture did not arm.' }
-    # Perform ONE action in that test page and wait for its completion.
+    $target = Read-Host 'Exact intended targetId'
+    & $tg bind $target
+    if ($LASTEXITCODE -ne 0) { throw 'Check the selected test page.' }
+    $run = & $tg start 30 --sources network | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $run.state -ne 'armed') { throw 'Capture not ready.' }
+    Read-Host 'Perform one test action, then press Enter'
     & $tg stop $run.run
-    & $tg query $run.run 'network.requests | select method,path,status,outcome'
+    & $tg query $run.run 'network.requests | where status >= 400 | count'
 } finally {
     & $tg detach
     Remove-Item Env:TRACEGLINT_SESSION -ErrorAction SilentlyContinue
 }
-```
+~~~
 
-Check scope, gaps, pending rows and exit status. Exit 0 is command success, not proof your action succeeded; 1 is a failed expectation, 2 an input/domain error, 3 a denied/unsupported operation, 4 stale/ambiguous/unmapped, 5 partial/unknown or timeout, and 6 transport/cleanup trouble. A lack of network events is not evidence of a rendered pixel or a successful save.
+The 30-second capture is bounded; if it expires before the action is finished,
+inspect the returned state and use a new explicitly authorized run. Never infer
+that no captured error means the action succeeded. Check lost/pending rows,
+scope, coverage and independent application behavior.
 
-**Cleanup / rollback.** Detach each session; this closes its local daemon, not your original browser. Close your own disposable test browser normally. Delete only the folder you extracted to if you no longer want the tool. No PATH/registry/service change is needed; explicit trace/heap files you saved elsewhere remain until you decide to remove them. Raw artifacts may include private app data: never include them with bug reports by default. To roll back, run an older verified package in a different folder after detaching the newer session.
+For agents, use the bounded textual Glint workflow or native MCP (see
+the included docs/native-mcp.md guide). For an authorized local Chrome trace,
+try trace-focus recording.trace.json --hotspots to automatically locate the
+largest observed renderer-main task and matching profile. The named hotspot
+option is explicit; missing/ambiguous evidence is not guessed.
 
-**Limits.** This alpha is qualified on Windows x64 and one Chromium build, not guaranteed on other engines or OSes. Ordinary capture is a bound page, selected metadata, in memory, not arbitrary code execution, a complete DevTools replacement, or an MCP service. For supported features and exclusions see the guides beside this file.
+## Cleanup and limits
+
+Detach releases TraceGlint's runtime; it does not close your own browser
+instance. Close your own test browser and delete the extracted folder when
+done. No registry/service change is made. Raw traces and heaps you explicitly
+save elsewhere remain until you remove them; they may contain private data.
+
+Windows x64 Chromium is the exercised platform. The tool is experimental,
+not all of DevTools, and not a browser automation or arbitrary-CDP interface.
+A passing diagnostic assertion does not prove a real app's business
+postcondition. Exit 0 is successful command execution; 1 a known failed
+assertion; 2 invalid input; 3 forbidden/unsupported operation; 4 stale or
+ambiguous reference; 5 incomplete/unknown evidence; 6 transport or cleanup
+failure. See the included capability and release-validation guides.

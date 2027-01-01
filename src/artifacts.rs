@@ -17,8 +17,11 @@ use std::{
     time::{Duration, Instant},
 };
 use uuid::Uuid;
+#[path = "demo.rs"]
+mod demo;
 #[path = "record_guard.rs"]
 mod guard;
+pub use demo::{doctor, run_demo};
 pub fn serve_guard() -> Result<Value> {
     guard::serve()
 }
@@ -146,14 +149,17 @@ impl Drop for PrivateChrome {
         }
     }
 }
-fn chrome() -> Result<(PrivateChrome, Browser, (u16, Uuid))> {
-    let program = if cfg!(windows) {
+fn chrome_program() -> PathBuf {
+    if cfg!(windows) {
         PathBuf::from(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
     } else if cfg!(target_os = "macos") {
         PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
     } else {
         PathBuf::from("/usr/bin/chromium")
-    };
+    }
+}
+fn chrome() -> Result<(PrivateChrome, Browser, (u16, Uuid))> {
+    let program = chrome_program();
     if !program.is_file() {
         return Err(Error(
             "UNSUPPORTED",

@@ -1,4 +1,4 @@
-//! Heavy recorder-only owner. The requesting CLI owns the only write end of
+//! Private recording/demo browser owner. The requesting CLI owns the only write end of
 //! a pipe. If it exits (even forcefully), EOF reaches this process, which owns
 //! the exact new temp file and, for traces, the distinct private Chrome.
 //! No arbitrary cleanup paths, inherited browser credentials or unsafe code.
@@ -14,6 +14,7 @@ pub(super) struct Recorder {
     child: Child,
     output: BufReader<ChildStdout>,
     bytes: usize,
+    mode: u8,
     pub port: u16,
     pub browser_id: Option<uuid::Uuid>,
 }
@@ -35,8 +36,27 @@ impl Recorder {
     pub fn external_heap(path: &str) -> Result<Self> {
         Self::open_mode(path, 3)
     }
+    pub fn browser_only() -> Result<Self> {
+        Self::open_mode("demo", 4)
+    }
+    pub fn close_browser(mut self) -> Result<()> {
+        if self.mode != 4 {
+            return Err(FILE);
+        }
+        self.child.stdin.take();
+        let clean = number(&mut self.output)? == 0;
+        let exited = self.child.wait().map_err(|_| FILE)?.success();
+        if clean && exited {
+            Ok(())
+        } else {
+            Err(Error(
+                "CLEANUP_INCOMPLETE",
+                "The disposable browser guardian did not confirm cleanup.",
+            ))
+        }
+    }
     fn open_mode(path: &str, mode: u8) -> Result<Self> {
-        let trace = mode == 1;
+        let trace = matches!(mode, 1 | 4);
         if path.is_empty() || path.len() > 4096 {
             return Err(FILE);
         }
@@ -59,6 +79,7 @@ impl Recorder {
             child,
             output,
             bytes: 0,
+            mode,
             port: 0,
             browser_id: None,
         };
@@ -122,6 +143,36 @@ fn read32(input: &mut impl Read) -> Result<u32> {
     input.read_exact(&mut b).map_err(|_| FILE)?;
     Ok(u32::from_le_bytes(b))
 }
+fn browser_only_guard(input: &mut impl Read) -> Result<Value> {
+    let (owner, mut browser, (port, id)) = chrome()?;
+    let profile = owner.dir.clone();
+    let mut output = io::stdout().lock();
+    let receipt = (|| -> Result<()> {
+        writeln!(output, "{port}").map_err(|_| FILE)?;
+        output.write_all(id.as_bytes()).map_err(|_| FILE)?;
+        output.flush().map_err(|_| FILE)?;
+        // EOF on the unique parent's pipe means explicit close or cancellation.
+        // No browser commands, paths or arbitrary control are accepted here.
+        let mut unexpected = [0u8; 1];
+        if input.read(&mut unexpected).map_err(|_| FILE)? != 0 {
+            return Err(FILE);
+        }
+        Ok(())
+    })();
+    let _ = browser.call(None, "Browser.close", json!({}), |_| {});
+    drop(browser);
+    drop(owner);
+    if profile.try_exists().map_err(|_| FILE)? {
+        return Err(Error(
+            "CLEANUP_INCOMPLETE",
+            "The disposable browser profile did not disappear.",
+        ));
+    }
+    receipt?;
+    writeln!(output, "0").map_err(|_| FILE)?;
+    output.flush().map_err(|_| FILE)?;
+    Ok(json!({"status":"ok"}))
+}
 pub(super) fn serve() -> Result<Value> {
     let mut input = io::stdin().lock();
     let mut magic = [0; 8];
@@ -130,7 +181,7 @@ pub(super) fn serve() -> Result<Value> {
         .read_exact(&mut magic)
         .and_then(|_| input.read_exact(&mut mode))
         .map_err(|_| FILE)?;
-    if &magic != MAGIC || mode[0] > 3 {
+    if &magic != MAGIC || mode[0] > 4 {
         return Err(FILE);
     }
     let n = read32(&mut input)? as usize;
@@ -139,6 +190,13 @@ pub(super) fn serve() -> Result<Value> {
     }
     let mut p = vec![0; n];
     input.read_exact(&mut p).map_err(|_| FILE)?;
+    if mode[0] == 4 {
+        // Constant demo protocol, not a filesystem path. No spool or raw file.
+        if p != b"demo" {
+            return Err(FILE);
+        }
+        return browser_only_guard(&mut input);
+    }
     let mut spool = Spool::new(
         std::str::from_utf8(&p).map_err(|_| FILE)?,
         if matches!(mode[0], 1 | 2) {

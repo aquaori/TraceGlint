@@ -1,0 +1,486 @@
+//! First-use checks and a real, self-contained disposable app demonstration.
+//! No user browser, dependency installation, external service or raw artifact.
+use super::{FILE, chrome_program, guard::Recorder};
+use crate::{Error, Result, Runtime, TIMEOUT, cdp::Browser};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    env,
+    fs::File,
+    io::{self, Read, Write},
+    net::{Ipv4Addr, TcpListener, TcpStream},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
+const DEMO: Error = Error(
+    "DEMO_EVIDENCE",
+    "The isolated demo did not produce the expected independently verified state. No success is inferred. Run doctor and retry only this disposable demo.",
+);
+const CLEAN: Error = Error(
+    "CLEANUP_INCOMPLETE",
+    "The demo guardian could not confirm its disposable browser cleanup.",
+);
+pub fn doctor() -> Result<Value> {
+    // Read-only: do not launch or inspect any system/personal browser or session.
+    let exe = env::current_exe().map_err(|_| FILE)?;
+    let f = File::open(&exe).map_err(|_| FILE)?;
+    let bytes = f.metadata().map_err(|_| FILE)?.len();
+    if !(1..=64 * 1024 * 1024).contains(&bytes) {
+        return Err(FILE);
+    }
+    let mut h = Sha256::new();
+    let mut n = 0u64;
+    let mut f = f.take(64 * 1024 * 1024 + 1);
+    let mut buffer = [0u8; 8192];
+    loop {
+        let got = f.read(&mut buffer).map_err(|_| FILE)?;
+        if got == 0 {
+            break;
+        }
+        n += got as u64;
+        h.update(&buffer[..got]);
+    }
+    if n != bytes {
+        return Err(FILE);
+    }
+    let program = chrome_program();
+    let found = program.is_file();
+    Ok(
+        json!({"schema":"traceglint.doctor.v1","status":"ok","version":env!("CARGO_PKG_VERSION"),
+        "platform":{"os":env::consts::OS,"arch":env::consts::ARCH,"qualification":if cfg!(all(windows,target_arch="x86_64")){"windows-x64-tested"}else{"not-yet-qualified"}},
+        "binary":{"bytes":bytes,"sha256":data_encoding::HEXLOWER.encode(&h.finalize())},
+        "chrome":{"systemExecutableFound":found,"systemPath":program,"launchTested":false},
+        "demoAvailable":found,"sessionInspected":false,"externalNetworkUsed":false,
+        "next":if found{"Run traceglint demo for an isolated real browser diagnosis and independent retest."}else{"Install Chrome/Chromium at the documented system location for the demo. Offline: traceglint trace-index examples/mini-timeline.json."},
+        "meaning":"Read-only local check. The demo starts its own temporary Chromium; an executable's presence is not proof it can launch."}),
+    )
+}
+#[derive(Default)]
+struct Model {
+    accepting: AtomicBool,
+    attempts: AtomicU32,
+    stored: AtomicU32,
+    loads: AtomicU32,
+}
+impl Model {
+    fn current(&self) -> (u32, u32) {
+        (
+            self.attempts.load(Ordering::SeqCst),
+            self.stored.load(Ordering::SeqCst),
+        )
+    }
+}
+struct Fixture {
+    origin: String,
+    stop: Arc<AtomicBool>,
+    model: Arc<Model>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+impl Fixture {
+    fn new() -> Result<Self> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|_| DEMO)?;
+        listener.set_nonblocking(true).map_err(|_| DEMO)?;
+        let port = listener.local_addr().map_err(|_| DEMO)?.port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let model = Arc::new(Model::default());
+        let (end, db) = (stop.clone(), model.clone());
+        let worker = thread::spawn(move || {
+            while !end.load(Ordering::Acquire) {
+                match listener.accept() {
+                    Ok((socket, _)) => {
+                        let _ = serve_fixture(socket, &db);
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(3))
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        Ok(Self {
+            origin: format!("http://127.0.0.1:{port}"),
+            stop,
+            model,
+            worker: Some(worker),
+        })
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+const PAGE_HEAD: &str = r#"<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><title>TraceGlint demo</title></head><body><h1>Local draft</h1><button id="save">Save</button><output id="result">"#;
+const PAGE_END: &str = r#"</output><script>
+const button=document.getElementById('save'),out=document.getElementById('result');
+button.onclick=async()=>{
+    button.disabled=true;
+    try{
+        const r=await fetch('/save',{method:'POST'});
+        await r.text();
+        if(r.status===409){console.warn('save rejected');out.textContent='Conflict: not saved'}
+        else if(r.status===204){out.textContent='Saved'}
+        else{out.textContent='Unexpected response'}
+    }catch{out.textContent='Network error'}
+    button.disabled=false;
+};
+</script></body></html>"#;
+fn serve_fixture(mut stream: TcpStream, model: &Model) -> io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_millis(200)))?;
+    stream.set_write_timeout(Some(Duration::from_millis(200)))?;
+    let mut data = Vec::new();
+    let mut buf = [0u8; 1024];
+    // Fixed synthetic protocol. No caller request body is recorded or needed.
+    let deadline = Instant::now() + Duration::from_millis(400);
+    while !data.windows(4).any(|x| x == b"\r\n\r\n") {
+        if Instant::now() >= deadline {
+            return Ok(());
+        }
+        let n = stream.read(&mut buf)?;
+        if n == 0 || data.len() + n > 8192 {
+            return Ok(());
+        }
+        data.extend_from_slice(&buf[..n]);
+    }
+    let Some(line) = std::str::from_utf8(&data)
+        .ok()
+        .and_then(|s| s.lines().next())
+    else {
+        return Ok(());
+    };
+    let (status, kind, body) = match line {
+        "GET / HTTP/1.1" => {
+            let state = if model.stored.load(Ordering::SeqCst) > 0 {
+                "Saved"
+            } else {
+                "Ready"
+            };
+            (
+                "200 OK",
+                "text/html; charset=utf-8",
+                format!(
+                    "{}{state}{PAGE_END}",
+                    PAGE_HEAD.replace(
+                        "<body>",
+                        &format!(
+                            "<body data-load=\"{}\">",
+                            model.loads.fetch_add(1, Ordering::SeqCst) + 1
+                        )
+                    )
+                ),
+            )
+        }
+        "POST /save HTTP/1.1" => {
+            model.attempts.fetch_add(1, Ordering::SeqCst);
+            if model.accepting.load(Ordering::SeqCst) {
+                model.stored.fetch_add(1, Ordering::SeqCst);
+                ("204 No Content", "text/plain", String::new())
+            } else {
+                ("409 Conflict", "text/plain", "conflict".to_owned())
+            }
+        }
+        "GET /favicon.ico HTTP/1.1" => ("204 No Content", "text/plain", String::new()),
+        _ => ("404 Not Found", "text/plain", String::new()),
+    };
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; form-action 'none'; base-uri 'none'\r\n\r\n",
+        body.len()
+    )?;
+    stream.write_all(body.as_bytes())?;
+    stream.flush()
+}
+/// The private demo driver is intentionally distinct from the observation
+/// runtime. All expressions and input events below are compile-time constants
+/// operating on our unique local fixture; no external evaluator API.
+fn evaluate(driver: &mut Browser, sid: &str, expression: &str) -> Result<Value> {
+    let answer = driver.call(
+        Some(sid),
+        "Runtime.evaluate",
+        json!({"expression":expression,"returnByValue":true}),
+        |_| {},
+    )?;
+    if answer.get("exceptionDetails").is_some() {
+        return Err(DEMO);
+    }
+    answer["result"].get("value").cloned().ok_or(DEMO)
+}
+const OUTPUT: &str = "document.getElementById('result')?.textContent ?? ''";
+fn wait_output(driver: &mut Browser, sid: &str, expected: &str) -> Result<()> {
+    let until = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < until {
+        if evaluate(driver, sid, OUTPUT)
+            .ok()
+            .as_ref()
+            .and_then(Value::as_str)
+            == Some(expected)
+        {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    Err(TIMEOUT)
+}
+fn click(driver: &mut Browser, sid: &str) -> Result<()> {
+    let r = evaluate(
+        driver,
+        sid,
+        "(()=>{const b=document.getElementById('save');if(!b||b.disabled)return null;const r=b.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()",
+    )?;
+    let x = r[0]
+        .as_f64()
+        .filter(|x| (0.0..=4096.0).contains(x))
+        .ok_or(DEMO)?;
+    let y = r[1]
+        .as_f64()
+        .filter(|x| (0.0..=4096.0).contains(x))
+        .ok_or(DEMO)?;
+    for event in ["mousePressed", "mouseReleased"] {
+        driver.call(
+            Some(sid),
+            "Input.dispatchMouseEvent",
+            json!({"type":event,"x":x,"y":y,"button":"left","clickCount":1}),
+            |_| {},
+        )?;
+    }
+    Ok(())
+}
+fn cmd(runtime: &mut Runtime, args: &[&str]) -> Result<Value> {
+    runtime.execute(&args.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>())
+}
+struct Case<'a> {
+    status: u32,
+    attempts: u32,
+    stored: u32,
+    ui: &'a str,
+}
+fn observe_save(
+    fx: &Fixture,
+    observer: &mut Runtime,
+    driver: &mut Browser,
+    target: &str,
+    sid: &str,
+    case: Case<'_>,
+) -> Result<Value> {
+    let Case {
+        status: expected_status,
+        attempts: expected_attempts,
+        stored: expected_stored,
+        ui: expected_ui,
+    } = case;
+    let warnings = u32::from(expected_status == 409);
+    let plan = format!(
+        "investigate within 15s observe network,console\nwatch network.requests within 5s | where status == {expected_status} | min 1 | select method,status | retain 1\nthen let req = network.requests | where method == \"POST\" | count\nlet wire = network.requests | where status == {expected_status} | first status,method\nlet warnings = console.events | where level == \"warning\" | count\nassert oneRequest: req.count == 1\nassert expectedWire: wire.status == {expected_status}\nassert expectedWarningCount: warnings.count == {warnings}\nreturn {{requests:req.count,httpStatus:wire.status,warnings:warnings.count}}"
+    );
+    let ticket = Uuid::new_v4().to_string();
+    let armed = cmd(
+        observer,
+        &[
+            "capture-plan-arm",
+            &ticket,
+            target,
+            &fx.origin,
+            "15",
+            "both",
+            &plan,
+        ],
+    )?;
+    if armed["state"] != "armed" || armed["target"] != target || armed["plan"]["hasWatch"] != true {
+        eprintln!(
+            "Demo could not arm the bounded investigation: {}",
+            armed["error"]["code"]
+        );
+        return Err(DEMO);
+    }
+    let run = armed["run"].as_u64().ok_or(DEMO)?.to_string();
+    click(driver, sid)?;
+    let until = Instant::now() + Duration::from_secs(4);
+    let mut seen = false;
+    while Instant::now() < until {
+        observer.tick();
+        let state = cmd(observer, &["capture-plan-status", &ticket])?;
+        if state["state"] != "armed" {
+            return Err(DEMO);
+        }
+        let coverage = &state["coverage"];
+        if fx.model.current() == (expected_attempts, expected_stored)
+            && evaluate(driver, sid, OUTPUT)?.as_str() == Some(expected_ui)
+            && coverage["requests"] == 1
+            && coverage["pending"] == 0
+            && coverage["console"] == warnings
+        {
+            seen = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(12));
+    }
+    if !seen {
+        let state = cmd(observer, &["capture-plan-status", &ticket])?;
+        eprintln!(
+            "Demo synthetic observation mismatch: {}",
+            json!({"expectedStatus":expected_status,"attempts":fx.model.current().0,"stored":fx.model.current().1,"loads":fx.model.loads.load(Ordering::SeqCst),"requests":state["coverage"]["requests"],"pending":state["coverage"]["pending"],"console":state["coverage"]["console"],"gaps":state["coverage"]["gaps"],"uiMatches":evaluate(driver,sid,OUTPUT).ok().as_ref().and_then(Value::as_str)==Some(expected_ui)})
+        );
+        return Err(DEMO);
+    }
+    let witness = cmd(observer, &["capture-plan-watch", &ticket])?;
+    if witness["state"] != "matched"
+        || witness["witnesses"][0]["fields"] != json!({"method":"POST","status":expected_status})
+    {
+        eprintln!(
+            "Demo expected a positive HTTP watch witness; got state {}",
+            witness["state"]
+        );
+        return Err(DEMO);
+    }
+    let end = cmd(observer, &["capture-stop", &ticket])?;
+    if end["status"] != "ok" || end["state"] != "done" || end["cleanup"] != true {
+        eprintln!(
+            "Demo capture could not be sealed complete: status {}, cleanup {}",
+            end["status"], end["cleanup"]
+        );
+        return Err(DEMO);
+    }
+    let report = cmd(observer, &["capture-plan-program", &ticket])?;
+    let summary = cmd(observer, &["export", &run])?;
+    let expected = json!({"requests":1,"httpStatus":expected_status,"warnings":warnings});
+    if report["verdict"] != "pass"
+        || report["status"] != "ok"
+        || report["result"] != expected
+        || summary["status"] != "ok"
+        || summary["counts"]["requests"] != 1
+        || summary["counts"]["console"] != warnings
+        || fx.model.current() != (expected_attempts, expected_stored)
+        || evaluate(driver, sid, OUTPUT)?.as_str() != Some(expected_ui)
+    {
+        eprintln!(
+            "Demo sealed hypothesis mismatch: {}",
+            json!({"status":report["status"],"verdict":report["verdict"],"result":report["result"],"counts":summary["counts"]})
+        );
+        return Err(DEMO);
+    }
+    Ok(
+        json!({"observed":expected,"coverage":summary["coverage"],"diagnosticHypothesis":report["verdict"],"watchWitness":witness["witnesses"][0]["fields"],"independentApp":{"saveAttempts":expected_attempts,"storedRecords":expected_stored,"visibleState":expected_ui}}),
+    )
+}
+fn exercise(fx: &Fixture, guardian: &Recorder) -> Result<Value> {
+    let id = guardian.browser_id.ok_or(DEMO)?;
+    let mut driver = Browser::open_owned(guardian.port, id)?;
+    let created = driver.call(
+        None,
+        "Target.createTarget",
+        json!({"url":format!("{}/",fx.origin)}),
+        |_| {},
+    )?;
+    let target = created["targetId"].as_str().ok_or(DEMO)?;
+    let attached = driver.call(
+        None,
+        "Target.attachToTarget",
+        json!({"targetId":target,"flatten":true}),
+        |_| {},
+    )?;
+    let sid = attached["sessionId"].as_str().ok_or(DEMO)?;
+    wait_output(&mut driver, sid, "Ready")?;
+    if fx.model.loads.load(Ordering::SeqCst) != 1 {
+        return Err(DEMO);
+    }
+    // A ready DOM and exact origin precede arming. Both connections identify
+    // the private guardian's browser endpoint, not a user's profile.
+    if evaluate(&mut driver, sid, "location.origin")?.as_str() != Some(&fx.origin) {
+        return Err(DEMO);
+    }
+    let mut observer = Runtime::connect_owned(guardian.port, id)?;
+    if cmd(&mut observer, &["bind", target])?["origin"] != fx.origin {
+        return Err(DEMO);
+    }
+    thread::sleep(Duration::from_millis(100));
+    let failure = observe_save(
+        fx,
+        &mut observer,
+        &mut driver,
+        target,
+        sid,
+        Case {
+            status: 409,
+            attempts: 1,
+            stored: 0,
+            ui: "Conflict: not saved",
+        },
+    )?;
+    // Fixed synthetic handler for a controlled retest, not a real user's write.
+    fx.model.accepting.store(true, Ordering::SeqCst);
+    let success = observe_save(
+        fx,
+        &mut observer,
+        &mut driver,
+        target,
+        sid,
+        Case {
+            status: 204,
+            attempts: 2,
+            stored: 1,
+            ui: "Saved",
+        },
+    )?;
+    // Independent reload of the same synthetic app after capture sealed. The
+    // initial HTML reflects the server's state; this is not a 2xx inference.
+    driver.call(Some(sid), "Page.reload", json!({}), |_| {})?;
+    let until = Instant::now() + Duration::from_secs(4);
+    let mut reloaded = false;
+    while Instant::now() < until {
+        if fx.model.loads.load(Ordering::SeqCst) == 2
+            && evaluate(&mut driver, sid, "Number(document.body?.dataset.load ?? 0)")
+                .ok()
+                .and_then(|v| v.as_u64())
+                == Some(2)
+            && evaluate(&mut driver, sid, OUTPUT)
+                .ok()
+                .as_ref()
+                .and_then(Value::as_str)
+                == Some("Saved")
+        {
+            reloaded = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    if !reloaded || fx.model.current() != (2, 1) {
+        return Err(DEMO);
+    }
+    let detached = cmd(&mut observer, &["detach"])?;
+    if detached["status"] != "ok" || detached["browserClosed"] != false {
+        return Err(CLEAN);
+    }
+    Ok(
+        json!({"before":failure,"after":success,"independentReload":{"visibleState":"Saved","storedRecords":1,"documentLoads":2},
+        "diagnosis":"The first save was rejected by the server (HTTP 409), and no record was stored. The controlled retest returned HTTP 204, and the independent server state and reload confirmed one stored record.",
+        "lesson":"A passing Glint assertion confirmed the diagnostic hypothesis, not business success. Verify application state independently."}),
+    )
+}
+pub fn run_demo() -> Result<Value> {
+    if !chrome_program().is_file() {
+        return Err(Error(
+            "UNSUPPORTED",
+            "The isolated demo needs Chrome/Chromium at the documented system location. Run traceglint doctor.",
+        ));
+    }
+    let fixture = Fixture::new()?;
+    let guardian = Recorder::browser_only()?;
+    let result = exercise(&fixture, &guardian);
+    // Close only the guard-owned profile even if the independent or observed
+    // state failed. Do not claim a pass if cleanup cannot be confirmed.
+    guardian.close_browser()?;
+    drop(fixture);
+    let result = result?;
+    Ok(
+        json!({"schema":"traceglint.demo.v1","status":"ok","scope":"synthetic localhost app; fresh private Chromium, external driver and TraceGlint observer; no user browser or raw recording",
+        "result":result,"cleanup":{"privateBrowserClosed":true,"temporaryProfileRemoved":true,"fixtureStopped":true},"next":"For your own isolated test page, use attach, pages, bind, start, stop and query, or a bounded Glint investigation."}),
+    )
+}

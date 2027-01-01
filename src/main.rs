@@ -19,6 +19,7 @@ const IPC: Error = Error(
 );
 const HELP: &str = "traceglint attach --port <isolated Chromium port>   (loopback only)
 traceglint mcp --investigation-manifest <absolute local grant.json> (native stdio; one investigation, host session required)
+doctor (read-only installation check) | demo (real isolated browser save diagnosis and retest)
 Keep the returned session secret in TRACEGLINT_SESSION. Expires after 15 idle minutes.
 pages [offset] | bind <targetId> | start [seconds:1..300] | status
 start 60 --sources network|console (metadata only; subscribe to one CDP domain; unselected counts unknown)
@@ -330,6 +331,9 @@ fn cli() -> Result<Value> {
     {
         [] | ["help" | "--help" | "-h"] => Ok(json!({"status":"ok","help":HELP})),
         ["help", "glint"] => Ok(json!({"status":"ok","help":glint_script::HELP})),
+        ["doctor"] => traceglint::artifacts::doctor(),
+        ["demo"] => traceglint::artifacts::run_demo(),
+        ["doctor" | "demo", ..] => Err(INPUT),
         ["__profile_guard"] => {
             traceglint::artifacts::serve_guard()?;
             std::process::exit(0)

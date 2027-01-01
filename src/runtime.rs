@@ -180,7 +180,12 @@ pub struct Runtime {
 
 impl Runtime {
     pub fn connect(port: u16) -> Result<Self> {
-        let mut browser = Browser::open(port)?;
+        Self::from_browser(port, Browser::open(port)?)
+    }
+    pub(crate) fn connect_owned(port: u16, id: Uuid) -> Result<Self> {
+        Self::from_browser(port, Browser::open_owned(port, id)?)
+    }
+    fn from_browser(port: u16, mut browser: Browser) -> Result<Self> {
         browser.call(None, "Browser.getVersion", json!({}), |_| {})?;
         Ok(Self {
             browser,
