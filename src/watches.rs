@@ -23,6 +23,49 @@ struct Spec {
     #[serde(default)]
     retain: usize,
 }
+fn parse_spec(ttl: u64, text: &str) -> Result<Spec> {
+    if !(100..=15000).contains(&ttl) || text.len() > 2048 {
+        return Err(INPUT);
+    }
+    let spec: Spec = serde_json::from_str(text).map_err(|_| INPUT)?;
+    if !matches!(
+        spec.source.as_str(),
+        "network.requests" | "console.events" | "targets.events" | "transport.messages"
+    ) || !(1..=64).contains(&spec.min)
+        || spec.filters.len() > 4
+    {
+        return Err(INPUT);
+    }
+    let mut steps = Vec::new();
+    for (k, op, v) in &spec.filters {
+        if v.as_str().is_some_and(|x| x.len() > 128) {
+            return Err(INPUT);
+        }
+        steps.push(Step::Where(k.clone(), op.clone(), v.clone()));
+    }
+    if spec.retain > 4
+        || spec.select.len() > 4
+        || (spec.retain == 0) != spec.select.is_empty()
+        || spec
+            .select
+            .iter()
+            .any(|k| crate::glint::field_kind(k) == "projection")
+    {
+        return Err(INPUT);
+    }
+    if !spec.select.is_empty() {
+        steps.push(Step::Select(spec.select.clone()))
+    }
+    Plan {
+        source: spec.source.clone(),
+        steps,
+    }
+    .check()?;
+    Ok(spec)
+}
+pub(crate) fn check_spec(ttl: u64, text: &str) -> Result<()> {
+    parse_spec(ttl, text).map(|_| ())
+}
 fn data<'a>(r: &'a Run, source: &str) -> Result<&'a [Value]> {
     match source {
         "network.requests" => Ok(&r.requests),
@@ -184,43 +227,11 @@ impl Watches {
         }
     }
     pub fn open(&mut self, r: &Run, ttl: u64, text: &str) -> Result<Value> {
-        if r.end.is_some()
-            || r.state != "armed"
-            || !(100..=15000).contains(&ttl)
-            || text.len() > 2048
-        {
+        if r.end.is_some() || r.state != "armed" {
             return Err(INPUT);
         }
-        let spec: Spec = serde_json::from_str(text).map_err(|_| INPUT)?;
+        let spec = parse_spec(ttl, text)?;
         let start = data(r, &spec.source)?.len();
-        if !(1..=64).contains(&spec.min) || spec.filters.len() > 4 {
-            return Err(INPUT);
-        }
-        let mut steps = Vec::new();
-        for (k, op, v) in &spec.filters {
-            if v.as_str().is_some_and(|x| x.len() > 128) {
-                return Err(INPUT);
-            }
-            steps.push(Step::Where(k.clone(), op.clone(), v.clone()))
-        }
-        if spec.retain > 4
-            || spec.select.len() > 4
-            || (spec.retain == 0) != spec.select.is_empty()
-            || spec
-                .select
-                .iter()
-                .any(|k| crate::glint::field_kind(k) == "projection")
-        {
-            return Err(INPUT);
-        }
-        if !spec.select.is_empty() {
-            steps.push(Step::Select(spec.select.clone()));
-        }
-        Plan {
-            source: spec.source.clone(),
-            steps,
-        }
-        .check()?;
         if self.0.iter().filter(|w| w.state == "armed").count() >= 4 {
             return Err(Error(
                 "WATCH_BUDGET",

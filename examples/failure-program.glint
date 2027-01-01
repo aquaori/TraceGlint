@@ -1,0 +1,6 @@
+# Complete count differs from the count of the first failure's status.
+let firstFailure = network.requests | where status >= 500 | first status,method
+let sameStatus = network.requests | where status == firstFailure.status | count
+let allFailures = network.requests | where status >= 500 | count
+assert exactlyOneFailure: allFailures.count == 1
+return {status: firstFailure.status, method: firstFailure.method, sameStatus: sameStatus.count, failures: allFailures.count}

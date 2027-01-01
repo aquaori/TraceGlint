@@ -8,7 +8,7 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
-use traceglint::{Error, INPUT, Result, Runtime, STALE, TIMEOUT, exit_code, glint};
+use traceglint::{Error, INPUT, Result, Runtime, STALE, TIMEOUT, exit_code, glint, glint_script};
 use uuid::Uuid;
 
 const IPC: Error = Error(
@@ -27,7 +27,8 @@ response-project <own-lease> <1..30 seconds> <loopback route> <local-shape.json>
 start 60 --response-match /path result.state enum:saved (opt in: only equality boolean, check state; int:N and bool:true/false also available)
 start 60 --include-origin http://127.0.0.1:3001   (one additional test API, metadata only)
 storage-snapshot local|session|cookie|indexed-db|cache|service-worker <key> [--integer]\nrecord-snapshot idb <db> <store> <key> [--field name] | record-snapshot cache <cache> </path> --field name\nstorage-diff <old-ref> <new-ref> (same key, scope and projection)\nsource-map <own-lease> <build-manifest.json> <original-source> <line:1-based> <column:1-based>\ndebug-arm <own-lease> <manifest> <source> <line> <column> <local-name> <seconds:1..20>\nsandbox <own-lease> debug-status | debug-cancel\nstart <seconds> --correlate </endpoint> <numeric-op> | correlate <sealed-run>\nsandbox-open <same-origin-test-URL> <TTL:2..180> (new empty temporary context)\nsandbox <own-lease> offline | throttle <latencyMs> <kilobitsPerSec> | cache-off | viewport <w> <h> | probe-style <selector> <px-property> | clear | close (never on borrowed pages)\naccessibility <simple-selector> [--in-open-shadow <host-selector>] (bounded role/state/box, no name text)\nhit-test <simple-selector> [--suspect <simple-selector>] (read-only center point)\nelement-snapshot <label> <simple-selector> [--suspect <simple-selector>] (frozen before/after boundary ref, not during capture)\nstop <run> | cancel <run> | detach
-capabilities | check <file.glint> | run <run> <file.glint>
+capabilities | help glint | check <file.glint> | compile <file.glint> | run <run> <file.glint>
+watch <active-run> <watch.glint> | project <own-lease> <project.glint> (explicit typed file forms; no browser action)
 query <run> 'network.requests | where status >= 400 | sort durationMs desc | take 5'
 query <run> 'console.events | where level == \"error\" | count'
 query <run> 'network.requests | where method == \"PUT\" | expect status == 200'
@@ -289,6 +290,7 @@ fn cli() -> Result<Value> {
         .as_slice()
     {
         [] | ["help" | "--help" | "-h"] => Ok(json!({"status":"ok","help":HELP})),
+        ["help", "glint"] => Ok(json!({"status":"ok","help":glint_script::HELP})),
         ["__profile_guard"] => {
             traceglint::artifacts::serve_guard()?;
             std::process::exit(0)
@@ -473,10 +475,20 @@ fn cli() -> Result<Value> {
             traceglint::casefile::bundle(&summary, &criteria)
         }
         ["case-replay", path] => traceglint::casefile::replay(&traceglint::casefile::input(path)?),
-        ["check", path] => {
-            Ok(json!({"status":"ok","pipelines":glint::program(&file(path)?)?.len()}))
+        [verb @ ("check" | "compile"), path] => {
+            let text = file(path)?;
+            match glint_script::compile(&text) {
+                Ok(compiled) => Ok(compiled.describe(*verb == "compile")),
+                Err(e) => Ok(e.json()),
+            }
         }
-        ["run", id, path] => send(&["query".into(), id.to_string(), file(path)?]),
+        [verb @ ("run" | "watch" | "project"), handle, path] => {
+            let text = file(path)?;
+            match glint_script::compile(&text) {
+                Ok(compiled) => send(&compiled.request(verb, handle)?),
+                Err(e) => Ok(e.json()),
+            }
+        }
         _ => send(&args),
     }
 }

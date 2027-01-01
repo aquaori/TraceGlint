@@ -35,5 +35,9 @@ The post-alpha native runtime supports schema-selected WS text, bounded UTF-8 JS
 Repeated automatic debugger probes are not expanded: Chromium independently demonstrates that an external co-located breakpoint can be indistinguishable or hidden across sessions. Existing one-shot probes require exclusive operation of the disposable lease; only distinguishable foreign pauses are refused by visible protocol evidence. See docs/m3-guide.md.
 
 
+### Unified Glint text (local preview)
+
+A single bounded compiler accepts ordered let/assert/return, readonly frozen view references, watches, and explicit projection policy forms. check/compile are offline. run, watch and project are separate commands with the existing runtime lifecycle and authorization boundaries. See [one-page guide](glint-quickstart.md). Text and JSON paths use the same typed IR; this is not a new evaluator, autonomous browser driver, or unbounded control interface.
+
 ### M15 local compound evidence capture
 Operator-owned project-capture atomically installs two or three existing HTTP, tagged Console and WS/SSE projection policies in the same bounded capture. Frozen programs combine explicitly selected sourceName+eventSeq rows and business keys across that one action; no dependence on reconstructing the same action in three independent runs. Separate projection, recipe and reader grants, no raw payload, no value inference from timing. Missing selected evidence stays partial, and differing capture policies cannot be compared as equivalent. Scope contract v6; see the local agent recipes. Existing single-policy captures use the same verified arm boundary.

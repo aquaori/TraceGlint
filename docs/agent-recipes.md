@@ -1,8 +1,18 @@
 # An agent workflow: wait for a failure, then explain it using frozen evidence
 
+The preferred authoring surface is now [Glint in one page](glint-quickstart.md). The examples below also show the JSON IR for SDK integration and compatibility; agents do not need to hand-write nested JSON to execute these bounded recipes.
+
 Use this development build on your authorized local Chromium test target. Bind the page and start capture **before** the action; the passive daemon does not reconstruct the past. Keep the session capability private. The examples use synthetic data.
 
-**1. Wait for a new observation.** With the run active, submit this JSON as the final argument to `watch-open RUN 5000 SPEC`:
+**1. Wait for a new observation.** With the run active, put this in failure-watch.glint and call watch RUN failure-watch.glint:
+
+```glint
+watch network.requests within 5000
+  | where status >= 500 | min 1
+  | select method,status | retain 1
+```
+
+Equivalent JSON IR for watch-open RUN 5000 SPEC:
 
 ```json
 {"source":"network.requests","where":[["status",">=",500]],"min":1,"select":["method","status"],"retain":1}
@@ -12,7 +22,19 @@ Save the opaque watch ID. Trigger your normal UI action, or let your own Playwri
 
 At most four armed watches/eight retained records, 100–15,000 ms TTL, four scalar filters, threshold 1–64. Optionally keep 1–4 witness rows with up to four allowlisted scalar fields. Truncated/unknown values become null with a counter (not unlabelled strings). Per-watch deferred network queue is 64; overflow and missing data are reported. No raw bodies, cookie values, stack objects, arbitrary console arguments or nested diagnostic payloads are exposed by a watch. Deadline, caller timeout, lost run, source not armed and sealed-before-match are distinct outcomes. A failed wait is not proof of absence.
 
-**2. Compose a known answer after `stop RUN`.** Save a recipe as a local JSON file and call `program-file RUN recipe.json` (or pass the same JSON to `program RUN JSON`):
+**2. Compose a known answer after stop RUN.** Use examples/failure-program.glint with run RUN examples/failure-program.glint. For the existing richer example including warnings, use:
+
+```glint
+let failed = network.requests | where status >= 500 | first status,method
+let same = network.requests | where status == failed.status | count
+let failures = network.requests | where status >= 500 | count
+let warning = console.events | where level == "warning" | count
+assert exactlyOneFailure: failures.count == 1
+return {http: {status: failed.status, sameStatusCount: same.count, failureCount: failures.count},
+        warningCount: warning.count}
+```
+
+This compiles to the following typed JSON-compatible form (program-file RUN recipe.json remains supported):
 
 ```json
 {

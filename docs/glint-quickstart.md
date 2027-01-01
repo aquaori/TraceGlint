@@ -1,0 +1,85 @@
+# Glint: one-page local investigation
+
+A short textual front end for TraceGlint's existing typed plans and frozen programs. It is not JavaScript and has no ambient browser authority. Use a **disposable, local Chromium test instance** driven by your own tests. See traceglint help glint and traceglint capabilities for discoverable fields. The original JSON and legacy pipe-only files remain available.
+
+## Start and observe one action
+
+PowerShell example (select your built executable; replace port and target with your real isolated test browser):
+
+    $tg = (Resolve-Path target/release/traceglint.exe).Path
+    $conn = & $tg attach --port 9222 | ConvertFrom-Json
+    $env:TRACEGLINT_SESSION = $conn.session
+    & $tg pages
+    & $tg bind REPLACE_WITH_TEST_TARGET
+    $run = (& $tg start 30 | ConvertFrom-Json).run
+
+Keep the session credential private. Wait for readiness before your own browser driver performs the action. Prior events, other pages, and information outside the selected scope are not reconstructed.
+
+To wait for a *future* event, save failure-watch.glint:
+
+    watch network.requests within 5000
+      | where status >= 500
+      | min 1
+      | select method,status,seq
+      | retain 1
+
+    & $tg check failure-watch.glint
+    $w = (& $tg watch $run failure-watch.glint | ConvertFrom-Json).watch
+    # The test driver performs one action. If asynchronous, await concurrently.
+    & $tg await $w 3000
+    & $tg stop $run
+
+The watch can return state matched with partial coverage. A positive retained HTTP header witness is not a claim of complete coverage, body completion, or application success. Caller timeout does not cancel the watch; watch-status and watch-cancel use the actual opaque watch ID.
+
+## Explain the sealed evidence
+
+Save failure.glint:
+
+    let firstFailure = network.requests
+      | where status >= 500
+      | first status,method
+    let sameStatus = network.requests
+      | where status == firstFailure.status
+      | count
+    let allFailures = network.requests | where status >= 500 | count
+    assert exactlyOneFailure: allFailures.count == 1
+    return {status: firstFailure.status, method: firstFailure.method,
+            sameStatus: sameStatus.count, failures: allFailures.count}
+
+    & $tg check failure.glint
+    & $tg run $run failure.glint
+
+No execute or browser access is needed for check or compile. Compile displays the actual typed IR. The run command is read-only (sealed program or legacy query); it cannot initiate a watch or new capture. The watcher and projection forms use distinct commands.
+
+Use first fields as select fields | take 1. With multiple rows explicitly select scalar columns then take N (<=32); binding.field is row zero, binding[2].field is row two. Return objects/arrays of references, or rows(binding, 4, status,method) for a bounded list. Declare assertions before or after the one return. Where operands may be literals or earlier refs; no forward refs or implicit coercion. Four lets and assertions, 8 KiB output, no loops. Unknown inputs stay unknown. Check failures include line/column; runtime type/scope validation is still authoritative. Exit 0 success, 1 known failed assertion, 5 partial/unknown; other errors have explicit codes. Check verdict/status in JSON as well as exit code.
+
+## Explicit authorization for selected values
+
+Ordinary captures expose metadata; selected business values must be granted deliberately. On an **owned, fresh temporary lease** from sandbox-open <local URL> <TTL>, save a project.glint with the exact intended route and shape (one to three policies):
+
+    project within 20
+    http "/commit" {op: {id: text(24)}, stored: boolean}
+    console info prefix "apply:" max 1 json [1] {arg1: {op: {id: text(24)}}}
+    stream "/events" received {op: {id: text(24)}}
+
+Then check project.glint, project LEASE project.glint, drive the authorized action externally, and stop the returned run. This uses the same operator policies as response-project, console-project, stream-project and project-capture. It is not an arbitrary CDP/evaluation interface. Shape types: number, boolean, null, text(n), {field: shape}, list(maxItems, shape). Existing type, redaction, payload, event and TTL limits apply. For example, conservative text redaction may make an otherwise ordinary ID containing sk- unavailable; never interpret unavailable as a known null or failure.
+
+Only then query literal selected values in a program:
+
+    allow projected values
+    let receipt = diagnostics.projected
+      | where sourceName == "transport.messages"
+      | where valuePath == "$.op.id"
+      | first textValue,eventSeq
+    return {operation: receipt.textValue, seq: receipt.eventSeq}
+
+SourceName + eventSeq is observation identity, not causation. Independently verify the actual application result. A view from an existing sanctioned snapshot can be imported with let before = view "@actual-ref"; view types and identity are deferred to runtime, never invented by check. Explicit numeric/projected import also requires allow projected values.
+
+Raw window capture can influence page performance under bursts; see [actual local interference test](interference.md). Prefer inactive attachment and short bounded scopes.
+
+## Finish
+
+    & $tg detach
+    Remove-Item Env:TRACEGLINT_SESSION
+
+Detach leaves the independently owned browser open, retires its runtime and releases any disposable owned lease. Do not copy session strings into a report. For advanced recipes, see [recipes](agent-recipes.md), [structured observations](structured-observations.md) and [SDK/MCP constraints](post-alpha-preview.md). This is a local preview; no new registry/release is implied.

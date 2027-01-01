@@ -36,6 +36,9 @@ struct Stream {
 }
 impl Grants {
     pub fn parse(input: &str) -> Result<Self> {
+        Self::parse_min(input, 2)
+    }
+    pub(crate) fn parse_min(input: &str, min: usize) -> Result<Self> {
         // Account for the escaped request envelope, not just the on-disk JSON size.
         if input.len() > 4096 {
             return Err(INPUT);
@@ -43,7 +46,10 @@ impl Grants {
         let raw: Raw = serde_json::from_str(input).map_err(|_| INPUT)?;
         let http = raw
             .http
-            .map(|h| Ok((h.route, Shape::parse(&h.shape.to_string())?)))
+            .map(|h| {
+                validate_http_route(&h.route)?;
+                Ok((h.route, Shape::parse(&h.shape.to_string())?))
+            })
             .transpose()?;
         let console = raw
             .console
@@ -58,7 +64,7 @@ impl Grants {
             console,
             stream,
         };
-        if out.count() < 2 {
+        if out.count() < min {
             return Err(INPUT);
         }
         Ok(out)
@@ -90,6 +96,18 @@ impl Grants {
             r.declare_stream_projection(topic)
         }
     }
+}
+pub(crate) fn validate_http_route(path: &str) -> Result<()> {
+    if !path.starts_with('/')
+        || path.starts_with("//")
+        || path.len() > 256
+        || !path
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+    {
+        return Err(INPUT);
+    }
+    Ok(())
 }
 #[cfg(test)]
 mod tests {

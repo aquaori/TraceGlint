@@ -528,15 +528,8 @@ impl Runtime {
         {
             return Err(DENIED);
         }
-        if let Some(path) = code_path
-            && (!path.starts_with('/')
-                || path.starts_with("//")
-                || path.len() > 256
-                || !path
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b)))
-        {
-            return Err(INPUT);
+        if let Some(path) = code_path {
+            crate::projected_capture::validate_http_route(path)?;
         }
         if self.origin(&target)? != origin {
             return Err(STALE);

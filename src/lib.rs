@@ -11,6 +11,7 @@ mod debug_values;
 mod debugger;
 mod generations;
 pub mod glint;
+pub mod glint_script;
 pub mod heap;
 mod heap_group;
 mod inspect;
