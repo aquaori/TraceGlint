@@ -157,6 +157,7 @@ struct CaptureSetup {
 }
 pub struct Runtime {
     browser: Browser,
+    policy_issues: Option<crate::policy_issues::PolicyAudit>,
     owned: Option<control::Lease>,
     port: u16,
     probe: Option<crate::probe::Job>,
@@ -185,10 +186,40 @@ impl Runtime {
     pub(crate) fn connect_owned(port: u16, id: Uuid) -> Result<Self> {
         Self::from_browser(port, Browser::open_owned(port, id)?)
     }
-    fn from_browser(port: u16, mut browser: Browser) -> Result<Self> {
-        browser.call(None, "Browser.getVersion", json!({}), |_| {})?;
+    fn from_browser(port: u16, browser: Browser) -> Result<Self> {
+        Self::from_browser_policy(port, browser, None)
+    }
+    pub(crate) fn from_policy_owned(
+        port: u16,
+        browser: Browser,
+        policy: crate::policy_issues::PolicyAudit,
+    ) -> Result<Self> {
+        Self::from_browser_policy(port, browser, Some(policy))
+    }
+    pub(crate) fn bind_policy_initial(&mut self, target: &str, origin: &str) -> Result<()> {
+        if self.policy_issues.is_none() || self.binding.is_some() || self.origin(target)? != origin
+        {
+            return Err(crate::policy_issues::SCOPE);
+        }
+        if let Some(a) = self.policy_issues.as_ref().filter(|a| a.invalid) {
+            return Err(a.scope_error());
+        }
+        self.binding = Some((target.to_owned(), origin.to_owned()));
+        Ok(())
+    }
+    fn from_browser_policy(
+        port: u16,
+        mut browser: Browser,
+        mut policy_issues: Option<crate::policy_issues::PolicyAudit>,
+    ) -> Result<Self> {
+        browser.call(None, "Browser.getVersion", json!({}), |p| {
+            if let Some(a) = policy_issues.as_mut() {
+                a.event(&p)
+            }
+        })?;
         Ok(Self {
             browser,
+            policy_issues,
             owned: None,
             port,
             probe: None,
@@ -213,7 +244,11 @@ impl Runtime {
 
     fn call(&mut self, sid: Option<&str>, method: &str, args: Value) -> Result<Value> {
         let active = &mut self.active;
+        let policy = &mut self.policy_issues;
         self.browser.call(sid, method, args, |p| {
+            if let Some(a) = policy {
+                a.event(&p)
+            }
             if let Some(r) = active {
                 r.event(p)
             }
@@ -1084,10 +1119,21 @@ impl Runtime {
             std::thread::sleep(Duration::from_millis(5));
             return;
         }
-        if let Ok(Some(p)) = self.browser.poll()
-            && let Some(r) = self.active.as_mut()
-        {
-            r.event(p)
+        match self.browser.poll() {
+            Ok(Some(p)) => {
+                if let Some(a) = self.policy_issues.as_mut() {
+                    a.event(&p)
+                }
+                if let Some(r) = self.active.as_mut() {
+                    r.event(p)
+                }
+            }
+            Err(_) => {
+                if let Some(a) = self.policy_issues.as_mut() {
+                    a.invalidate("Policy issue scope refused: CDP event stream was lost.");
+                }
+            }
+            Ok(None) => {}
         }
         if let Some(s)=self.active.as_mut().filter(|r|r.state=="armed").and_then(|r|r.generations.as_mut()).and_then(|g|g.next_subscription())
             && self.call(Some(&s),"Target.setAutoAttach",json!({"autoAttach":true,"waitForDebuggerOnStart":false,"flatten":true,"filter":[{"type":"worker"},{"exclude":true}]})).is_err()
@@ -1416,10 +1462,89 @@ impl Runtime {
         Ok(output)
     }
 
+    // Audits is a one-shot explicit policy-only launch session. There is
+    // never a second independent browser connection between navigation and
+    // sealing, so all frame/target lifecycle packets stay in this guard.
+    fn finish_policy_issues(&mut self, report: bool) -> Result<Option<Value>> {
+        let Some(policy) = self.policy_issues.as_ref() else {
+            if report {
+                return Err(crate::policy_issues::SCOPE);
+            }
+            return Ok(None);
+        };
+        if policy.finished {
+            if !policy.cleanup {
+                return Err(crate::policy_issues::CLEANUP);
+            }
+            return if report {
+                Ok(Some(if let Some(v) = &policy.sealed {
+                    v.clone()
+                } else {
+                    policy.summary()?
+                }))
+            } else {
+                Ok(None)
+            };
+        }
+        let sid = policy.sid.clone();
+        let audits = self.call(Some(&sid), "Audits.disable", json!({})).is_ok();
+        if report {
+            let tree = self.call(Some(&sid), "Page.getFrameTree", json!({}));
+            let targets = self.call(None, "Target.getTargets", json!({}));
+            let a = self
+                .policy_issues
+                .as_mut()
+                .ok_or(crate::policy_issues::SCOPE)?;
+            match (tree, targets) {
+                (Ok(tree), Ok(targets)) => a.verify(&tree, &targets),
+                _ => a.invalidate("Policy issue scope refused: final identity query failed."),
+            }
+        }
+        // Keep discovery through the final checks, then remove only our
+        // target session and browser-level subscription on this private CDP.
+        if let Some(a) = self.policy_issues.as_mut() {
+            a.expect_detach();
+        }
+        let detached = self
+            .call(None, "Target.detachFromTarget", json!({"sessionId":sid}))
+            .is_ok();
+        if detached && let Some(a) = self.policy_issues.as_mut() {
+            a.end_delivery();
+        }
+        let undiscovered = self
+            .call(None, "Target.setDiscoverTargets", json!({"discover":false}))
+            .is_ok();
+        let a = self
+            .policy_issues
+            .as_mut()
+            .ok_or(crate::policy_issues::SCOPE)?;
+        a.finished = true;
+        a.cleanup = audits && detached && undiscovered;
+        if !a.cleanup {
+            return Err(crate::policy_issues::CLEANUP);
+        }
+        if !report {
+            return Ok(None);
+        }
+        let v = a.summary()?;
+        a.sealed = Some(v.clone());
+        Ok(Some(v))
+    }
     pub fn execute(&mut self, args: &[String]) -> Result<Value> {
         self.expire();
         let a = args.iter().map(String::as_str).collect::<Vec<_>>();
+        if self.policy_issues.is_some()
+            && !matches!(
+                a.as_slice(),
+                ["issues" | "status" | "detach" | "pages"] | ["pages", "0"]
+            )
+        {
+            return Err(crate::policy_issues::SCOPE);
+        }
         match a.as_slice() {
+            ["issues"] => self
+                .finish_policy_issues(true)?
+                .ok_or(crate::policy_issues::SCOPE),
             ["pages"] | ["pages", _] => {
                 let offset = number(a.get(1).copied().unwrap_or("0"))?;
                 let pages = self.pages()?;
@@ -1748,6 +1873,7 @@ impl Runtime {
                     .page(number(a.get(2).copied().unwrap_or("0"))?)
             }
             ["detach"] => {
+                self.finish_policy_issues(false)?;
                 if self.owned.is_some() {
                     self.close_control("runtime-detached")?;
                 }

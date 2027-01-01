@@ -237,6 +237,14 @@ const TOPICS: &[CapabilityTopic] = &[
         ],
     },
     CapabilityTopic {
+        name: "issues",
+        purpose: "Review bounded CSP notifications even when no Network request row exists",
+        authority: "Explicit fresh policy-issues launcher, sole main frame and no other target throughout",
+        help: "issues",
+        sources: &[],
+        sections: &[],
+    },
+    CapabilityTopic {
         name: "storage",
         purpose: "Named storage and record state, compare scoped snapshots",
         authority: "Explicit key/field; approved numeric values only; no arbitrary dump/write",
@@ -338,6 +346,9 @@ pub fn capability_topic(name: &str) -> Result<Value> {
     let mut sections = json!({});
     for key in topic.sections {
         copy_section(&mut sections, &overview, key);
+    }
+    if name == "issues" {
+        sections["policyObservation"] = json!({"scope":"one fresh owned document, policy mode only","supported":"ContentSecurityPolicyIssue fixed violation enum/report-only and exact safe directive keyword (otherwise null)","maxNotifications":128,"maxGroups":16,"timing":"may replay; no exact event time, action correlation, unique issue count or missing-issue proof","forbidden":"borrowed page, additional target/frame, second document, raw URL/source/details, arbitrary audit"});
     }
     if name == "transport" {
         sections["transportScope"] = json!(

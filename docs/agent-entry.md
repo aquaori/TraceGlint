@@ -137,3 +137,62 @@ M1 stability (real 304/cancel/redirect, bound subframes and byte limits),
 real exception/connection interruption and source-completeness gates all
 passed. This is scoped request policy metadata, not a complete browser
 Issues panel or a universal CORS remediation engine.
+
+
+## Explicit CSP issues observation (development source)
+
+A blocked fetch can have no Network row. For a separate isolated local
+reproduction, explicitly opt in **before navigation**:
+
+```text
+traceglint capabilities issues
+traceglint launch http://127.0.0.1:4173/ --policy-issues --ttl 30
+# Use the privately returned session and exact owned page in your test driver.
+# Reproduce the local behavior, then seal and close the owner:
+traceglint issues
+traceglint detach
+```
+
+This is a policy-only private browser owner, not a regular capture. Ordinary
+launch/attach cannot use it. The lease is 5-60 seconds (default 30). This
+read-only operation reduces actual CDP Audits CSP notifications to finite
+violation enums, report-only booleans and exact recognized directive keywords
+(128 notifications and 16 groups maximum). Other issue classes are omitted.
+No raw message, failed parameter, URL, source code/location or target ID is
+returned. Counts are notifications, not unique issues, and may include
+replayed history; zero is not proof of no issue.
+
+The guard monitors the page/target lifetime from its initial document,
+including transient child frames, workers, popups and second navigation,
+and checks the exact frame/loader/target inventory at seal. A changed or
+unproven scope withholds the results. Fresh Chromium profiles can expose
+two browser-owned infrastructure targets even when user extensions are
+disabled. Only the exact initial known Hangouts component service worker
+(public Chromium [component identity](https://chromium.googlesource.com/chromium/src/+/4d5c504fe59a9f922d63434f1fd75afbf6cd147e/chrome/common/extensions/extension_constants.cc) and
+[resource build](https://chromium.googlesource.com/chromium/src/+/master/chrome/browser/resources/BUILD.gn))
+and the exact [omnibox popup](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/browser/resources/omnibox_popup/README.md)
+target are tolerated; their fixed initial identities must remain unchanged.
+Other extension or new targets are not exempt. Driver never attaches to those
+components. Browser sandbox and ordinary launch permission decisions remain
+unchanged. Different browser component inventories may cause conservative
+refusal rather than broader access.
+
+Actual Windows Chromium fixture: enforced connect-src and img-src each
+produced one notification, matching an independent Audits listener, actual
+rejected UI and zero server requests. A report-only fetch returned HTTP 200
+and reached the server, with two report-only notifications; no failed-save
+conclusion was inferred. A browser-rejected CORS fetch reached its backend
+and the independent listener produced a CorsIssue intentionally not included
+by this CSP-only view. An empty fixture returned zero. Transient real child
+frame, second document, app worker and extra tab each permanently refused
+results; borrowed and ordinary owners had no Issues authority. Actual 8s TTL
+closed its private browser, ports and profile; no other owner was affected.
+The independent actual tests also verified ordinary launch (including passive
+visibility), typed SDK/MCP ordinary launch and prior CORS metadata.
+
+Final optimized Windows binary SHA-256
+`bc057529d89598f6b07a9554229925ff026b8e6509f16adb1f039e907cbe1073`
+(4,262,912 bytes); `lab/m49-policy-issues.ts` and related launch, SDK, focused
+discovery and policy metadata regressions passed, with strict Rust and TS
+checks. These are actual local browser observations, not a general Issues
+panel, security audit or a timing/unique-cause guarantee.

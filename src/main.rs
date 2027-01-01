@@ -37,7 +37,7 @@ response-project <own-lease> <1..30 seconds> <loopback route> <local-shape.json>
 start 60 --response-match /path result.state enum:saved (opt in: only equality boolean, check state; int:N and bool:true/false also available)
 start 60 --include-origin http://127.0.0.1:3001   (one additional test API, metadata only)
 storage-snapshot local|session|cookie|indexed-db|cache|service-worker <key> [--integer]\nrecord-snapshot idb <db> <store> <key> [--field name] | record-snapshot cache <cache> </path> --field name\nstorage-diff <old-ref> <new-ref> (same key, scope and projection)\nsource-map <own-lease> <build-manifest.json> <original-source> <line:1-based> <column:1-based>\ndebug-arm <own-lease> <manifest> <source> <line> <column> <local-name> <seconds:1..20>\nsandbox <own-lease> debug-status | debug-cancel\nstart <seconds> --correlate </endpoint> <numeric-op> | correlate <sealed-run>\nsandbox-open <same-origin-test-URL> <TTL:2..180> (new empty temporary context)\nsandbox <own-lease> offline | throttle <latencyMs> <kilobitsPerSec> | cache-off | viewport <w> <h> | probe-style <selector> <px-property> | clear | close (never on borrowed pages)\naccessibility <simple-selector> [--in-open-shadow <host-selector>] (bounded role/state/box, no name text)\nvisibility <simple-selector> (computed CSS self/ancestor blockers; not pixel visibility)\nhit-test <simple-selector> [--suspect <simple-selector>] (read-only center point)\nelement-snapshot <label> <simple-selector> [--suspect <simple-selector>] (frozen before/after boundary ref, not during capture)\nstop <run> | cancel <run> | detach
-capabilities | capabilities topics | capabilities <topic> | help <topic> (offline focused discovery) | check <file.glint> | compile <file.glint> | run <run> <file.glint>
+capabilities | capabilities topics | capabilities <topic> | help <topic> (help issues for policy review) (offline focused discovery) | check <file.glint> | compile <file.glint> | run <run> <file.glint>
 watch <active-run> <watch.glint> | project <own-lease> <project.glint> (explicit typed file forms; no browser action)
 query <run> 'network.requests | where status >= 400 | sort durationMs desc | take 5'
 query <run> 'console.events | where level == \"error\" | count'
@@ -184,8 +184,12 @@ fn serve(port: u16) -> Result<()> {
     serve_runtime(Runtime::connect(port)?, None)?;
     Ok(())
 }
-fn launch(raw: &str, ttl: u64) -> Result<Value> {
-    let (owner, runtime) = traceglint::artifacts::OwnedLaunch::open(raw, ttl)?;
+fn launch(raw: &str, ttl: u64, policy_issues: bool) -> Result<Value> {
+    let (owner, runtime) = if policy_issues {
+        traceglint::artifacts::OwnedLaunch::open_policy(raw, ttl)?
+    } else {
+        traceglint::artifacts::OwnedLaunch::open(raw, ttl)?
+    };
     let result = serve_runtime(runtime, Some(&owner));
     // Drop runtime before closing the exact guardian-owned browser. Failure
     // to verify its temporary profile disappearance is a distinct error.
@@ -216,10 +220,16 @@ fn serve_runtime(
         ready["origin"] = json!(o.origin);
         ready["ttlSeconds"] = json!(o.ttl);
         ready["headless"] = json!(true);
-        ready["scope"] = json!("exact-owned-test-page-metadata");
-        ready["next"] = json!(
+        ready["scope"] = json!(if o.policy_issues {
+            "exact-owned-test-page-policy-issues"
+        } else {
+            "exact-owned-test-page-metadata"
+        });
+        ready["next"] = json!(if o.policy_issues {
+            "Keep session private. Use your authorized test driver on this disposable browserPort. Run issues once to seal CSP notifications, then detach. No additional application targets, child frames or second document; only fixed initial Chrome infrastructure is excluded. No generic capture in this mode."
+        } else {
             "Keep the session private. Connect your authorized test driver to the disposable browserPort, start observation (no bind needed), stop and inspect, then detach. The foreground launcher closes its own browser."
-        );
+        });
     }
     println!("{ready}");
     std::io::stdout().flush().map_err(|_| IPC)?;
@@ -403,6 +413,9 @@ fn topic_help(topic: &str) -> Result<Value> {
         "launch" => {
             "traceglint launch http://127.0.0.1:PORT/path [--ttl SECONDS] (2..600s, default120). Foreground process starts a unique headless profile, opens the local test page and binds its exact target. The first JSON line is a private ready handoff (session/browserPort/targetId); keep it out of shared logs. Use your existing test driver on that isolated port, start/stop and inspect with the returned session. No rebind, other origins, value projections or control grants; detach, TTL or owner interruption closes the disposable browser. Use attach for separately owned existing browser sessions."
         }
+        "issues" => {
+            "traceglint launch http://127.0.0.1:PORT/path --policy-issues [--ttl 5..60] (default 30). Separate explicit fresh private browser from blank page; keep the ready session private. Use your actual driver, then traceglint issues to seal the bounded CSP notification summary and traceglint detach. Exact sole main frame and unchanged document for its lifetime; any added target/frame or second navigation fences results. No generic capture, raw details or borrowed pages. CDP notifications may replay and do not establish timing or unique issue count."
+        }
         "capture" | "start" | "stop" | "status" => {
             "traceglint start 30 --sources network (or console; omit --sources for both)\nWait for state armed, perform one authorized action via the external driver, traceglint stop RUN; then query RUN. Seal before independent reload. Unselected or incomplete evidence is unknown. cancel RUN releases abandoned observation."
         }
@@ -541,8 +554,13 @@ fn cli() -> Result<Value> {
             sources.to_string(),
             file(path)?,
         ]),
-        ["launch", raw] => launch(raw, 120),
-        ["launch", raw, "--ttl", ttl] => launch(raw, ttl.parse().map_err(|_| INPUT)?),
+        ["launch", raw] => launch(raw, 120, false),
+        ["launch", raw, "--ttl", ttl] => launch(raw, ttl.parse().map_err(|_| INPUT)?, false),
+        ["launch", raw, "--policy-issues"] => launch(raw, 30, true),
+        ["launch", raw, "--policy-issues", "--ttl", ttl]
+        | ["launch", raw, "--ttl", ttl, "--policy-issues"] => {
+            launch(raw, ttl.parse().map_err(|_| INPUT)?, true)
+        }
         ["attach", "--port", n] => attach(n.parse().map_err(|_| INPUT)?),
         ["__serve", n] => {
             serve(n.parse().map_err(|_| INPUT)?)?;
