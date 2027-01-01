@@ -23,3 +23,20 @@ Use the CLI for straightforward actions and small queries; Glint or the thin SDK
 If a CSP-blocked fetch has no corresponding Network row, an explicitly opted-in development-build `traceglint launch http://127.0.0.1:PORT/path --policy-issues --ttl 30` starts a fresh, short, separate, policy-only browser. Keep the ready session private; perform the real action with its external test driver; run `traceglint issues` once to seal the bounded CSP notification summary, then detach. No borrowed target, generic capture, other application page/child frame/worker or second document is allowed, even if removed before sealing. Only fixed pre-existing Chrome infrastructure is excluded from the app target fence. The report is delivered notifications, possibly replayed, not unique issues or time/causal evidence; raw URLs, directive source lists, request data, code and parameters are not returned. Report-only is not an enforced failure; no notifications is not proof of issue absence. Verify actual app and server independently.
 
 For a specific local script whose actual test path needs inspection, the development CLI provides `traceglint launch http://127.0.0.1:PORT/path --js-coverage /script.js --ttl 30`; use a private external test driver, seal with `traceglint coverage`, and detach. Precise coverage is a separate potentially intrusive observation, not a performance timing tool. Only reported V8 source offsets (used/uncovered/unknown), exact path, no raw source or function names, no whole-file/dead-code inference. Single unchanged document; unrecognized target inventory can conservatively refuse startup even in a fresh profile. Do not broaden the scope or weaken browser protections; use ordinary metadata or another independently authorized test if needed. See `capabilities coverage`.
+
+## Actual exception → original source (development CLI)
+
+If a real exception in an explicitly owned new isolated lease needs source
+localization, supply `source-stack-arm OWN_LEASE SECONDS STACK_MANIFEST`
+(5–30s) before the independent test action, `stop RUN`, then `source-stack
+RUN [offset]`. In addition to trusted exact generated/map paths and both
+SHA-256 digests, the manifest must name the 1–16 allowed original relative
+source file labels (`sourceLabels`). Do not fabricate a build digest or
+recover unapproved names. The exact observed default-world frame's script
+ID/hash, document/loader/context at arm and seal, and matching map are
+required. The engine returns original segment anchors only; missing,
+ambiguous/withheld labels and identity/lifetime change remain unknown.
+No user-controlled evaluation, source text, raw frame IDs or other script
+labels; no forced pause/resume. Treat truncated/async stacks as partial even
+when one verified frame maps. No automatic source context authentication
+for borrowed pages, general debugger control or default launch/MCP grant.

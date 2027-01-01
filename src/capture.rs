@@ -250,6 +250,7 @@ pub struct Run {
     pub topic: Option<crate::streams::Topic>,
     pub ledger: Option<crate::correlation::Ledger>,
     pub generations: Option<crate::generations::Generations>,
+    pub(crate) source_stack: Option<Box<crate::source_stack::Observation>>,
     pub(crate) worker_http: Option<Box<crate::worker_http::Observation>>,
     pub(crate) worker_network: bool,
     wire: HashMap<String, Wire>,
@@ -308,6 +309,7 @@ impl Run {
             topic: None,
             ledger: None,
             generations: None,
+            source_stack: None,
             worker_http: None,
             worker_network: false,
             wire: HashMap::new(),
@@ -402,6 +404,7 @@ impl Run {
                     .any(|r| r["responseProjection"].is_object())
                 || self.console_projection.is_some()
                     && !self.logs.iter().any(|r| r["consoleProjection"].is_object())))
+            || self.source_stack.as_ref().is_some_and(|s| s.incomplete())
             || self.worker_http.as_ref().is_some_and(|w| w.incomplete())
             || self.ledger.as_ref().is_some_and(|l| l.damaged())
             || self
@@ -503,10 +506,25 @@ impl Run {
         if let Some(w) = &self.worker_http {
             v["coverage"]["workerHttp"] = w.brief();
         }
+        if let Some(stack) = &self.source_stack {
+            v["coverage"]["sourceStack"] = stack.brief();
+        }
         v
     }
     pub(crate) fn has_pending_id(&self, id: &str) -> bool {
         self.pending.contains_key(id) || self.early.contains_key(id)
+    }
+    pub(crate) fn install_source_stack(
+        &mut self,
+        stack: crate::source_stack::Observation,
+    ) -> Result<()> {
+        let reserve = crate::source_stack::RESERVE;
+        if self.byte_limit.saturating_sub(self.charged) < reserve + 4096 {
+            return Err(crate::INPUT);
+        }
+        self.charged += reserve;
+        self.source_stack = Some(Box::new(stack));
+        Ok(())
     }
     pub(crate) fn reserve_worker(&mut self) -> Result<()> {
         let reserve = crate::worker_http::RESERVE;
@@ -811,6 +829,9 @@ impl Run {
         if self.admit(true, &row) {
             if let Some((k, n)) = key.zip(group) {
                 self.groups.entry(k).or_insert(n);
+            }
+            if exception && let Some(stack) = self.source_stack.as_mut() {
+                stack.observe(self.logs.len() + 1, info, self.epoch);
             }
             self.logs.push(row);
         }

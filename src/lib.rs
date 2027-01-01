@@ -30,6 +30,7 @@ mod projection;
 mod records;
 mod response_match;
 mod runtime;
+mod source_stack;
 mod sourcemap;
 mod storage;
 mod streams;

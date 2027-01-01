@@ -24,3 +24,46 @@ This is a local functional subset, not arbitrary production debugging, general J
 
 ## M5 real compiler compatibility
 The source argument names an **opaque label in the approved map**; a compiler's `../src/engine.ts` or non-ASCII label is not opened as a file or fetched as a URL. SourceRoot is joined literally; ambiguous mappings still fail. The generated and map paths remain strict same-origin paths with separately verified digests. Optional v3 `file` is allowed to be absent, but a conflicting value is refused. A genuine TS/Preact build with an independent Node SourceMap consumer tests source coordinates and the resumed visible button state. This does not imply support for indexed/sectioned or arbitrary bundled maps.
+
+## Passive pinned exception-to-source observation (development)
+
+In addition to the exact source-to-generated one-shot probe above,
+`source-stack-arm OWN_LEASE SECONDS MANIFEST` and sealed `source-stack RUN`
+map a selected script's actually observed uncaught default-world exception
+frames in the reverse direction. The separate manifest extends the earlier
+pinned build fields with `sourceLabels` (1–16 exact safe public relative
+labels; an explicitly listed literal `../src/engine.ts` is never resolved
+or opened as a source path). Only the selected generated script and pinned
+same-origin map are accessed under the exclusive disposable lease. A
+short Debugger metadata enumeration verifies actual script ID/hash,
+source-map URL and frame/loader/context at arm; on a valid seal it rechecks
+the exact loaded script identity, never sets breakpoints or pauses/resumes.
+The capture session needs only Runtime and Page metadata after the brief
+enumeration. Source mapping returns the actual mapped segment's original
+anchor, not invented source positions inside an interval; no source code,
+inline source text, names dictionary, exception text or other script labels
+are disclosed in this separate report. Ordinary capture/MCP/SDK/launch
+authority is not expanded; known old debugger co-ownership limitation above
+remains. See [development entry guide](agent-entry.md) for usage and bounds.
+
+Independent real TypeScript 5.9.3 and Preact 11.3.0 qualification observed
+exact script ID/hash/default context across two independent CDP sessions,
+with actual `Runtime.exceptionThrown` still carrying that ID after the
+brief Debugger subscription was disabled; no pause events. Real selected
+script generated 3:15 mapped by the native product to the same Node
+`SourceMap.findEntry` result `../src/engine.ts` 3:11, an exact generated
+segment start. The actual Preact error stack exceeded the selected top
+four, so the overall result stayed partial; the individual mapped frame
+remains evidence. Neighbor's independent same-origin error did not enter
+the selected lease; a deliberate same-page other-script exception remained
+unselected. Granting another original label only leaves the selected frame
+with original null. Invalid label, bad script hash, stale map hash, known
+same-origin borrowed anchor, same selected URL assigned by newly executed
+synthetic code with different script ID, same-origin reload and TTL did not
+produce false mapped success. The actual empty capture reported zero and
+normal cleanup; expired and fenced observations withheld rows/null counts.
+No arbitrary minifier, indexed map or cross-origin application claim.
+Reproduce the independent CDP identity check with
+`lab/m55-stack-qualification.ts` and the actual native suite with
+`lab/m55-source-stack.ts` using the existing locked local
+TypeScript/Playwright and approved stock Preact fixture dependencies.

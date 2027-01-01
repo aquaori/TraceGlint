@@ -639,6 +639,74 @@ impl Runtime {
             },
         )
     }
+    fn start_source_stack(
+        &mut self,
+        ttl: u64,
+        binding: (String, String),
+        owner_context: String,
+        owner_expiry: Instant,
+        raw: &str,
+    ) -> Result<Value> {
+        if !(5..=30).contains(&ttl) || self.run_limit < crate::source_stack::RESERVE + 4096 {
+            return Err(INPUT);
+        }
+        if self.active.is_some() {
+            return Err(BUSY);
+        }
+        let (manifest, allowed) = crate::sourcemap::stack_manifest(raw)?;
+        let owner = crate::debugger::Owner {
+            target: &binding.0,
+            origin: &binding.1,
+            context: &owner_context,
+        };
+        let result = crate::debugger::prepare_stack(&mut self.browser, &owner, &manifest, &allowed);
+        if result.as_ref().is_err_and(|e| e.0 == "CLEANUP_INCOMPLETE") {
+            self.browser.close_transport();
+        }
+        let (identity, map) = result?;
+        if owner_expiry.saturating_duration_since(Instant::now()) < Duration::from_secs(ttl) {
+            return Err(STALE);
+        }
+        let observation = crate::source_stack::Observation::new(
+            manifest,
+            identity,
+            owner_context,
+            &binding.1,
+            map,
+        );
+        let started = self.start_config(
+            ttl,
+            binding,
+            CaptureSetup {
+                sources: Sources::Console,
+                route: None,
+                extra: None,
+                grants: Default::default(),
+            },
+        );
+        if started.as_ref().is_err_and(|e| e.0 == "CLEANUP_INCOMPLETE") {
+            self.browser.close_transport();
+        }
+        started?;
+        let armed = (|| -> Result<Value> {
+            let r = self.active.as_mut().ok_or(MISSING)?;
+            if owner_expiry.saturating_duration_since(Instant::now()) < Duration::from_secs(ttl)
+                || r.context != Some(observation.identity.context)
+                || r.initial_frame.as_ref() != Some(&observation.identity.document.0)
+                || r.initial_loader.as_ref() != Some(&observation.identity.document.1)
+                || !r.context_stable
+                || r.epoch != 1
+            {
+                return Err(STALE);
+            }
+            r.install_source_stack(observation)?;
+            Ok(r.summary())
+        })();
+        if armed.is_err() && self.finish("cancelled")?["cleanup"] != true {
+            return Err(Error("CLEANUP_INCOMPLETE", "Detach the runtime."));
+        }
+        armed
+    }
     fn reserve_ticket(&mut self, key: Uuid) -> Result<()> {
         if self.tickets.contains_key(&key) {
             return Err(TICKET_USED);
@@ -1344,6 +1412,44 @@ impl Runtime {
             .call(None, "Target.detachFromTarget", json!({"sessionId":sid}))
             .is_ok()
             && worker_cleanup;
+        if let Some(mut stack) = r.source_stack.take() {
+            if !r.cleanup {
+                self.browser.close_transport();
+            }
+            let stable = r.cleanup
+                && r.state == "done"
+                && r.same_document_stop
+                && r.context_stable
+                && r.context == Some(stack.identity.context)
+                && r.final_document.as_ref() == Some(&stack.identity.document)
+                && self.owned.as_ref().is_some_and(|l| !l.expired());
+            if stable {
+                let owner = crate::debugger::Owner {
+                    target: &r.target,
+                    origin: &r.origin,
+                    context: &stack.owner_context,
+                };
+                match crate::debugger::confirm_stack(
+                    &mut self.browser,
+                    &owner,
+                    &stack.manifest,
+                    &stack.identity,
+                ) {
+                    Ok(()) => stack.finish(true, None),
+                    Err(e) => {
+                        if e.0 == "CLEANUP_INCOMPLETE" {
+                            r.cleanup = false;
+                            self.browser.close_transport();
+                        }
+                        stack.finish(false, Some("script-identity-not-confirmed-at-seal"));
+                    }
+                }
+            } else {
+                stack.finish(false, Some("capture-document-or-lifetime-not-confirmed"));
+            }
+            // All stack-scope data is private until a normal same-document seal.
+            r.source_stack = Some(stack);
+        }
         if r.worker_http.is_some() {
             if !r.cleanup {
                 self.browser.close_transport();
@@ -1441,6 +1547,12 @@ impl Runtime {
     // query strings, function names, browser target IDs or content derivatives.
     fn export(&self, id: u64) -> Result<Value> {
         let r = self.run(id)?;
+        if r.source_stack.is_some() {
+            return Err(Error(
+                "UNSUPPORTED",
+                "Explicit source-stack capture uses source-stack RUN; compact case export does not cover it.",
+            ));
+        }
         if r.worker_http.is_some() {
             return Err(Error(
                 "UNSUPPORTED",
@@ -1526,6 +1638,12 @@ impl Runtime {
 
     fn compare(&self, old: u64, new: u64) -> Result<Value> {
         let (x, y) = (self.run(old)?, self.run(new)?);
+        if x.source_stack.is_some() || y.source_stack.is_some() {
+            return Err(Error(
+                "INCOMPARABLE_SCOPE",
+                "Explicit source-stack capture is not included in compact case comparison.",
+            ));
+        }
         if x.worker_http.is_some() || y.worker_http.is_some() {
             return Err(Error(
                 "INCOMPARABLE_SCOPE",
@@ -1915,6 +2033,19 @@ impl Runtime {
             ),
             ["correlate", id] => crate::correlation::report(self.run(number(id)?)?),
             ["start", s, "--worker-http", path] => self.start_worker_http(number(s)?, path),
+            ["source-stack", run] | ["source-stack", run, _] => {
+                let id = number(run)?;
+                let r = self.run(id)?;
+                let offset = args
+                    .get(2)
+                    .map(|s| s.parse::<usize>().map_err(|_| INPUT))
+                    .transpose()?
+                    .unwrap_or(0);
+                r.source_stack
+                    .as_ref()
+                    .ok_or(MISSING)?
+                    .report(id, offset, r.partial())
+            }
             ["worker-http", run] | ["worker-http", run, _] => {
                 let id = number(run)?;
                 let r = self.run(id)?;

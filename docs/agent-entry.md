@@ -455,3 +455,64 @@ stability, ordinary launch refusal/cleanup, SDK/MCP and focused catalog,
 plus Rust 55+1, formatting, strict Clippy and TypeScript. The actual prior
 real Aevia result is separately identified above and in source completeness,
 not a full final-binary Aevia rerun. No new platform qualification.
+
+## Passive exception frames to original source (development CLI)
+
+When an authorized isolated test page loads a known built script and throws
+an exception, ask for the actual reported original source-map anchor, not a
+source line guessed from the exception text. First obtain a trusted build
+manifest from the local build operator. This mode explicitly grants the
+one exact generated script, its same-origin map, both SHA-256 digests and
+1–16 original labels that are safe relative source-file paths (as written
+in the map, including a permitted literal `../src/` label; no absolute,
+hidden, query or traversal path). Example structure; replace the digests
+with verified actual build hashes, never invent them:
+
+~~~json
+{"generated":"/dist/engine.js","generatedSha256":"<actual lowercase SHA-256>","map":"/dist/engine.js.map","mapSha256":"<actual lowercase SHA-256>","sourceLabels":["../src/engine.ts"]}
+~~~
+
+Use an operator-authorized new disposable lease for the local app (bind the
+isolated anchor first and `sandbox-open` the intended same-origin page).
+Wait for its own actual app readiness before arming. Only this lease's new
+page may be observed in this mode; the borrowed anchor stays untouched.
+
+~~~text
+traceglint source-stack-arm OWN_LEASE 15 trusted-stack-build.json
+# Perform one actual app action using the existing authorized test driver.
+traceglint stop RUN
+traceglint source-stack RUN
+traceglint sandbox OWN_LEASE close
+~~~
+
+The capture is Console-only, with 5–30s TTL inside the lease. The engine
+verifies the actual running default-world script hash, source-map URL and
+pinned map bytes in that exact document. A short CDP metadata subscription
+is detached; no breakpoint is placed and the product does not pause or
+resume execution. On a normal seal, original frame/loader/default context,
+same exact script ID/hash and successful cleanup recheck are required.
+The source map is fetched only from the explicitly granted same-origin
+path with digest verification and credentials omitted (existing owned
+map mechanism); no source or `sourcesContent` is disclosed or fetched.
+Only the explicitly granted original labels are retained; all other label
+strings, exception message text, raw scripts and unrelated frame identities
+are withheld from the dedicated stack report. The original code position
+uses one-based source-map segment anchors: `exactSegmentStart` means the
+observed generated coordinate was exactly on an anchor, **not** proof that
+an inferred original column between segments is exact. `generatedSegment`
+shows its actual start and observed next boundary, if any. Unmapped,
+ungranted or ambiguous coordinates remain unknown; even an error in a
+same-URL newly dynamically labeled script cannot inherit an earlier ID.
+
+`source-stack RUN [offset]` uses the returned numeric `cursor`; at most
+16 actual admitted exception events, up to the first four synchronous
+stack frames, three event rows per report page, 512 KiB reserved from the
+existing capture budget. Other script frames are only counted, not mapped
+or disclosed here. Async/truncated stacks remain partial even when an
+individually verified selected frame was mapped. A distinct Console-only
+capture can be observed empty; unproved/invalid/expired document or
+identity, active or refused results have null counts and withheld rows.
+This is not a full stack debugger, indexed map reader, arbitrary script
+source/eval reader, automatic root cause, or a default grant to ordinary
+launch/borrowed capture/SDK/MCP. Compact export/compare for this mode is
+unsupported. See `capabilities debugging` and [source-level diagnostics](m3-guide.md).

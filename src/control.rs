@@ -208,6 +208,7 @@ impl Runtime {
             | ["heap-permit"]
             | ["debug-status"]
             | ["debug-cancel"]
+            | ["source-stack-arm", _, _]
             | ["source-map", _, _, _, _] => {}
             _ => return Err(INPUT),
         }
@@ -275,6 +276,23 @@ impl Runtime {
             }
             _ if self.probe.as_ref().is_some_and(|p| !p.done()) => return Err(BUSY),
             _ => {}
+        }
+        if let ["source-stack-arm", seconds, manifest] = &args[1..] {
+            let ttl = seconds.parse::<u64>().map_err(|_| INPUT)?;
+            // Keep both setup and the bounded observation within the existing
+            // exclusive lease. Never bind a borrowed page or invent consent.
+            if !(5..=30).contains(&ttl)
+                || l.expiry.saturating_duration_since(Instant::now()) < Duration::from_secs(ttl + 5)
+            {
+                return Err(INPUT);
+            }
+            return self.start_source_stack(
+                ttl,
+                (l.target, l.origin),
+                l.context,
+                l.expiry,
+                manifest,
+            );
         }
         if let ["project-capture", seconds, manifest] = &args[1..] {
             let ttl = seconds.parse::<u64>().map_err(|_| INPUT)?;

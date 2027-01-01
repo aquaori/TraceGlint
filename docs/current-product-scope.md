@@ -3,10 +3,10 @@
 This is an **unreleased development snapshot**, not the capabilities of the
 published `v0.1.0-alpha-2` Windows download. The tag remains the original
 alpha-2. The later public source CI checkpoint is `87f19b6`; this local
-assessment is anchored to implementation snapshot M53,
+assessment is anchored to implementation snapshot M55,
 Windows executable SHA-256
-`9bc2c4ffaf54c99dd09f7875d43ce75c20f3bc393e826150128c914e5c86a1b7`,
-4,552,192 bytes (4.552 MB / 4.341 MiB). It is not a new release artifact,
+`e8ae42d86c0d41dd9cf69d137f97fbf29dacaef65a4e50a9ead83515d81b3542`,
+4,531,712 bytes (4.532 MB / 4.322 MiB). It is not a new release artifact,
 platform qualification, or npm package. See the [installed alpha-2 guide](portable-windows.md)
 for the published version and [development workflows](agent-entry.md) for
 later command additions.
@@ -38,7 +38,7 @@ not every historical workload has been repeated against the latest binary.
 | S07 Application | Native named key presence, explicit numeric local/session and record projection for IDB/cache, script-visible cookie and SW metadata; named JSON read/same-shape comparison and exact-leaf sealed program. Actual DUEL storage/reload and HTTP 204 false-success cases. | No full key dump, HttpOnly value access, arbitrary IDB enumeration, hidden application values, storage mutation/reset or proof of which script wrote a value. |
 | S08 Realtime / multi-target | Native selected-path WS/SSE direction/format/bytes, optional bounded schema-selected JSON data, supported handshake/close metadata, target-generation observations. Real isolated Aevia bilateral drawing, reload, disconnect/reconnect and independent SQLite/UI checks. Explicit CLI-only HTTP evidence for one newly created directly owned main-frame worker, with observed exact bootstrap terminal linked in a real Aevia app. | A general binary/protobuf decoder, arbitrary nested workers/frames, historical worker observation, guaranteed effective bootstrap response and whole-browser business causality are not established. |
 | S09 Controlled simulation | Native new disposable sandbox lease, scoped offline/throttle/cache/viewport and limited style probes; safe ownership and cleanup checks. | No general interception/mock engine, interception ownership takeover, arbitrary write replay or changes to a borrowed page. |
-| S10 Sources | Derived exact ordinary v3 source map and pinned build manifest; native one-shot named local value observation with bounded opt-in shapes on explicit owner. | Not a complete debugger: indexed/section mapping, search, general step/pause/conditional/logpoint controls and arbitrary expressions are not comprehensive. |
+| S10 Sources | Derived exact ordinary v3 source map and pinned build manifest; actual passive exception-frame to explicit original source-label mapped segment anchor, same-script/document proof at arm and seal on isolated lease. Native one-shot named local value observation with bounded opt-in shapes on explicit owner. | Not a complete debugger: indexed/section mapping, arbitrary/cross-source label reads, full async stacks, search, general step/pause/conditional/logpoint controls and arbitrary expressions are not comprehensive. |
 | S11 Probes | Native one-shot bounded local probes/cancellation and conservative pause ownership/recovery; scoped event watch and sealed evidence. | Continuous broad debugger instrumentation, arbitrary DOM/XHR/event breaks, general sampling and unambiguous coordination with every external debugger are not established. |
 | S12 Performance | Adapter explicit owned recording (including an existing Playwright page); derived trace windows, threads/frames, profile focus and named opt-in hotspots, repeated-window workbench and selected streaming large traces. Actual TodoMVC independent trace/repair workflows. | No complete Trace Engine, arbitrary cross-process attribution/profiling or general large-file algorithm guarantee. Fine detail / live raw limits differ from streaming; raw source and symbols are only as good as captured evidence. |
 | S13 Memory | Adapter explicit owned V8 snapshots (including existing Playwright page) and independent action/retained state; derived class census/growth, selected heap graph domination/retention and bounded large class analysis. Actual repeated growth and repair workflows. | Larger structural inputs do not imply every graph analysis supports them. No automatic leak verdict, full allocation profiler or guaranteed low overhead during snapshots. |
@@ -62,8 +62,8 @@ later source adds one-command owned-page launch, guarded SDK-host manifest
 preparation, the [Agent skill](../skills/traceglint/SKILL.md), scoped
 shortcuts and focused schema discovery, owned trace focus and more useful
 memory/visibility/network/storage observations. There is no new **published** downloadable
-binary corresponding to this assessment; a separate locally qualified
-unpublished development candidate is described in [development qualification](development-qualification.md). The SDK and native MCP are not
+binary corresponding to this assessment; a preceding M54 locally qualified
+unpublished development candidate is described in [development qualification](development-qualification.md); it does not contain the later M55 stack mode. The SDK and native MCP are not
 three duplicate analysis engines: they use the same native runtime with
 explicit host-granted authority. Unrestricted autonomous browser actions,
 external model access or automatic source modification are not included.

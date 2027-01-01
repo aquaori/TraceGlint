@@ -39,13 +39,29 @@ pub fn attach(b: &mut Browser, owner: &Owner<'_>) -> Result<String> {
     {
         return Err(STALE);
     }
-    let x = b.call(
-        None,
-        "Target.attachToTarget",
-        json!({"targetId":owner.target,"flatten":true}),
-        |_| {},
-    )?;
-    x["sessionId"].as_str().map(str::to_owned).ok_or(STALE)
+    let uncertain = Error(
+        "CLEANUP_INCOMPLETE",
+        "Could not confirm attachment identity; detach this runtime.",
+    );
+    let x = b
+        .call(
+            None,
+            "Target.attachToTarget",
+            json!({"targetId":owner.target,"flatten":true}),
+            |_| {},
+        )
+        .map_err(|e| {
+            if matches!(e.0, "TIMEOUT" | "DISCONNECTED" | "SCHEMA") {
+                uncertain
+            } else {
+                e
+            }
+        })?;
+    x["sessionId"]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.len() <= 128)
+        .map(str::to_owned)
+        .ok_or(uncertain)
 }
 pub(crate) fn detach(b: &mut Browser, sid: &str) -> Result<()> {
     b.call(
@@ -75,19 +91,23 @@ const GET_MAP: &str = r#"async function(path,digest,wanted){
   const root=map.sourceRoot??"";if(typeof root!=="string"||root.length>256)return null;
   // Metadata only. Never resolve, fetch or open any source, including "../" labels.
   const label=s=>typeof s!=="string"?"":root?(root.endsWith("/")?root:root+"/")+s:s;
-  return {version:map.version,file:map.file??null,sourceRoot:"",sources:map.sources.map(s=>label(s)===wanted?wanted:""),names:map.names.map(()=>null),mappings:map.mappings};
+  return {version:map.version,file:map.file??null,sourceRoot:"",sources:map.sources.map(s=>{const x=label(s);return Array.isArray(wanted)?(wanted.includes(x)?x:""):(x===wanted?wanted:"")}),names:map.names.map(()=>null),mappings:map.mappings};
  }catch{return null}
 }"#;
-pub fn resolve(
-    b: &mut Browser,
-    sid: &str,
-    o: &Owner<'_>,
-    m: &Manifest,
-    position: (&str, u32, u32),
-) -> Result<Resolved> {
-    let (source, line, column) = position;
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct LoadedScript {
+    pub script: String,
+    pub document: (String, String),
+    pub context: i64,
+    pub hash: String,
+}
+// Metadata-only short subscription: neither sets a breakpoint, evaluates
+// user code nor pauses/resumes execution. The probe path may subsequently
+// use this exact verified private script; the observer always detaches.
+fn verify_loaded(b: &mut Browser, sid: &str, o: &Owner<'_>, m: &Manifest) -> Result<LoadedScript> {
     let first = storage::document(b, sid, o.origin)?;
     let mut ctx = None;
+    let mut context_conflict = false;
     b.call(Some(sid), "Runtime.enable", json!({}), |p| {
         let c = &p.params["context"];
         if p.session_id.as_deref() == Some(sid)
@@ -96,10 +116,12 @@ pub fn resolve(
             && c["auxData"]["frameId"] == first.0
             && c["origin"] == o.origin
         {
-            ctx = c["id"].as_i64()
+            let id = c["id"].as_i64();
+            context_conflict |= id.is_none() || ctx.is_some_and(|prev| Some(prev) != id);
+            ctx = id;
         }
     })?;
-    let ctx = ctx.ok_or(STALE)?;
+    let ctx = ctx.filter(|_| !context_conflict).ok_or(STALE)?;
     let mut foreign = false;
     let mut scripts = Vec::new();
     let absolute = format!("{}{}", o.origin, m.generated);
@@ -129,7 +151,17 @@ pub fn resolve(
         json!({"maxScriptsCacheSize":131072}),
         &mut event,
     )?;
-    b.call(Some(sid), "Page.getFrameTree", json!({}), &mut event)?;
+    let last = b.call(Some(sid), "Page.getFrameTree", json!({}), &mut event)?;
+    let frame = &last["frameTree"]["frame"];
+    if frame["id"] != first.0
+        || frame["loaderId"] != first.1
+        || frame["url"]
+            .as_str()
+            .and_then(|url| local(url).ok())
+            .is_none_or(|url| url.origin().ascii_serialization() != o.origin)
+    {
+        return Err(STALE);
+    }
     if foreign {
         return Err(FOREIGN);
     }
@@ -147,31 +179,52 @@ pub fn resolve(
     if script.is_empty() || script.len() > 128 {
         return Err(MAP);
     }
+    Ok(LoadedScript {
+        script,
+        document: first,
+        context: ctx,
+        hash: observed.clone(),
+    })
+}
+fn read_map(
+    b: &mut Browser,
+    sid: &str,
+    o: &Owner<'_>,
+    m: &Manifest,
+    loaded: &LoadedScript,
+    wanted: Value,
+) -> Result<String> {
     let world = b.call(
         Some(sid),
         "Page.createIsolatedWorld",
-        json!({"frameId":first.0,"worldName":"TraceglintOwnedSourceMap"}),
+        json!({"frameId":loaded.document.0,"worldName":"TraceglintOwnedSourceMap"}),
         |_| {},
     )?;
     let cid = world["executionContextId"].as_u64().ok_or(STALE)?;
-    let result=b.call(Some(sid),"Runtime.callFunctionOn",json!({"executionContextId":cid,"functionDeclaration":GET_MAP,"returnByValue":true,"awaitPromise":true,"arguments":[{"value":m.map},{"value":m.map_sha256},{"value":source}]}),|_|{})?;
+    let result=b.call(Some(sid),"Runtime.callFunctionOn",json!({"executionContextId":cid,"functionDeclaration":GET_MAP,"returnByValue":true,"awaitPromise":true,"arguments":[{"value":m.map},{"value":m.map_sha256},{"value":wanted}]}),|_|{})?;
     if result["result"]["value"].is_null() || !result["exceptionDetails"].is_null() {
         return Err(MAP);
     }
-    let point = sourcemap::lookup(
-        &result["result"]["value"].to_string(),
-        m,
-        source,
-        line,
-        column,
-    )?;
-    if storage::document(b, sid, o.origin)? != first {
+    if storage::document(b, sid, o.origin)? != loaded.document {
         return Err(STALE);
     }
+    Ok(result["result"]["value"].to_string())
+}
+pub fn resolve(
+    b: &mut Browser,
+    sid: &str,
+    o: &Owner<'_>,
+    m: &Manifest,
+    position: (&str, u32, u32),
+) -> Result<Resolved> {
+    let (source, line, column) = position;
+    let loaded = verify_loaded(b, sid, o, m)?;
+    let map = read_map(b, sid, o, m, &loaded, json!(source))?;
+    let point = sourcemap::lookup(&map, m, source, line, column)?;
     Ok(Resolved {
-        script,
+        script: loaded.script,
         point,
-        report: json!({"status":"ok","verified":{"loadedScriptSha256":observed,"mapSha256":m.map_sha256,"mapPath":m.map},"original":{"source":source,"line":line,"column":column},"generated":{"path":m.generated,"line":point.line+1,"column":point.column+1,"segmentEndColumnExclusive":point.end_column.map(|x|x+1)},"meaning":"One exact source-map segment, matched to the running default-world script and pinned map bytes."}),
+        report: json!({"status":"ok","verified":{"loadedScriptSha256":loaded.hash,"mapSha256":m.map_sha256,"mapPath":m.map},"original":{"source":source,"line":line,"column":column},"generated":{"path":m.generated,"line":point.line+1,"column":point.column+1,"segmentEndColumnExclusive":point.end_column.map(|x|x+1)},"meaning":"One exact source-map segment, matched to the running default-world script and pinned map bytes."}),
     })
 }
 pub fn map(
@@ -190,4 +243,37 @@ pub fn map(
         return Err(MAP);
     }
     Ok(found.report)
+}
+
+// Both helpers own only a short session in the authorized disposable page.
+// No raw generated source, source text or other script identity leaves them.
+pub(crate) fn prepare_stack(
+    b: &mut Browser,
+    o: &Owner<'_>,
+    m: &Manifest,
+    allowed: &[String],
+) -> Result<(LoadedScript, sourcemap::Forward)> {
+    let sid = attach(b, o)?;
+    let result = (|| {
+        let loaded = verify_loaded(b, &sid, o, m)?;
+        let raw = read_map(b, &sid, o, m, &loaded, json!(allowed))?;
+        let map = sourcemap::Forward::new(&raw, m, allowed)?;
+        Ok((loaded, map))
+    })();
+    detach(b, &sid)?;
+    result
+}
+pub(crate) fn confirm_stack(
+    b: &mut Browser,
+    o: &Owner<'_>,
+    m: &Manifest,
+    expected: &LoadedScript,
+) -> Result<()> {
+    let sid = attach(b, o)?;
+    let result = verify_loaded(b, &sid, o, m);
+    detach(b, &sid)?;
+    if result? != *expected {
+        return Err(MAP);
+    }
+    Ok(())
 }

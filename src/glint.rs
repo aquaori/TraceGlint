@@ -275,7 +275,7 @@ const TOPICS: &[CapabilityTopic] = &[
     },
     CapabilityTopic {
         name: "debugging",
-        purpose: "Exact source mapping, bounded local probe and controlled simulation",
+        purpose: "Pinned source and passive exception mapping, bounded local probe and controlled simulation",
         authority: "Explicit exclusive fresh owned lease; never seize a borrowed debugger",
         help: "debugging",
         sources: &[],
@@ -365,6 +365,9 @@ pub fn capability_topic(name: &str) -> Result<Value> {
     }
     if name == "storage" {
         sections["jsonBoundary"] = json!({"source":"storage.json.boundary","fields":crate::storage::json_boundary_columns(),"form":"operator-authorized sealed program view ref + exact viewPath; Glint view REF path PATH; allow projected values required","maxRetained":8,"maxGapMs":5000,"maxSnapshotMs":2000,"scope":"same bound target/origin and observed first/final document; absent/unavailable distinguished; no event time or causal guarantee"});
+    }
+    if name == "debugging" {
+        sections["sourceStack"] = json!({"arm":"source-stack-arm OWN_LEASE SECONDS STACK_MANIFEST (5..30; exclusive disposable test page)","manifest":"generated, generatedSha256, map, mapSha256, sourceLabels (1..16 explicitly granted safe relative source-file labels); same-origin exact script/map", "read":"stop RUN; source-stack RUN [offset] (three exception rows/page; no data before valid seal)", "proof":"actual default context, identical frame/loader and exact script ID/hash at arm and seal; Runtime.exceptionThrown top4 actual frames; no breakpoints/pauses/user evaluation", "scope":"only selected script; original segment anchor, not inferred exact column; missing/unmapped/unauthorized/ambiguous labels unknown; max16 observed exception rows, 512 KiB reserve; not default MCP/SDK/launch or compact export/compare"});
     }
     if name == "worker" {
         sections["workerHttp"] = json!({"arm":"start SECONDS --worker-http /script.js (5..60)","read":"worker-http RUN [offset], active lifecycle only or sealed separate safe row preview","owner":"observed new direct worker parentId=bound page, parentFrameId=main frame, browser context same, exact URL after creation and targetId=observed page bootstrap requestId","scope":"one worker lifecycle; no worker autoattach or pause; outside targets ignored; same selected path duplicate or lost identity fences","bounds":"512 KiB reserved from existing byte budget; up to 16 pending direct creation/bootstrap candidates, 12 rows per page","terminal":"exact selected worker terminal can close the page bootstrap pending row; missing effective status stays null/partial, wire not effective","forbidden":"broad worker observation, raw payloads/URLs/target IDs, default launch/MCP, compact case compare/export"});
