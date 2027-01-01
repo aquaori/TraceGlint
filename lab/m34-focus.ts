@@ -26,7 +26,20 @@ try{
  assert.ok(!JSON.stringify(withHotspots).includes('secretToken'));assert.deepEqual(marked.hotspots,withHotspots.hotspots)
  assert.deepEqual(selected.window,cli('', ['trace-slice',p,'2','20','100','130']).result.window)
  assert.deepEqual(withHotspots.hotspots,cli('', ['trace-cpu',p,'2','20','p1','100','130','--hotspots']).result)
- rows.push({selection:selected,hotspot:withHotspots.hotspots,marked:marked.selectionState})
+ const expected=createHash('sha256').update(readFileSync(p)).digest('hex')
+ const verified=command(p,['--mark','work','--expect-sha256',expected,'--hotspots'])
+ assert.equal(verified.verifiedRawSha256,expected);assert.equal(verified.digestReads,2);assert.deepEqual(verified.window,marked.window);assert.deepEqual(verified.hotspots,marked.hotspots)
+ assert.equal(command(p,['--expect-sha256','0'.repeat(64),'--hotspots'],2).error.code,'ARTIFACT_MISMATCH')
+ assert.equal(command(p,['--expect-sha256',expected,'--expect-sha256',expected],2).error.code,'INVALID_INPUT')
+ assert.equal(selected.verifiedRawSha256,undefined)
+ const wrongPrefix=command(p,['--mark','tg.work','--hotspots'],5)
+ assert.equal(wrongPrefix.reason,'missing-or-ambiguous-mark-pair');assert.equal(wrongPrefix.suggestedMarkLabel,'work')
+ assert.deepEqual(wrongPrefix.observedUniqueMarkLabels,['work']);assert.match(wrongPrefix.next,/--mark work/);assert.equal(wrongPrefix.window,null);assert.equal(wrongPrefix.hotspots,null)
+ const absent=command(p,['--mark','wrong'],5);assert.deepEqual(absent.observedUniqueMarkLabels,['work']);assert.equal(absent.suggestedMarkLabel,undefined);assert.equal(absent.window,null)
+ const exactPrefixed=command(save('exact-prefixed',[...base,mark(2,20,112,'tg.work.start'),mark(2,20,122,'tg.work.end')]),['--mark','tg.work'])
+ assert.equal(exactPrefixed.window.fromUs,112);assert.equal(exactPrefixed.window.toUs,122);assert.equal(exactPrefixed.suggestedMarkLabel,undefined)
+ for(const [topic,pattern] of [['trace-cpu','PROFILE_ID'],['trace-profiles','trace-profiles FILE'],['trace-index','trace-index FILE'],['trace-window','FROM_US'],['trace-workbench','--memory-mib 64'],['trace-focus','--mark clear']] as const)assert.ok(cli('',['help',topic]).result.help.includes(pattern))
+ rows.push({selection:selected,hotspot:withHotspots.hotspots,marked:marked.selectionState,wrongPrefix,absent,exactPrefixed:exactPrefixed.window})
  for(const [name,events,args,reason]of [
   ['tie',[...base,task(1,10,200,30)],[],'equal-longest-observed-tasks'],
   ['role',[...base,meta(2,20,'Compositor')],[],'conflicting-renderer-role-metadata'],

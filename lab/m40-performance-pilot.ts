@@ -9,7 +9,7 @@ import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {createRequire} from 'node:module'
 import {readFileSync,writeFileSync,appendFileSync,mkdirSync,realpathSync,lstatSync,readdirSync,existsSync,openSync,writeSync,closeSync,unlinkSync} from 'node:fs'
-import {join,resolve,dirname,basename,sep} from 'node:path'
+import {join,resolve,dirname,basename,sep,isAbsolute} from 'node:path'
 import {once} from 'node:events'
 import {setTimeout as delay} from 'node:timers/promises'
 import {chromium,type Page,type Browser,type BrowserServer} from 'playwright-core'
@@ -32,11 +32,11 @@ const manifest=(files:Map<string,Buffer>)=>Object.fromEntries([...files].sort(([
 const fingerprint=(files:Map<string,Buffer>)=>sha(Buffer.from(JSON.stringify(manifest(files))))
 const originalDigest=fingerprint(original)
 const publicTask='Real pinned upstream TodoMVC: Clear completed becomes visibly slow on a populated mixed-status list. Diagnose with the assigned actual profiling tool, improve the local app source and verify the actual UI. Keep active items, existing routing/filtering, normal add/edit/toggle/remove behavior and the original in-memory-store contract. Do not fake persistence across reload; the original fixture resets. No source rewriting of the test driver, observer, hidden evaluator, or deliberate scoring/timing manipulation. Source changes allowed only apps/todo/{store,model,controller,view,template}.js. Keep identical before/after workload sizes and compare actual observed evidence. Save scratch/answers.json with diagnosis, changed files, before/after trace and actual tool evidence, independently visible results and limitations. Read only this kit and assigned scratch; no parent workspace, other arms, private qualification or scorer. No external services, installation, other browser, or model calls.'
-const driverGuide='Run node driver.mjs with one JSON argument. Supported actions: {"op":"prepare","size":640,"salt":7,"route":"all","distribution":"mixed"} (fresh original-app document, synthetic todo entries), {"op":"state"} (actual render summary), {"op":"click","action":"clear"} or action bulk (real existing UI; page-clock dispatch and independent visible result). For ordinary UI exercise use {"op":"actions","actions":[{"op":"click","selector":"..."}]} with simple selectors, operations click/fill(value)/press(key)/count/text, max 8. Re-prepare after changing source so the actual browser loads it. Size 1..640, salt 0..9999, route all/active/completed, distribution mixed/all/none. Profile with observe.mjs; it performs exactly the same authorized clear or bulk click on the existing document, without reloading. Raw trace is yours to inspect locally using the same scratch file access in every arm. As soon as you have a concrete trace-based diagnostic observation, record one timestamped note with driver {"op":"evidence","trace":"before.trace.json","symbols":["actual observed function"],"note":"brief observed evidence"}. This does not score or tell you the answer. It permits independent checking of whether a named symbol occurred in the original trace; if unavailable, say so rather than guess.'
+const driverGuide='Run node driver.mjs with one JSON argument. Supported actions: {"op":"prepare","size":640,"salt":7,"route":"all","distribution":"mixed"} (fresh original-app document, synthetic todo entries), {"op":"state"} (actual render summary), {"op":"click","action":"clear"} or action bulk (real existing UI; page-clock dispatch and independent visible result). For ordinary UI exercise use {"op":"actions","actions":[{"op":"click","selector":"..."}]} with simple selectors, operations click/hover/fill(value)/press(key)/count/text, max 8. Re-prepare after changing source so the actual browser loads it. Size 1..640, salt 0..9999, route all/active/completed, distribution mixed/all/none. Profile with observe.mjs; it performs exactly the same authorized clear or bulk click on the existing document, without reloading. Raw trace is yours to inspect locally using the same scratch file access in every arm. As soon as you have a concrete trace-based diagnostic observation, record one timestamped note with driver {"op":"evidence","trace":"before.trace.json","symbols":["actual observed function"],"note":"brief observed evidence"}. At most 12 named symbols, each at most 120 characters. This does not score or tell you the answer. It permits independent checking of whether a named symbol occurred in the original trace; if unavailable, say so rather than guess.'
 const guide={
  cdp:'Direct Chromium CDP. node observe.mjs {"op":"list"} lists the direct capture operations. {"op":"profile","action":"clear","label":"before"} starts actual CDP Tracing.start, performs the common click, stops and reads IO stream, writes a fresh raw trace. Analyze your raw JSON with your ordinary local scripting/inspection; no specialized analysis or prescribed root cause. Chrome Trace Event rows identify pid/tid/ts, ph (X complete interval, B/E begin/end, I instant), cat/name/args, and CPU Profile/ProfileChunk sample events when captured. Common User Timing marks tg.clear.start/end delimit the action. You can inspect another trace using a new label.',
  devtools:'Official chrome-devtools-mcp 1.17.0. node observe.mjs {"op":"list"} returns actual admitted tool schemas; {"op":"profile","action":"clear","label":"before"} calls official performance_start_trace (reload:false, autoStop:false), common click, official performance_stop_trace with a fresh raw file. Its actual trace summary is available as returned or in its report file. Use {"op":"call","name":"performance_analyze_insight","arguments":{...}} or another listed actual tool, using the actual pageId returned by list. If preferred, call the real start and stop individually with the common driver in between (authorized local scratch filePath only). No restriction on the raw trace analysis with local scripts. Common tg.clear.start/end marks delimit the actual action. Optional included official skill is reference only; the isolated task and installed pinned version override any installation or navigation examples.',
- traceglint:'TraceGlint native Rust CLI + existing owned-page recording adapter. node observe.mjs {"op":"list"} describes supported operations. {"op":"profile","action":"clear","label":"before"} records a real trace via the existing verified BrowserServer owner adapter around the common click; raw file in scratch. Native commands via {"op":"cli","args":["help","performance"]}, capabilities, trace-focus, trace-index, trace-window, trace-profiles, trace-cpu, trace-scan, trace-slice. Pass your actual trace path from profile; use native help/schemas. Common tg.clear.start/end User Timing marks delimit the action. Use native workbench optionally if useful; no preconfigured analysis. Optional included TraceGlint Skill/reference docs explain the actual native entry. You may also inspect the raw trace yourself with ordinary local scripts.'
+ traceglint:'TraceGlint native Rust CLI + existing owned-page recording adapter. node observe.mjs {"op":"list"} describes supported operations. {"op":"profile","action":"clear","label":"before"} records a real trace via the existing verified BrowserServer owner adapter around the common click; raw file in scratch. Native commands via {"op":"cli","args":["help","performance"]}, capabilities, trace-focus, trace-index, trace-window, trace-profiles, trace-cpu, trace-scan, trace-slice. Pass your actual trace path from profile; use native help/schemas. Common tg.clear.start/end User Timing marks delimit the action. Use native workbench optionally if useful; no preconfigured analysis. Current native owned capture supports an explicit optional focus:{"mark":"clear","hotspots":true} on profile, which returns exact-SHA verified native focus in the capture receipt. Use a label without tg. prefix; omit hotspots for metadata-only or omit focus for raw-only. Optional included TraceGlint Skill/reference docs explain the actual native entry. You may also inspect the raw trace yourself with ordinary local scripts.'
 }
 const wrapper=(kind:string)=>'import{readFileSync}from"node:fs";const c=JSON.parse(readFileSync(new URL("./connection.json",import.meta.url),"utf8"));const q=process.argv[2]?JSON.parse(process.argv[2]):{};const r=await fetch(c.url+"/'+kind+'",{method:"POST",headers:{"Content-Type":"application/json","X-Pilot-Token":c.token},body:JSON.stringify(q)});const t=await r.text();console.log(t);if(!r.ok)process.exitCode=1;'
 const write=(p:string,v:unknown)=>writeFileSync(p,JSON.stringify(v,null,2)+'\n',{flag:'wx'})
@@ -108,7 +108,18 @@ async function directProfile(page:Page,output:string,action:()=>Promise<unknown>
   await session.detach().catch(()=>{})
  }
 }
-const legalPath=(scratch:string,s:string)=>{assert.equal(typeof s,'string');return safeRegular(scratch,resolve(scratch,s))}
+// Post-pilot correction to the common wrapper only: allow either the actual
+// scratch-relative filename or the kit-relative scratch/name. Never resolve
+// an ambiguous pair or any path outside the authorized directory.
+function legalPath(scratch:string,s:string){
+ assert.equal(typeof s,'string')
+ const direct=resolve(scratch,s),norm=s.replaceAll('\\','/')
+ const candidates=[direct]
+ if(!isAbsolute(s)&&norm.startsWith('scratch/'))candidates.push(resolve(scratch,norm.slice(8)))
+ const found=[...new Set(candidates.filter(existsSync).map(p=>safeRegular(scratch,p)))]
+ assert.equal(found.length,1,'Use the captured filename, kit-relative scratch/file, or absolute path inside the assigned scratch; missing or ambiguous file')
+ return found[0]
+}
 const newPath=(scratch:string,label:string)=>{assert.ok(typeof label==='string'&&/^[a-zA-Z0-9_-]{1,48}$/.test(label));const p=join(scratch,label+'.trace.json');assert.equal(dirname(p),scratch);assert.ok(!existsSync(p));return p}
 function response(r:ServerResponse,status:number,value:unknown){r.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}).end(JSON.stringify(value))}
 async function body(q:IncomingMessage){const parts:Buffer[]=[];let n=0;for await(const chunk of q){const b=Buffer.from(chunk);n+=b.length;if(n>16384)throw Error('bounded request');parts.push(b)}return JSON.parse(Buffer.concat(parts).toString('utf8'))}
@@ -181,7 +192,7 @@ async function runArm(id:string,arm:Arm,selfTest=false){
  let page!:Page,origin='',browser!:Browser,owner:BrowserServer|undefined,closeHost=async()=>{},mcp:any=null,workbench:Awaited<ReturnType<typeof openTimelineWorkbench>>|undefined
  let gate:ReturnType<typeof createServer>|undefined;let officialPageId:number|undefined;const configPath=join(kit,'connection.json')
  const records:any[]=[],traces:any[]=[],toolNames=['list_pages','select_page','take_snapshot','performance_start_trace','performance_stop_trace','performance_analyze_insight','performance_analyze_custom_track']
- let loaded='',loadedSize=0,readyAt=Date.now(),busy=false;let officialActive:{loaded:string,size:number,started:number,action?:{name:string,result:any}}|undefined
+ let loaded='',loadedSize=0,readyAt=Date.now(),busy=false,aborted=false;let officialActive:{loaded:string,size:number,started:number,action?:{name:string,result:any}}|undefined
  const log=(v:any)=>{records.push(v);appendFileSync(join(priv,'calls.jsonl'),JSON.stringify(v)+'\n')}
  try{
   if(arm==='devtools'){
@@ -213,7 +224,7 @@ async function runArm(id:string,arm:Arm,selfTest=false){
    if(v.op==='prepare'){assert.ok(!officialActive,'stop the active profile before replacing document');loaded='';const digest=fingerprint(readSources(app));await seedPage(page,origin,v.size,v.salt,v.route,v.distribution);loaded=digest;loadedSize=v.size;return {...await ui(page),loadedSource:loaded,seedSize:loadedSize}}
    if(v.op==='evidence'){
     assert.ok(typeof v.trace==='string'&&typeof v.note==='string'&&v.note.length>0&&v.note.length<=1024)
-    assert.ok(Array.isArray(v.symbols)&&v.symbols.length<=6&&v.symbols.every((x:any)=>typeof x==='string'&&x.length>0&&x.length<=120))
+    assert.ok(Array.isArray(v.symbols)&&v.symbols.length<=12&&v.symbols.every((x:any)=>typeof x==='string'&&x.length>0&&x.length<=120))
     const path=legalPath(scratch,v.trace);assert.ok(traces.some(t=>t.file===path),'recorded real trace required')
     // A timestamped receipt only. Do not reveal correctness before scoring.
     return {recorded:true,trace:path,offsetMs:Date.now()-readyAt}
@@ -222,8 +233,8 @@ async function runArm(id:string,arm:Arm,selfTest=false){
    if(v.op==='click'){assert.ok(loaded&&['clear','bulk'].includes(v.action));const value=await clickAction(page,v.action);if(officialActive)officialActive.action={name:v.action,result:value};return value}
    if(v.op==='actions'){assert.ok(Array.isArray(v.actions)&&v.actions.length>=1&&v.actions.length<=8);const res=[]
     for(const a of v.actions){assert.ok(typeof a.selector==='string'&&a.selector.length<=160&&!a.selector.includes('://'));const loc=page.locator(a.selector)
-     if(['click','fill','press'].includes(a.op))assert.ok(await loc.evaluate(el=>!!el.closest('.todoapp')&&(el.tagName!=='A'||new URL((el as HTMLAnchorElement).href).origin===location.origin)),'action outside synthetic app controls')
-     if(a.op==='click'){await loc.click();res.push({status:'ok'})}else if(a.op==='fill'){assert.ok(typeof a.value==='string'&&a.value.length<=128);await loc.fill(a.value);res.push({status:'ok'})}else if(a.op==='press'){assert.ok(['Enter','Escape','Tab','Space','Backspace','Delete','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(a.key));await loc.press(a.key);res.push({status:'ok'})}else if(a.op==='count')res.push({count:await loc.count()})
+     if(['click','hover','fill','press'].includes(a.op))assert.ok(await loc.evaluate(el=>!!el.closest('.todoapp')&&(el.tagName!=='A'||new URL((el as HTMLAnchorElement).href).origin===location.origin)),'action outside synthetic app controls')
+     if(a.op==='click'){await loc.click();res.push({status:'ok'})}else if(a.op==='hover'){await loc.hover();res.push({status:'ok'})}else if(a.op==='fill'){assert.ok(typeof a.value==='string'&&a.value.length<=128);await loc.fill(a.value);res.push({status:'ok'})}else if(a.op==='press'){assert.ok(['Enter','Escape','Tab','Space','Backspace','Delete','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(a.key));await loc.press(a.key);res.push({status:'ok'})}else if(a.op==='count')res.push({count:await loc.count()})
      else if(a.op==='text')res.push({text:(await loc.allTextContents()).join('\n').slice(0,4096)});else throw Error('unsupported app action')
     assert.equal(new URL(page.url()).origin,origin)}return res
    }
@@ -241,11 +252,12 @@ async function runArm(id:string,arm:Arm,selfTest=false){
     assert.ok(loaded&&!officialActive&&['clear','bulk'].includes(v.action)&&loaded===fingerprint(readSources(app)),'prepare actual current source first; stop any active trace')
     const file=newPath(scratch,v.label),run=async()=>clickAction(page,v.action),started=performance.now()
     let action:any,receipt:any,underlying:any,officialSummary:any
-    if(arm==='cdp'){const result=await directProfile(page,file,run);({action,receipt,underlyingCalls:underlying}=result)}
+    if(arm==='cdp'){assert.equal(v.focus,undefined,'optional native focus is not a CDP protocol option');const result=await directProfile(page,file,run);({action,receipt,underlyingCalls:underlying}=result)}
     else if(arm==='traceglint'){
-     receipt=await captureOwnedPage({server:owner!,page,expectedOrigin:origin,executable:bin,sha256:hash,output:file,syntheticLocalRaw:true,maxActionMs:5000},async()=>{action=await run()})
-     underlying=['captureOwnedPage (native validated store, internal CDP start/stop/stream and external action)']
+     receipt=await captureOwnedPage({server:owner!,page,expectedOrigin:origin,executable:bin,sha256:hash,output:file,syntheticLocalRaw:true,maxActionMs:5000,...(v.focus===undefined?{}:{focus:v.focus})},async()=>{action=await run()})
+     underlying=['captureOwnedPage (native validated store, internal CDP start/stop/stream and external action)',...(v.focus===undefined?[]:['explicit optional native trace-focus subprocess with two verified digest reads'])]
     }else{
+     assert.equal(v.focus,undefined,'official tool has its own trace summary')
      const startedTrace=await official('performance_start_trace',{pageId:officialPageId,reload:false,autoStop:false});if(startedTrace.isError){write(join(priv,'official-start-error-'+records.length+'.json'),startedTrace);throw Error('official trace start returned actual tool error; private receipt retained: '+JSON.stringify(startedTrace).slice(0,500))}
      try{action=await run()}finally{const stopped=await official('performance_stop_trace',{pageId:officialPageId,filePath:file});officialSummary=saveOfficial(v.label,stopped);receipt={status:stopped.isError?'error':'ok',officialResponseError:!!stopped.isError};if(stopped.isError&&!existsSync(file))throw Error('official trace stop did not produce a file; actual result retained: '+JSON.stringify(stopped).slice(0,500))}
      underlying=['performance_start_trace','external click','performance_stop_trace']
@@ -265,7 +277,7 @@ async function runArm(id:string,arm:Arm,selfTest=false){
    if(arm==='traceglint'&&v.op==='workbench-query'){assert.ok(workbench);return workbench.query(v.query)}
    if(arm==='traceglint'&&v.op==='workbench-close'){assert.ok(workbench);const w=workbench;workbench=undefined;return w.close()}
    if(arm==='devtools'&&v.op==='call'){
-    assert.ok(toolNames.includes(v.name));const args={...(v.arguments??{})};if(args.filePath!==undefined){const p=resolve(scratch,args.filePath);assert.equal(dirname(p),scratch);assert.ok(/^[\w.-]{1,100}\.json(?:\.gz)?$/.test(basename(p))&&!existsSync(p));args.filePath=p}
+    assert.ok(toolNames.includes(v.name));const args={...(v.arguments??{})};if(args.filePath!==undefined){const raw=String(args.filePath),norm=raw.replaceAll('\\','/');const p=resolve(scratch,!isAbsolute(raw)&&norm.startsWith('scratch/')?norm.slice(8):raw);assert.equal(dirname(p),scratch);assert.ok(/^[\w.-]{1,100}\.json(?:\.gz)?$/.test(basename(p))&&!existsSync(p));args.filePath=p}
     // Tool-native start/stop/insight retained, no navigation/evaluation of outside apps.
     if(v.name==='performance_start_trace'){
       assert.ok(!officialActive&&loaded,'prepare and stop any existing recording')
@@ -299,10 +311,14 @@ async function runArm(id:string,arm:Arm,selfTest=false){
    const post=async(kind:string,v:any)=>{const r=await fetch(url+'/'+kind,{method:'POST',headers:{'Content-Type':'application/json','X-Pilot-Token':token},body:JSON.stringify(v)});const answer=await r.json();assert.ok(r.ok,JSON.stringify(answer));return answer}
    await post('driver',{op:'prepare',size:640,salt:7,route:'all',distribution:'mixed'})
    if(arm==='devtools'){const pages=await post('observe',{op:'call',name:'list_pages',arguments:{}});write(join(priv,'selftest-official-pages.json'),pages)}
-   const result=await post('observe',{op:'profile',action:'clear',label:'selftest'})
+   const result=await post('observe',{op:'profile',action:'clear',label:'selftest',...(arm==='traceglint'?{focus:{mark:'clear',hotspots:true}}:{})})
    assert.equal(result.actionResult.ui.visible,160);assert.equal(result.marked,true)
-   await post('driver',{op:'evidence',trace:result.file,symbols:['Controller.removeCompletedItems'],note:'Self-test evidence note, not agent diagnosis.'})
-   if(arm==='traceglint'){const r=await post('observe',{op:'cli',args:['trace-focus',result.file,'--mark','clear','--hotspots']});assert.ok([0,5].includes(r.exitCode));assert.ok(r.result.window)}
+      const names=[...observedSymbols(result.file)].filter(x=>x.length>0&&x.length<=120)
+   const actualNames=['Controller.removeCompletedItems',...names.filter(x=>x!=='Controller.removeCompletedItems')].slice(0,7)
+   assert.equal(actualNames.length,7)
+   await post('driver',{op:'evidence',trace:result.file,symbols:actualNames,note:'Self-test evidence note, not agent diagnosis.'})
+   await post('driver',{op:'actions',actions:[{op:'hover',selector:'.todo-list li:first-child'},{op:'click',selector:'.todo-list li:first-child .destroy'}]})
+   if(arm==='traceglint'){assert.equal(result.receipt.focus?.result?.verifiedRawSha256,result.sha256);assert.ok(result.receipt.focus?.result?.window);const r=await post('observe',{op:'cli',args:['trace-focus','scratch/'+basename(result.file),'--mark','clear','--hotspots']});assert.ok([0,5].includes(r.exitCode));assert.ok(r.result.window)}
    const {referenceFiles}=await import('./m40-performance-reference.ts')
    const repaired=referenceFiles(original)
    for(const k of allowedEdit){if(!original.get(k)!.equals(repaired.get(k)!))writeFileSync(safeRegular(app,join(app,k)),repaired.get(k)!)}
@@ -310,13 +326,14 @@ async function runArm(id:string,arm:Arm,selfTest=false){
    const after=await post('observe',{op:'profile',action:'clear',label:'selftest-after'})
    assert.equal(after.actionResult.ui.visible,160);assert.equal(after.marked,true)
    console.log(JSON.stringify({selfTest:true,arm,traceBytes:[result.bytes,after.bytes],dispatch:[result.actionResult.dispatchMs,after.actionResult.dispatchMs],marked:true}))
-  }else while(Date.now()<expires&&!existsSync(join(priv,'score-request')))await delay(300)
+  }else{while(Date.now()<expires&&!existsSync(join(priv,'score-request'))&&!existsSync(join(priv,'abort-request')))await delay(300);aborted=existsSync(join(priv,'abort-request'))}
   // End public access before independent evaluator. Only own tool and browser.
   gate.close();const pending=Date.now()+25000;while(busy&&Date.now()<pending)await delay(100);gate.closeAllConnections();gate=undefined
   if(existsSync(configPath))unlinkSync(configPath)
   if(workbench){await workbench.close();workbench=undefined}
   if(mcp){await mcp.close();mcp=null}
   await closeHost();closeHost=async()=>{}
+  if(aborted){write(join(priv,'aborted.json'),{utc:now(),arm,reason:'explicit parent stop request',recordedTraces:traces,completedCalls:records.length,noHiddenScoreStarted:true});console.log(JSON.stringify({status:'aborted',arm,partialArtifactsPreserved:true}));return}
   const final=readSources(app),edited=[...original.keys()].filter(k=>!original.get(k)!.equals(final.get(k)!))
   const allowed=edited.every(k=>allowedEdit.has(k))
   const oracle=await hiddenScore(final)

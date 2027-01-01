@@ -418,8 +418,17 @@ fn topic_help(topic: &str) -> Result<Value> {
         "network" | "console" => {
             "Use requests (network.requests) or logs (console.events). Start selected source before action; stop RUN. traceglint inspect errors RUN; see help query or inspect. HTTP status is not a business result. Actual code or value projection requires explicitly granted local path/shape."
         }
-        "performance" | "trace-focus" => {
-            "Existing authorized trace: traceglint trace-focus FILE.trace.json [--mark LABEL] [--hotspots]. Named CPU samples opt-in; ambiguous window/profile remains partial. trace-index FILE or trace-window FILE PID TID FROM_US TO_US. For repeated windows use trace-workbench. Record only clearly authorized local raw files; an owned Playwright page adapter exists. No automatic cause or per-tab privacy claim."
+        "performance" | "trace-focus" | "trace-record" => {
+            "Existing authorized trace: traceglint trace-focus FILE.trace.json [--mark LABEL] [--hotspots] [--expect-sha256 HASH]. The optional pinned hash verifies the same opened file twice; ordinary unpinned analysis has no extra digest passes. For User Timing tg.clear.start / tg.clear.end, use --mark clear (no tg. prefix). Use trace-index FILE for recorded markers and threads. Named CPU samples are opt-in; ambiguous window/profile remains partial. See help trace-cpu, trace-window, or trace-workbench for actual syntax. Record only clearly authorized local raw files: trace-record URL SECONDS NEW.trace.json --local-raw (new own browser), or existing owned Playwright page adapter. No automatic cause or per-tab privacy claim."
+        }
+        "trace-cpu" | "trace-profiles" => {
+            "traceglint trace-profiles FILE (observed recorded profiles, not arbitrary OS threads)\ntraceglint trace-cpu FILE PID TID PROFILE_ID FROM_US TO_US --hotspots\ntraceglint trace-cpu FILE PID TID PROFILE_ID FROM_US TO_US --symbol NAME\nUse actual PID/TID/profile ID and run-local absolute microsecond window from trace-focus/trace-index. Named symbols are opt-in. Sample-weighted self/inclusive estimates differ from instrumented wall duration. Missing/ambiguous profile remains unknown; no application cause inferred."
+        }
+        "trace-index" | "trace-window" | "trace-scan" | "trace-slice" => {
+            "traceglint trace-index FILE (observed tracks and tg.LABEL.start/end markers)\ntraceglint trace-window FILE PID TID FROM_US TO_US [--symbol NAME]\ntraceglint trace-scan FILE (large streaming trace inventory)\ntraceglint trace-slice FILE PID TID FROM_US TO_US (large streaming selected-thread union)\nChoose actual pid/tid and [fromUs,toUs) from recorded evidence. Use trace-cpu for recorded samples; trace-workbench for repeated selected-thread windows."
+        }
+        "trace-workbench" => {
+            "traceglint trace-workbench FILE --memory-mib 64 (16..128 MiB budget; indexed instrumented timeline, not CPU samples)\nRead initial JSON summary, then send at most 64 lines of JSON with pid, tid, fromUs and toUs selected from actual tracks, for example {\"pid\":123,\"tid\":456,\"fromUs\":1000,\"toUs\":4000}. EOS/EOF closes. Do not guess process/thread identity. Use trace-cpu for CPU samples."
         }
         "memory" | "heap-compare" => {
             "Existing authorized heaps: traceglint heap-census FILE --class NAME; heap-inspect FILE --class NAME; heap-compare --class NAME OLDER NEWER; heap-class-cut FILE --class NAME --memory-mib 64. Compare matched workload/teardown; growth alone is not a leak. Explicit local raw consent and owned test page required before a snapshot; GC selection and pauses matter."
@@ -542,14 +551,30 @@ fn cli() -> Result<Value> {
             &rest.iter().map(|p| p.to_string()).collect::<Vec<_>>(),
             name,
         ),
-        ["trace-focus", path] => traceglint::large_trace::focus(path, None, false),
-        ["trace-focus", path, "--hotspots"] => traceglint::large_trace::focus(path, None, true),
-        ["trace-focus", path, "--mark", label] => {
-            traceglint::large_trace::focus(path, Some(label), false)
-        }
-        ["trace-focus", path, "--mark", label, "--hotspots"]
-        | ["trace-focus", path, "--hotspots", "--mark", label] => {
-            traceglint::large_trace::focus(path, Some(label), true)
+        ["trace-focus", path, rest @ ..] => {
+            let (mut mark, mut expected, mut hotspots) = (None, None, false);
+            let mut i = 0;
+            while i < rest.len() {
+                match &rest[i..] {
+                    ["--mark", label, ..] if mark.is_none() => {
+                        mark = Some(*label);
+                        i += 2;
+                    }
+                    ["--expect-sha256", sha, ..] if expected.is_none() => {
+                        expected = Some(*sha);
+                        i += 2;
+                    }
+                    ["--hotspots", ..] if !hotspots => {
+                        hotspots = true;
+                        i += 1;
+                    }
+                    _ => return Err(INPUT),
+                }
+            }
+            match expected {
+                Some(sha) => traceglint::large_trace::focus_verified(path, mark, hotspots, sha),
+                None => traceglint::large_trace::focus(path, mark, hotspots),
+            }
         }
         ["trace-focus", ..] => Err(INPUT),
         ["trace-scan", path] => traceglint::large_trace::inspect(path, None),

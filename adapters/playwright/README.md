@@ -25,6 +25,28 @@ const receipt = await captureOwnedPage({
 - Capture is intentionally shorter and smaller than offline import: inspect the adapter's time limits; Chromium uses an 8 MiB recording buffer, output is capped at 32 MiB. If Chromium indicates data loss, the recording receipt is partial. Actual scope, capture loss and analyzer gaps are three separate facts.
 - Analyze the saved file with `trace-index`, `trace-window` (fine-detail bounded), `trace-scan` or `trace-slice`. The adapter only coordinates capture; native Rust validates the trace before a new output becomes visible. Choose a fresh output even on retries. Keep a summary/checksum, then remove sensitive raw test material when no longer needed.
 
+## Optionally return native focus in the same capture (development source)
+
+A raw-only capture remains the default and its receipt is unchanged. For a real action that benefits from immediate native analysis, add explicit focus options to the same already-owned Playwright capture:
+
+~~~js
+const evidence = await captureOwnedPage({
+  ...ownedPageTraceOptions,
+  output: newAbsoluteTraceJsonPath,
+  syntheticLocalRaw: true,
+  focus: { mark: 'clear', hotspots: true }
+}, authorizedAction);
+~~~
+
+For mark "clear", record unique User Timing marks tg.clear.start and tg.clear.end on the same renderer-main track, or omit mark for automatic longest-observed-task focus. Hotspots defaults to false. Only explicit hotspots:true permits bounded named CPU samples. This is not arbitrary JavaScript, browser control, a new tab or a whole-process/per-tab privacy guarantee. See traceglint help performance / trace-cpu / trace-workbench for exact offline syntax. If a requested pair is absent, the tool can suggest an actually observed label without automatically selecting it.
+
+The capture executes once; after native raw validation/commit and owned session cleanup, the adapter optionally invokes the same native trace-focus analyzer, with the SHA-256 of the exact captured stream. The native --expect-sha256 gate hashes the **same opened file handle** before and after native analysis (two explicit streaming digest reads), and the adapter also rechecks local file identity. No raw material is returned in focus output. Legacy unpinned offline focus does not pay these digest reads. The existing 32 MiB live raw capture cap, owner identity checks, explicit raw permission, record duration and browser cleanup remain unchanged; optional offline analysis has a separate 20-second bound.
+
+- The top-level receipt status/bytes/loss describe the capture. Its optional focus has independent status (ok, partial, unavailable), nativeExitCode, exact rawSha256, requestedMark, hotspotsRequested, native result or errorCode. A selected observed window can still have partial timeline/profile evidence. Never treat that as full global coverage, inferred business success or automatic causal diagnosis.
+- Requesting analysis that cannot complete (including using the already released older binary, post-commit cancellation or changed artifact) leaves the separately valid raw capture receipt and its committed file intact. No fabricated analysis, no silent deletion or second capture. Invalid focus configuration is rejected before any live action. The heap recorder has no focus option.
+- This opt-in workflow is available in the current development source with its matching native executable; v0.1.0-alpha-2 uses the existing raw capture and separate offline commands.
+
+The [real complex-action validation](../../docs/real-performance.md) includes one actual owned 640-item mixed TodoMVC click, independent marker/model verification and a test-only exact comparison against native CLI on the same raw SHA.
 ## Snapshot the same existing page's heap
 
 Use the same independently verified BrowserServer and Page, not a CDP port or personal browser. On the caller-owned page, take a baseline, perform actual authorized test actions, then take another snapshot on that same page. No replacement page, automatic UI operation, reload, or GC call other than the explicit selection:

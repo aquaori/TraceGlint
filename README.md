@@ -100,7 +100,7 @@ The grant defines the exact page, origin, allowed observation domains and time. 
 
 **New local test page (development source):** launch an isolated headless page with traceglint launch http://127.0.0.1:PORT/path. It automatically binds the exact target, gives a private ready handoff to your existing test runner, and closes its own browser on detach or timeout. No manual browser profile, port selection or binding is needed. [Launch workflow and limits](docs/launch.md). Released alpha-2 retains the existing attach workflow.
 
-**Agent skill (current source):** [TraceGlint skill](skills/traceglint/SKILL.md) with short Network, Performance, Memory and debugging recipes. The development tree adds offline help topics, a compact typed source catalog, text query aliases and sealed-run inspections; alpha-2 downloads retain the canonical commands above. [What's new and verified](docs/agent-entry.md).
+**Agent skill (current source):** [TraceGlint skill](skills/traceglint/SKILL.md) with short Network, Performance, Memory and debugging recipes. The development tree adds offline help topics, a compact typed source catalog, text query aliases, sealed-run inspections and an [optional verified native analysis with the existing owned-page trace capture](adapters/playwright/README.md); alpha-2 downloads retain the canonical commands above. [What's new and verified](docs/agent-entry.md).
 
 ## Designed to stay lightweight
 

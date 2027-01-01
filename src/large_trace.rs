@@ -5,8 +5,9 @@ use serde::{
     de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor},
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt,
     fs::File,
     io::{BufRead, Read, Write},
@@ -482,6 +483,57 @@ pub fn inspect(path: &str, window: Option<(u32, u32, u64, u64)>) -> Result<Value
 /// An optional explicit mark pair selects the user's action; no silent tie or
 /// missing-profile fallback. All passes reuse the original admitted handle.
 pub fn focus(path: &str, mark: Option<&str>, hotspots: bool) -> Result<Value> {
+    focus_impl(path, mark, hotspots, None)
+}
+/// Explicit provenance gate for a just-captured or otherwise pinned artifact.
+/// Hash the same opened file handle before and after native analysis, keeping
+/// the normal (potentially very large) unpinned offline path unchanged.
+pub fn focus_verified(
+    path: &str,
+    mark: Option<&str>,
+    hotspots: bool,
+    expected: &str,
+) -> Result<Value> {
+    if expected.len() != 64
+        || !expected
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    {
+        return Err(INPUT);
+    }
+    focus_impl(path, mark, hotspots, Some(expected))
+}
+const ARTIFACT_MISMATCH: crate::Error = crate::Error(
+    "ARTIFACT_MISMATCH",
+    "The trace bytes differ from the explicitly expected SHA-256. Use the exact captured artifact; do not substitute another file.",
+);
+fn same_digest(f: &mut File, bytes: u64, expected: &str) -> Result<()> {
+    large_input::rewind(f)?;
+    let mut hasher = Sha256::new();
+    let mut remaining = bytes;
+    let mut buf = [0u8; 65536];
+    while remaining > 0 {
+        let take = remaining.min(buf.len() as u64) as usize;
+        let n = f.read(&mut buf[..take]).map_err(|_| FORMAT)?;
+        if n == 0 {
+            return Err(ARTIFACT_MISMATCH);
+        }
+        hasher.update(&buf[..n]);
+        remaining -= n as u64;
+    }
+    if f.read(&mut buf[..1]).map_err(|_| FORMAT)? != 0
+        || data_encoding::HEXLOWER.encode(&hasher.finalize()) != expected
+    {
+        return Err(ARTIFACT_MISMATCH);
+    }
+    large_input::rewind(f)
+}
+fn focus_impl(
+    path: &str,
+    mark: Option<&str>,
+    hotspots: bool,
+    expected: Option<&str>,
+) -> Result<Value> {
     if mark.is_some_and(|s| {
         s.is_empty()
             || s.len() > 32
@@ -497,12 +549,72 @@ pub fn focus(path: &str, mark: Option<&str>, hotspots: bool) -> Result<Value> {
         .map_err(|_| FORMAT)?
         .modified()
         .map_err(|_| FORMAT)?;
-    let result = focus_file(&mut file, bytes, mark, hotspots)?;
+    if let Some(expected) = expected {
+        same_digest(&mut file, bytes, expected)?;
+    }
+    let mut result = focus_file(&mut file, bytes, mark, hotspots)?;
+    if let Some(expected) = expected {
+        same_digest(&mut file, bytes, expected)?;
+        result["verifiedRawSha256"] = json!(expected);
+        result["digestReads"] = json!(2);
+    }
     let after = file.metadata().map_err(|_| FORMAT)?;
     if after.len() != bytes || after.modified().map_err(|_| FORMAT)? != before {
         return Err(FORMAT);
     }
     Ok(result)
+}
+// Suggestions describe only actually observed, unique, ordered marker pairs
+// on a known renderer-main track. They never select or retry on behalf of
+// the caller, nor turn a missing/ambiguous requested interval into a result.
+fn observed_mark_labels(scan: &Scan) -> Vec<String> {
+    if scan.mark_count > 32 {
+        return vec![];
+    }
+    let labels: BTreeSet<_> = scan
+        .marks
+        .iter()
+        .filter_map(|m| {
+            m["name"]
+                .as_str()?
+                .strip_prefix("tg.")?
+                .strip_suffix(".start")
+        })
+        .filter(|s| !s.is_empty() && s.len() <= 32)
+        .collect();
+    labels
+        .into_iter()
+        .filter(|label| {
+            let start = format!("tg.{label}.start");
+            let end = format!("tg.{label}.end");
+            let mut a = scan.marks.iter().filter(|m| m["name"] == start);
+            let mut b = scan.marks.iter().filter(|m| m["name"] == end);
+            let (Some(first), Some(last)) = (a.next(), b.next()) else {
+                return false;
+            };
+            if a.next().is_some()
+                || b.next().is_some()
+                || first["pid"] != last["pid"]
+                || first["tid"] != last["tid"]
+            {
+                return false;
+            }
+            let (Some(pid), Some(tid), Some(lo), Some(hi)) = (
+                first["pid"].as_u64(),
+                first["tid"].as_u64(),
+                first["us"].as_u64(),
+                last["us"].as_u64(),
+            ) else {
+                return false;
+            };
+            hi > lo
+                && scan
+                    .tracks
+                    .get(&(pid as u32, tid as u32))
+                    .is_some_and(|tr| tr.role == "renderer-main" && !tr.role_conflict)
+        })
+        .map(str::to_owned)
+        .collect()
 }
 fn focus_file(file: &mut File, bytes: u64, mark: Option<&str>, hotspots: bool) -> Result<Value> {
     let scan = scan_file(
@@ -532,6 +644,9 @@ fn focus_file(file: &mut File, bytes: u64, mark: Option<&str>, hotspots: bool) -
     let selected = if let Some(label) = mark {
         if scan.mark_count > 32 {
             result["reason"] = "mark-list-truncated".into();
+            result["next"] = json!(
+                "Record a narrower action with a unique tg.LABEL.start/end pair. The marker inventory is truncated; no label can be safely suggested."
+            );
             return Ok(result);
         }
         let start_name = format!("tg.{label}.start");
@@ -548,6 +663,21 @@ fn focus_file(file: &mut File, bytes: u64, mark: Option<&str>, hotspots: bool) -
             .collect::<Vec<_>>();
         if start.len() != 1 || end.len() != 1 {
             result["reason"] = "missing-or-ambiguous-mark-pair".into();
+            let labels = observed_mark_labels(&scan);
+            result["observedUniqueMarkLabels"] = json!(labels);
+            result["next"] = json!(
+                "Use --mark LABEL for unique User Timing marks tg.LABEL.start and tg.LABEL.end in the same renderer-main track. Run traceglint trace-index FILE to inspect observed markers. No window selected."
+            );
+            if start.is_empty()
+                && end.is_empty()
+                && let Some(stripped) = label.strip_prefix("tg.")
+                && labels.iter().any(|name| name == stripped)
+            {
+                result["suggestedMarkLabel"] = json!(stripped);
+                result["next"] = json!(format!(
+                    "The exact requested pair was not observed, but tg.{stripped}.start/end is a unique observed pair. Retry with --mark {stripped} (omit the tg. prefix). No window selected yet."
+                ));
+            }
             return Ok(result);
         }
         let (a, b) = (start[0], end[0]);
@@ -561,6 +691,10 @@ fn focus_file(file: &mut File, bytes: u64, mark: Option<&str>, hotspots: bool) -
             || to <= from
         {
             result["reason"] = "mark-pair-not-on-one-known-renderer-main".into();
+            result["observedUniqueMarkLabels"] = json!(observed_mark_labels(&scan));
+            result["next"] = json!(
+                "Record start/end marks on the same renderer-main thread in increasing time, or inspect another explicitly selected observed window. No automatic selection."
+            );
             return Ok(result);
         }
         result["candidateCount"] = 1.into();

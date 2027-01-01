@@ -1,5 +1,6 @@
 // Local developer-run Playwright adapter, not an MCP tool. Rust owns storage/analysis.
-import {spawn} from 'node:child_process'
+import {spawn,execFile} from 'node:child_process'
+import {promisify} from 'node:util'
 import {createReadStream} from 'node:fs'
 import {lstat,realpath} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
@@ -92,6 +93,50 @@ async function withOwnedPage(opts,heap,action){
   return await action({exe,session,scope,close,canceled,signal:control.signal,abort})
  }finally{try{await close()}finally{signal?.removeEventListener('abort',abort);busy.delete(browser);busy.delete(server)}}
 }
+// Optional analysis deliberately reuses the native executable and a freshly
+// verified committed recording, never a second page capture or JS analysis.
+const localExec=promisify(execFile)
+const focusOptions=raw=>{
+ if(raw===undefined)return null
+ if(!raw||typeof raw!=='object'||![Object.prototype,null].includes(Object.getPrototypeOf(raw))||Reflect.ownKeys(raw).some(k=>!['mark','hotspots'].includes(k)))fail('INVALID_FOCUS_OPTIONS')
+ const descriptors=Object.getOwnPropertyDescriptors(raw)
+ if(Object.values(descriptors).some(d=>!Object.hasOwn(d,'value')))fail('INVALID_FOCUS_OPTIONS')
+ const mark=descriptors.mark?.value,hotspots=descriptors.hotspots?.value
+ if(mark!==undefined&&(typeof mark!=='string'||!/^[-A-Za-z0-9._$]{1,32}$/.test(mark)))fail('INVALID_FOCUS_OPTIONS')
+ if(hotspots!==undefined&&typeof hotspots!=='boolean')fail('INVALID_FOCUS_OPTIONS')
+ return Object.freeze({mark:mark??null,hotspots:hotspots===true})
+}
+const immutableJson=value=>{if(value&&typeof value==='object'){for(const v of Object.values(value))immutableJson(v);Object.freeze(value)}return value}
+// Native focus verifies the *same opened file handle* twice against the
+// captured SHA. The owner additionally verifies final path and identity; avoid
+// redundant JS hashing of large traces just for the analysis handoff.
+async function checkedFocusFile(path,bytes,signal,prior){
+ try{
+  if(signal?.aborted)fail('FOCUS_CANCELLED')
+  const info=await lstat(path);if(!info.isFile()||info.size!==bytes||bytes<1||bytes>32*MiB)fail('FOCUS_ARTIFACT_CHANGED')
+  const exact=await realpath(path);if(exact!==resolve(path))fail('FOCUS_ARTIFACT_CHANGED')
+  const identity={exact,dev:info.dev,ino:info.ino,mtimeMs:info.mtimeMs,ctimeMs:info.ctimeMs,size:info.size}
+  if(prior&&Object.keys(identity).some(k=>identity[k]!==prior[k]))fail('FOCUS_ARTIFACT_CHANGED')
+  return identity
+ }catch(e){if(e instanceof TraceCaptureError)throw e;fail('FOCUS_ARTIFACT_CHANGED')}
+}
+async function focusStored(opts,receipt,settings,rawSha256){
+ const common={rawSha256,requestedMark:settings.mark,hotspotsRequested:settings.hotspots}
+ const unavailable=(errorCode,nativeExitCode=null)=>immutableJson({...common,status:'unavailable',nativeExitCode,result:null,errorCode})
+ try{
+  if(opts.signal?.aborted)return unavailable('FOCUS_CANCELLED')
+  const exe=await checkBinary(opts.executable,opts.sha256),file=await checkedFocusFile(opts.output,receipt.bytes,opts.signal)
+  const args=['trace-focus',file.exact,'--expect-sha256',rawSha256];if(settings.mark!==null)args.push('--mark',settings.mark);if(settings.hotspots)args.push('--hotspots')
+  let code=0,stdout=''
+  try{stdout=(await localExec(exe,args,{windowsHide:true,encoding:'utf8',timeout:20000,maxBuffer:16384,signal:opts.signal,env:{SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR}})).stdout}
+  catch(e){if(opts.signal?.aborted)return unavailable('FOCUS_CANCELLED');if(typeof e.code!=='number')return unavailable(e.killed?'FOCUS_TIMEOUT':'FOCUS_EXECUTION');code=e.code;stdout=e.stdout??''}
+  if(code!==0&&code!==5){let err;try{err=JSON.parse(stdout)?.error?.code}catch{}return unavailable(err==='ARTIFACT_MISMATCH'?'FOCUS_ARTIFACT_CHANGED':'FOCUS_NATIVE_ERROR',code)}
+  let result;try{if(Buffer.byteLength(stdout)>8192)fail('INVALID_FOCUS_RESULT');result=JSON.parse(stdout)}catch{return unavailable('INVALID_FOCUS_RESULT',code)}
+  if(result?.schema!=='traceglint.trace-focus.v1'||!['ok','partial'].includes(result.status)||result.fileBytes!==receipt.bytes||result.verifiedRawSha256!==rawSha256||result.digestReads!==2||result.hotspotsRequested!==settings.hotspots||(code===0)!==(result.status==='ok')||!['unknown','selected-observed-window'].includes(result.selectionState)||(result.selectionState==='unknown'?result.window!==null:!result.window)||!settings.hotspots&&result.hotspots!==null)return unavailable('INVALID_FOCUS_RESULT',code)
+  await checkedFocusFile(file.exact,receipt.bytes,opts.signal,file)
+  return immutableJson({...common,status:result.status,nativeExitCode:code,result,errorCode:null})
+ }catch(e){return unavailable(e instanceof TraceCaptureError?e.code:'FOCUS_EXECUTION')}
+}
 /**
  * The owner supplies an already-running BrowserServer process handle AND a page.
  * No browser launch, attach-by-port, navigate, reset, screenshot or extra page.
@@ -99,9 +144,10 @@ async function withOwnedPage(opts,heap,action){
  */
 export async function captureOwnedPage(opts,action){
  if(typeof action!=='function')fail('INVALID_CONFIG')
+ const focus=focusOptions(opts?.focus),rawDigest=focus?createHash('sha256'):null
  const ms=opts?.maxActionMs??5000
  if(!Number.isInteger(ms)||ms<100||ms>30000)fail('INVALID_CONFIG')
- return withOwnedPage(opts,false,async ({exe,session,scope,signal,abort,canceled})=>{
+ const receipt=await withOwnedPage(opts,false,async ({exe,session,scope,signal,abort,canceled})=>{
   let started=false,ended=false,completed,stream,watchTimer,abortListener
   const stop=async()=>{ended=true;const done=once(session,'Tracing.tracingComplete');done.catch(()=>{});await timebox(session.send('Tracing.end'),5000,'TRACE_CLEANUP_UNCONFIRMED');return (await timebox(done,10000,'TRACE_CLEANUP_UNCONFIRMED'))[0]}
   try{
@@ -109,17 +155,24 @@ export async function captureOwnedPage(opts,action){
    await scope();const stopped=new Promise((_,reject)=>{abortListener=()=>{try{canceled()}catch(e){reject(e)}};if(signal.aborted)abortListener();else signal.addEventListener('abort',abortListener,{once:true});watchTimer=setTimeout(abort,ms)});stopped.catch(()=>{})
    await Promise.race([Promise.resolve().then(()=>action({signal})),stopped]);clearTimeout(watchTimer);await scope()
    completed=await stop();stream=completed.stream;if(typeof stream!=='string')fail('TRACE_INCOMPLETE');await scope()
-   const bytes=await store(exe,opts.output,async push=>{let n=0,eof=false;for(let i=0;i<2048;i++){canceled();const x=await timebox(session.send('IO.read',{handle:stream,size:65536}),5000,'STREAM_TIMEOUT');if(x.base64Encoded||typeof x.data!=='string')fail('TRACE_FORMAT');const b=Buffer.from(x.data,'utf8');n+=b.length;if(n>32*MiB)fail('TRACE_LIMIT');if(b.length)await push(b);if(x.eof){eof=true;break}}if(!eof)fail('TRACE_LIMIT');await timebox(session.send('IO.close',{handle:stream}),3000,'TRACE_CLEANUP_UNCONFIRMED');stream=undefined;await scope();return n})
+   const bytes=await store(exe,opts.output,async push=>{let n=0,eof=false;for(let i=0;i<2048;i++){canceled();const x=await timebox(session.send('IO.read',{handle:stream,size:65536}),5000,'STREAM_TIMEOUT');if(x.base64Encoded||typeof x.data!=='string')fail('TRACE_FORMAT');const b=Buffer.from(x.data,'utf8');n+=b.length;if(n>32*MiB)fail('TRACE_LIMIT');if(b.length){if(rawDigest)rawDigest.update(b);await push(b)}if(x.eof){eof=true;break}}if(!eof)fail('TRACE_LIMIT');await timebox(session.send('IO.close',{handle:stream}),3000,'TRACE_CLEANUP_UNCONFIRMED');stream=undefined;await scope();return n})
    return Object.freeze({kind:'existing-playwright-trace',bytes,status:completed.dataLossOccurred===false?'ok':'partial',observedLoss:typeof completed.dataLossOccurred==='boolean'?completed.dataLossOccurred:null,startedNewBrowser:false,reloadedPage:false,scope:'dedicated temporary Chromium process; same test page/document; not a general per-tab privacy boundary'})
   }finally{
    clearTimeout(watchTimer);if(abortListener)signal.removeEventListener('abort',abortListener)
    if(started&&!ended){completed=await stop();stream=completed.stream}if(stream)await timebox(session.send('IO.close',{handle:stream}),3000,'TRACE_CLEANUP_UNCONFIRMED')
   }
  })
+ // The original raw receipt and browser scope/cleanup behavior are unchanged
+ // when analysis is omitted. A failed or cancelled offline analysis must not
+ // imply rollback or erase the already-committed authorized recording.
+ if(!focus)return receipt
+ const rawSha256=rawDigest.digest('hex')
+ return Object.freeze({...receipt,focus:await focusStored(opts,receipt,focus,rawSha256)})
 }
 /** One explicitly authorized snapshot of the original owned page. No action,
  * browser construction/reload, GC unless separately selected, or extra page. */
 export async function captureOwnedHeap(opts){
+ if(opts?.focus!==undefined)fail('INVALID_FOCUS_OPTIONS')
  const mib=opts?.maxMiB,ms=opts?.maxCaptureMs
  if(!Number.isInteger(mib)||mib<1||mib>32||!Number.isInteger(ms)||ms<1000||ms>30000||typeof opts?.gc!=='boolean')fail('INVALID_CONFIG')
  return withOwnedPage(opts,true,async ({exe,session,scope,close,signal,canceled})=>{
