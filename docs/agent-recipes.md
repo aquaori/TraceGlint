@@ -21,16 +21,20 @@ At most four armed watches/eight retained records, 100–15,000 ms TTL, four sca
       {"where":["status",">=",500]},{"select":["status","method"]},{"take":1}]}},
     {"name":"same","query":{"source":"network.requests","steps":[
       {"where":["status","==",{"from":"failed","row":0,"field":"status"}]},"count"]}},
+    {"name":"failures","query":{"source":"network.requests","steps":[
+      {"where":["status",">=",500]},"count"]}},
     {"name":"warning","query":{"source":"console.events","steps":[
       {"where":["level","==","warning"]},"count"]}}
   ],
   "return":{
-    "http":{"status":{"from":"failed","row":0,"field":"status"},"sameStatusCount":{"from":"same","row":0,"field":"count"}},
+    "http":{"status":{"from":"failed","row":0,"field":"status"},"sameStatusCount":{"from":"same","row":0,"field":"count"},"failureCount":{"from":"failures","row":0,"field":"count"}},
     "warningCount":{"from":"warning","row":0,"field":"count"}
   },
-  "assert":[{"name":"exactlyOneFailure","left":{"from":"same","row":0,"field":"count"},"op":"==","right":{"literal":1}}]
+  "assert":[{"name":"exactlyOneFailure","left":{"from":"failures","row":0,"field":"count"},"op":"==","right":{"literal":1}}]
 }
 ```
+
+The same-status count describes only requests with the first observed failure's status. The all-5xx count is the independent operand of exactlyOneFailure; one 500, one 502 and one 503 means three failures, not one. See the executable documentation regression in lab/m16-recipe.ts.
 
 Bindings are evaluated once in order. A missing field leaves a downstream binding at `dependency-unknown`, **not** a query with zero substituted. Assertions on partial/absent data are unknown; known contradictions fail. CLI exit 0 = success, 1 = known assertion failure, 5 = partial/unknown. No claim that temporal co-occurrence proves causation.
 
