@@ -77,8 +77,22 @@ application or package installation is used. Linux discovery checks only
 fixed ordinary system paths (google-chrome, google-chrome-stable, chromium,
 in that order). An actual launch failure is not retried with weakened flags.
 
-This prospective workflow does not turn the earlier green native/offline
-CI into live-browser evidence. Check actual hosted run results before
-claiming any new live support; the source-only addition has not yet been
-run on Linux or macOS. Even a green live demo is not full platform,
-profiling, packaging or release qualification.
+The first actual run on source fa3cb5b (Native offline run 53173826734,
+live run 53173826727) built on both Unix targets and passed the native
+offline matrix. The Linux native positive demo returned success and reached
+the independent Python check; that outer check incorrectly required
+byteDrops, an active-detail metric absent from the public sealed-summary
+coverage (the public aggregate dropped includes byte overflow). The macOS
+positive demo returned exit 5 after doctor/offline and startup-refusal
+checks; the initial harness suppressed its exact native error code/phase.
+Neither live job completed successfully. This follow-up checks the actual
+sealed coverage fields without defaulting missing counts, and retains fixed
+native error/phase categories and synthetic readiness document counts
+without printing raw stdout/stderr, paths or credentials. Native semantics,
+timeouts, browser sandbox, business and cleanup gates remain unchanged.
+The exact new Windows demo and abrupt cleanup passed, and the corrected
+oracle accepted both actual sealed cases, rejected 12 missing/invalid
+coverage cases, and verified allowlisted diagnostic formatting. Do not
+interpret this local fix as a passed Unix live job; only a subsequent actual
+green hosted gate qualifies the respective demo. Even a green live demo is
+not full platform, profiling, packaging or release qualification.

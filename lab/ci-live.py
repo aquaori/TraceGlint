@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -71,17 +72,57 @@ def clean():
             "Unrelated temporary entry changed")
 
 
+def failure_diagnostic(value, stderr):
+    known = {"TIMEOUT", "NOT_CAPTURED", "CAPTURE_GAP", "BROWSER_STARTUP",
+             "DEMO_STARTUP", "DEMO_EVIDENCE", "CLEANUP_INCOMPLETE",
+             "CDP_ERROR", "DISCONNECTED", "IPC_ERROR", "UNSUPPORTED",
+             "CONTROL_BUSY", "PERMISSION_DENIED", "STALE_REF",
+             "ARTIFACT_IO", "INPUT_ERROR", "OUTPUT_LIMIT"}
+    phases = {"driver-connect", "create-target", "attach-target", "ready-document",
+              "origin-read", "origin-mismatch", "observer-connect", "observer-bind",
+              "observer-bind-scope", "first-save", "second-save", "reload-start",
+              "reload-state", "observer-detach", "observer-detach-receipt",
+              "guardian-cleanup"}
+    code = value.get("error", {}).get("code") if isinstance(value, dict) and isinstance(value.get("error"), dict) else None
+    code = code if isinstance(code, str) and code in known else "unavailable"
+    phase, detail, loads = "not-reported", "not-reported", None
+    for line in stderr.splitlines():
+        m = re.fullmatch(r"TraceGlint demo stage ([a-z-]{1,32}) failed: ([A-Z_]{1,32})", line)
+        if m and m.group(1) in phases and m.group(2) in known:
+            phase = m.group(1)
+        m = re.fullmatch(r"TraceGlint demo readiness document loads: ([0-9]{1,3})", line)
+        if m:
+            loads = int(m.group(1))
+        for prefix, category in (
+            ("Demo could not arm", "arm"),
+            ("Demo synthetic observation mismatch", "observation"),
+            ("Demo expected a positive HTTP watch", "watch"),
+            ("Demo capture could not be sealed complete", "seal"),
+            ("Demo sealed hypothesis mismatch", "hypothesis"),
+        ):
+            if line.startswith(prefix):
+                detail = category
+                break
+    return f"native code={code}; phase={phase}; detail={detail}; readinessLoads={loads}"
+
+
 def command(args, expected=0, override=None):
     result = subprocess.run([str(exe), *args], cwd=root, env=override or env,
                             capture_output=True, text=True, timeout=45)
-    # No arbitrary subprocess stdout/stderr in public CI logs.
-    require(result.returncode == expected,
-            f"{args[0]} exited {result.returncode}, expected {expected}")
+    # No arbitrary subprocess stdout/stderr in public CI logs. Retain only
+    # fixed native error codes and allowlisted phase categories from this
+    # synthetic demo so a failed platform can be investigated precisely.
     require(env["TRACEGLINT_SESSION"] not in result.stdout + result.stderr,
             "Inherited session canary leaked")
-    value = json.loads(result.stdout)
-    require(value["status"] == ("ok" if expected == 0 else "error"),
-            f"{args[0]} incorrect result status")
+    try:
+        value = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        value = None
+    if result.returncode != expected:
+        diagnostic = failure_diagnostic(value, result.stderr)
+        raise RuntimeError(f"{args[0]} exited {result.returncode}, expected {expected}; {diagnostic}")
+    require(isinstance(value, dict) and value.get("status") == ("ok" if expected == 0 else "error"),
+            f"{args[0]} incorrect or non-JSON result status")
     return value
 
 
@@ -92,8 +133,15 @@ def check_case(value, status, warnings, attempts, stored, ui):
     require(value["diagnosticHypothesis"] == "pass", "Hypothesis mismatch")
     require(value["independentApp"] == {"saveAttempts": attempts, "storedRecords": stored,
                                        "visibleState": ui}, "App truth mismatch")
-    require(all(value["coverage"][k] == 0 for k in ("pending", "gaps", "dropped", "byteDrops")),
+    # Actual public sealed-summary coverage exposes dropped/gaps/pending/
+    # excluded. Byte budget overflow also increments dropped in the native
+    # runtime; byteDrops is active-detail metadata, not in this export.
+    # Do not default missing/non-integer fields to zero.
+    cov = value["coverage"]
+    require(all(type(cov[k]) is int and cov[k] == 0 for k in ("pending", "gaps", "dropped")),
             "Incomplete capture")
+    require(type(cov["excluded"]) is int and cov["excluded"] >= 0,
+            "Invalid excluded count")
 
 
 child = None
@@ -123,13 +171,16 @@ try:
     refused = command(["demo"], expected=2, override=dict(env, TMPDIR=str(blocked)))
     require(refused["error"]["code"] == "BROWSER_STARTUP", "Incorrect startup refusal")
     clean()
+    print("Native doctor, offline oracle and startup refusal passed", flush=True)
     demo = command(["demo"])
+    print("Native positive demo returned ok; verifying independent business and coverage evidence", flush=True)
     require(demo["schema"] == "traceglint.demo.v1", "Demo schema mismatch")
     check_case(demo["result"]["before"], 409, 1, 1, 0, "Conflict: not saved")
     check_case(demo["result"]["after"], 204, 0, 2, 1, "Saved")
     require(demo["result"]["independentReload"] == {"documentLoads": 2, "storedRecords": 1, "visibleState": "Saved"}, "Reload truth mismatch")
     require(demo["cleanup"] == {"fixtureStopped": True, "privateBrowserClosed": True, "temporaryProfileRemoved": True}, "Missing cleanup confirmation")
     clean()
+    print("Independent business and cleanup evidence passed; testing abrupt owned termination", flush=True)
     child = subprocess.Popen([str(exe), "demo"], cwd=root, env=env,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     until = time.monotonic() + 12

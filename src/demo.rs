@@ -370,68 +370,104 @@ fn observe_save(
         json!({"observed":expected,"coverage":summary["coverage"],"diagnosticHypothesis":report["verdict"],"watchWitness":witness["witnesses"][0]["fields"],"independentApp":{"saveAttempts":expected_attempts,"storedRecords":expected_stored,"visibleState":expected_ui}}),
     )
 }
+// A fixed phase and static native error code make an isolated hosted demo
+// failure diagnosable without printing URLs, sessions, browser output or
+// raw values. No success condition/timeout/authorization is changed.
+fn stage<T>(phase: &'static str, result: Result<T>) -> Result<T> {
+    if let Err(e) = &result {
+        eprintln!("TraceGlint demo stage {phase} failed: {}", e.0);
+    }
+    result
+}
 fn exercise(fx: &Fixture, guardian: &Recorder) -> Result<Value> {
     let id = guardian.browser_id.ok_or(DEMO)?;
-    let mut driver = Browser::open_owned(guardian.port, id)?;
-    let created = driver.call(
-        None,
-        "Target.createTarget",
-        json!({"url":format!("{}/",fx.origin)}),
-        |_| {},
+    let mut driver = stage("driver-connect", Browser::open_owned(guardian.port, id))?;
+    let created = stage(
+        "create-target",
+        driver.call(
+            None,
+            "Target.createTarget",
+            json!({"url":format!("{}/",fx.origin)}),
+            |_| {},
+        ),
     )?;
     let target = created["targetId"].as_str().ok_or(DEMO)?;
-    let attached = driver.call(
-        None,
-        "Target.attachToTarget",
-        json!({"targetId":target,"flatten":true}),
-        |_| {},
+    let attached = stage(
+        "attach-target",
+        driver.call(
+            None,
+            "Target.attachToTarget",
+            json!({"targetId":target,"flatten":true}),
+            |_| {},
+        ),
     )?;
     let sid = attached["sessionId"].as_str().ok_or(DEMO)?;
-    wait_output(&mut driver, sid, "Ready")?;
+    let ready = wait_output(&mut driver, sid, "Ready");
+    if ready.is_err() {
+        eprintln!(
+            "TraceGlint demo readiness document loads: {}",
+            fx.model.loads.load(Ordering::SeqCst)
+        );
+    }
+    stage("ready-document", ready)?;
     if fx.model.loads.load(Ordering::SeqCst) != 1 {
         return Err(DEMO);
     }
     // A ready DOM and exact origin precede arming. Both connections identify
     // the private guardian's browser endpoint, not a user's profile.
-    if evaluate(&mut driver, sid, "location.origin")?.as_str() != Some(&fx.origin) {
-        return Err(DEMO);
+    if stage("origin-read", evaluate(&mut driver, sid, "location.origin"))?.as_str()
+        != Some(&fx.origin)
+    {
+        return stage("origin-mismatch", Err(DEMO));
     }
-    let mut observer = Runtime::connect_owned(guardian.port, id)?;
-    if cmd(&mut observer, &["bind", target])?["origin"] != fx.origin {
-        return Err(DEMO);
+    let mut observer = stage(
+        "observer-connect",
+        Runtime::connect_owned(guardian.port, id),
+    )?;
+    if stage("observer-bind", cmd(&mut observer, &["bind", target]))?["origin"] != fx.origin {
+        return stage("observer-bind-scope", Err(DEMO));
     }
     thread::sleep(Duration::from_millis(100));
-    let failure = observe_save(
-        fx,
-        &mut observer,
-        &mut driver,
-        target,
-        sid,
-        Case {
-            status: 409,
-            attempts: 1,
-            stored: 0,
-            ui: "Conflict: not saved",
-        },
+    let failure = stage(
+        "first-save",
+        observe_save(
+            fx,
+            &mut observer,
+            &mut driver,
+            target,
+            sid,
+            Case {
+                status: 409,
+                attempts: 1,
+                stored: 0,
+                ui: "Conflict: not saved",
+            },
+        ),
     )?;
     // Fixed synthetic handler for a controlled retest, not a real user's write.
     fx.model.accepting.store(true, Ordering::SeqCst);
-    let success = observe_save(
-        fx,
-        &mut observer,
-        &mut driver,
-        target,
-        sid,
-        Case {
-            status: 204,
-            attempts: 2,
-            stored: 1,
-            ui: "Saved",
-        },
+    let success = stage(
+        "second-save",
+        observe_save(
+            fx,
+            &mut observer,
+            &mut driver,
+            target,
+            sid,
+            Case {
+                status: 204,
+                attempts: 2,
+                stored: 1,
+                ui: "Saved",
+            },
+        ),
     )?;
     // Independent reload of the same synthetic app after capture sealed. The
     // initial HTML reflects the server's state; this is not a 2xx inference.
-    driver.call(Some(sid), "Page.reload", json!({}), |_| {})?;
+    stage(
+        "reload-start",
+        driver.call(Some(sid), "Page.reload", json!({}), |_| {}),
+    )?;
     let until = Instant::now() + Duration::from_secs(4);
     let mut reloaded = false;
     while Instant::now() < until {
@@ -452,11 +488,11 @@ fn exercise(fx: &Fixture, guardian: &Recorder) -> Result<Value> {
         thread::sleep(Duration::from_millis(20));
     }
     if !reloaded || fx.model.current() != (2, 1) {
-        return Err(DEMO);
+        return stage("reload-state", Err(DEMO));
     }
-    let detached = cmd(&mut observer, &["detach"])?;
+    let detached = stage("observer-detach", cmd(&mut observer, &["detach"]))?;
     if detached["status"] != "ok" || detached["browserClosed"] != false {
-        return Err(CLEAN);
+        return stage("observer-detach-receipt", Err(CLEAN));
     }
     Ok(
         json!({"before":failure,"after":success,"independentReload":{"visibleState":"Saved","storedRecords":1,"documentLoads":2},
@@ -486,7 +522,7 @@ pub fn run_demo() -> Result<Value> {
     let result = exercise(&fixture, &guardian);
     // Close only the guard-owned profile even if the independent or observed
     // state failed. Do not claim a pass if cleanup cannot be confirmed.
-    guardian.close_browser()?;
+    stage("guardian-cleanup", guardian.close_browser())?;
     drop(fixture);
     let result = result?;
     Ok(
