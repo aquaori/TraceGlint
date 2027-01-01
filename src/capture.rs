@@ -157,7 +157,14 @@ impl Sources {
     }
 }
 
+// At most one metadata program, <= the existing Glint plan limit, retained
+// only with its exact capture. Watch payload remains in the shared bounded registry.
+pub(crate) struct PlannedInvestigation {
+    pub program: String,
+    pub watch: Option<(String, String)>,
+}
 pub struct Run {
+    pub(crate) planned: Option<PlannedInvestigation>,
     pub(crate) sources: Sources,
     pub id: u64,
     pub target: String,
@@ -213,6 +220,7 @@ impl Run {
         ttl: Duration,
     ) -> Self {
         Self {
+            planned: None,
             sources: Sources::Both,
             id,
             target,

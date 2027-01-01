@@ -92,3 +92,20 @@ try {
 ```
 
 The verified native runtime owns all interval semantics and budget enforcement. The host's file choice cannot be changed by a query; concurrent requests, arbitrary fields, invalid windows and exceeding the host's query grant are refused. Source loss and empty-window unknown remain partial, not zero. The SDK verifies the protocol/frame and selected numeric results and rejects inconsistent evidence. Await `close()` (idempotent after successful close); it confirms release of only its own child. Initialization has a bounded timeout and failed protocol kills that child; no process or extra browser authority is shared with an Agent. Index memory is temporary while the workbench is open, distinct from the lightweight observation daemon. See [offline timeline limits and measured repeated windows](../docs/large-imports.md). This is a local development API, not a published npm package.
+
+## Single-document metadata plan
+
+For an Agent granted `allowAdHocProgram: true` on an existing local page, the same [investigation.glint](../examples/investigation.glint) text can unify the one-shot observation, optional positive watch and frozen metadata program. The host still chooses the exact target, loopback origin, maxSeconds and allowed sources, and separately owns the application driver. The plan can only narrow that grant. For example, after creating the same `openInvestigation` object as above:
+
+```ts
+try {
+  const ready = await investigation.beginPlan(glintText)
+  if (!ready.ready) throw new Error('Investigation was not ready')
+  // The separate authorized driver acts; the plan does not act on the page.
+  const observed = await investigation.planStatus(3000)
+  const result = await investigation.finishPlan()
+  // result.capture, result.witness, result.analysis (including assertion verdicts)
+} finally { await investigation.close() }
+```
+
+One plan only per grant. Optional `planStatus(waitMs)` bounded at 5 seconds (underlying individual authenticated IPC still has its own failure timeout); caller timeout leaves the watch alive within its plan. If an actual arm reply is lost, call planStatus or cancel; don't begin again. No values or imported views, no arbitrary browser movement, no raw watch or ticket ID exposed. Watch partial/not matched and sealed program evidence are deliberately separate. Existing arm/status/stop, registered recipes, and sealed readers remain usable. On successful normal finish the host still owns the independent page and daemon; close fences any incomplete arm/observation. Native compiled plan is retained only with its run, subject to the existing bounded run/watch histories.

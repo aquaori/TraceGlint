@@ -21,6 +21,8 @@ pages [offset] | bind <targetId> | start [seconds:1..300] | status
 start 60 --sources network|console (metadata only; subscribe to one CDP domain; unselected counts unknown)
 capture-arm <new-ticket-UUID> <targetId> <origin> <seconds:1..60> both|network|console
 capture-status|capture-stop|capture-cancel <ticket> (one-use operator investigation; no bind mutation, no auto-replay)
+investigate <ticket-UUID> <exact-target> <loopback-origin> <max-seconds> <granted-sources> <plan.glint> (arm a metadata plan; external driver acts)
+capture-plan-status|capture-plan-watch|capture-plan-program <ticket> (watch status; seal using capture-stop before program)
 start 60 --targets [--nested] (local same-origin frame/direct worker lifetimes; optional 2nd worker level, never pauses)\nstart 60 --stream /endpoint [--json-id field | --allow-query-metadata] (isolated single frame; query-bearing path metadata only by explicit opt-in; no query content)
 stream-project <own-lease> <seconds:1..30> </endpoint> <sent|received> <operator-shape.json> (first three selected JSON messages, no raw payload)
 project-capture <own-lease> <seconds:1..30> <operator-grants.json> (two or three existing value grants, one atomic capture)\nstart 60 --read-code /path   (opt in to read one JSON response, retain integer code only)
@@ -325,6 +327,15 @@ fn cli() -> Result<Value> {
             }
         }
         ["program-file", id, path] => send(&["program".into(), id.to_string(), file(path)?]),
+        ["investigate", key, target, origin, max, sources, path] => send(&[
+            "capture-plan-arm".into(),
+            key.to_string(),
+            target.to_string(),
+            origin.to_string(),
+            max.to_string(),
+            sources.to_string(),
+            file(path)?,
+        ]),
         ["attach", "--port", n] => attach(n.parse().map_err(|_| INPUT)?),
         ["__serve", n] => {
             serve(n.parse().map_err(|_| INPUT)?)?;

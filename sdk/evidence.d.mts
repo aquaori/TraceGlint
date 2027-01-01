@@ -52,7 +52,22 @@ export type InvestigationState = InvestigationBase & (
  {readonly state:'not-started';readonly run:null;readonly cleanup:true;readonly epoch:null;readonly coverage:null} |
  {readonly state:'armed'|SealedState;readonly run:number;readonly cleanup:boolean|null;readonly epoch:number;readonly coverage:Readonly<Coverage&{elapsedMs:number;ttlMs:number}>}
 );
+export interface InvestigationPlan {readonly sources:'both'|'network'|'console';readonly ttlSeconds:number;readonly hasWatch:boolean}
+export type InvestigationWitness=Readonly<
+ {status:'ok';state:'not-requested'}|
+ {status:'partial';state:'unavailable';source:'network.requests'|'console.events'}|
+ {status:EvidenceStatus;state:'armed'|'matched'|'deadline'|'sealed-before-match'|'lost-run'|'cancelled';source:'network.requests'|'console.events';matched:number;minimum:number;unknown:number;fromRunMs:number;beforeRunMs:number;firstSeq:number|null;lastSeq:number|null;witnesses:DiagnosticValue}
+>;
+export interface PlannedInvestigationState {readonly capture:InvestigationState;readonly plan:InvestigationPlan;readonly ready:boolean;readonly witness:InvestigationWitness|null;readonly wait:'not-ready'|'caller-timeout'|'observed'}
+export interface PlannedInvestigationResult {readonly status:EvidenceStatus;readonly capture:InvestigationState;readonly plan:InvestigationPlan;readonly witness:InvestigationWitness|null;readonly analysis:FrozenResult}
 export function openInvestigation(options:InvestigationOptions):Promise<Readonly<{
+ readonly hasPlan:boolean;
+ /** A metadata-only compiled Glint investigation that may narrow the explicit host grant. */
+ beginPlan(text:string):Promise<Readonly<PlannedInvestigationState>>;
+ /** Read the same plan and optionally wait 0..5000ms for its independent positive watch. */
+ planStatus(waitMs?:number):Promise<Readonly<PlannedInvestigationState>>;
+ /** Seal the same once-only capture and return its watch and frozen analysis together. */
+ finishPlan():Promise<Readonly<PlannedInvestigationResult>>;
  /** One attempt. A lost reply is recovered using status/cancel, never a repeat arm. */
  arm(seconds?:number):Promise<InvestigationState>;
  status():Promise<InvestigationState>; stop():Promise<InvestigationState>;cancel():Promise<InvestigationState>;

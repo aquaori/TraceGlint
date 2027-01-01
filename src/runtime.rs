@@ -601,6 +601,128 @@ impl Runtime {
             }
         }
     }
+    fn ticket_plan_arm(
+        &mut self,
+        key: Uuid,
+        target: &str,
+        origin: &str,
+        max_seconds: u64,
+        allowed: Sources,
+        text: &str,
+    ) -> Result<Value> {
+        if text.len() > 4096 || !(1..=60).contains(&max_seconds) {
+            return Err(INPUT);
+        }
+        let compiled = match crate::glint_script::compile(text) {
+            Ok(v) => v,
+            Err(e) => return Ok(e.json()),
+        };
+        let ir = compiled.investigation_ir()?;
+        let ttl = ir["ttlSeconds"].as_u64().ok_or(INPUT)?;
+        let selected = if ir["sources"] == "both" {
+            Sources::Both
+        } else {
+            Sources::parse(ir["sources"].as_str().ok_or(INPUT)?)?
+        };
+        if ttl > max_seconds
+            || selected.network() && !allowed.network()
+            || selected.console() && !allowed.console()
+        {
+            return Err(DENIED);
+        }
+        let watch = if ir["watch"].is_null() {
+            None
+        } else {
+            Some((
+                ir["watch"]["ttlMs"].as_u64().ok_or(INPUT)?,
+                ir["watch"]["spec"].to_string(),
+                ir["watch"]["spec"]["source"]
+                    .as_str()
+                    .ok_or(INPUT)?
+                    .to_owned(),
+            ))
+        };
+        let program = ir["program"].to_string();
+        let mut receipt = self.arm_ticket(key, target, origin, ttl, selected)?;
+        let mut reference = None;
+        if let Some((ms, spec, source)) = watch {
+            let r = self.active.as_ref().ok_or(MISSING)?;
+            match self.watches.open(r, ms, &spec) {
+                Ok(v) => {
+                    reference = Some((v["watch"].as_str().ok_or(SCHEMA)?.to_owned(), source));
+                }
+                Err(e) => {
+                    // An arm whose planned watch failed is not a ready investigation.
+                    // Fence its own ticket and release the observation before returning.
+                    let cancelled = self.finish("cancelled")?;
+                    if cancelled["cleanup"] != true {
+                        return Err(Error(
+                            "CLEANUP_INCOMPLETE",
+                            "Planned watch could not arm and observation cleanup was not confirmed.",
+                        ));
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        let r = self.active.as_mut().ok_or(MISSING)?;
+        r.planned = Some(crate::capture::PlannedInvestigation {
+            program,
+            watch: reference,
+        });
+        receipt["plan"] = json!({"sources":ir["sources"],"ttlSeconds":ttl,"hasWatch":r.planned.as_ref().is_some_and(|p|p.watch.is_some())});
+        Ok(receipt)
+    }
+    fn planned_run(&self, key: Uuid) -> Result<&Run> {
+        let Some(CaptureTicket::Run(id)) = self.tickets.get(&key).copied() else {
+            return Err(MISSING);
+        };
+        let r = self.run(id)?;
+        if r.planned.is_none() {
+            return Err(MISSING);
+        }
+        Ok(r)
+    }
+    fn plan_status(&mut self, key: Uuid) -> Result<Value> {
+        let mut receipt = self.ticket_action(key, "capture-status")?;
+        let plan=receipt["run"].as_u64().and_then(|id|self.run(id).ok()).and_then(|r|r.planned.as_ref().map(|p|json!({"ttlSeconds":r.ttl.as_secs(),"sources":match r.sources{Sources::Both=>"both",Sources::Network=>"network",Sources::Console=>"console"},"hasWatch":p.watch.is_some()})));
+        receipt["plan"] = plan.unwrap_or(Value::Null);
+        Ok(receipt)
+    }
+    fn plan_watch(&mut self, key: Uuid) -> Result<Value> {
+        let r = self.planned_run(key)?;
+        let id = r.id;
+        let reference = r.planned.as_ref().ok_or(MISSING)?.watch.clone();
+        let Some((watch, source)) = reference else {
+            return Ok(json!({"status":"ok","state":"not-requested","run":id}));
+        };
+        let mut v = match self.watches.get(&watch, false) {
+            Ok(v) => v,
+            Err(e) if e.0 == STALE.0 => {
+                return Ok(
+                    json!({"status":"partial","state":"unavailable","run":id,"source":source}),
+                );
+            }
+            Err(e) => return Err(e),
+        };
+        if v["run"] != id || v["source"] != source {
+            return Err(SCHEMA);
+        }
+        v.as_object_mut().ok_or(SCHEMA)?.remove("watch");
+        Ok(v)
+    }
+    fn plan_program(&mut self, key: Uuid) -> Result<Value> {
+        let r = self.planned_run(key)?;
+        if r.end.is_none() {
+            return Err(Error(
+                "SEAL_FIRST",
+                "Stop the capture before composing a frozen evidence program.",
+            ));
+        }
+        let id = r.id;
+        let program = r.planned.as_ref().ok_or(MISSING)?.program.clone();
+        self.execute(&["program".into(), id.to_string(), program])
+    }
     fn ticket_action(&mut self, key: Uuid, op: &str) -> Result<Value> {
         match self.tickets.get(&key).copied() {
             None if op == "capture-cancel" => {
@@ -1363,6 +1485,35 @@ impl Runtime {
                 };
                 self.arm_ticket(ticket_key(key)?, target, origin, number(ttl)?, sources)
             }
+            ["glint-investigation-plan", text] => {
+                if text.len() > 4096 {
+                    return Err(INPUT);
+                }
+                let c = match crate::glint_script::compile(text) {
+                    Ok(v) => v,
+                    Err(e) => return Ok(e.json()),
+                };
+                c.investigation_ir()?;
+                Ok(c.describe(false))
+            }
+            ["capture-plan-arm", key, target, origin, max, allowed, text] => {
+                let sources = if *allowed == "both" {
+                    Sources::Both
+                } else {
+                    Sources::parse(allowed)?
+                };
+                self.ticket_plan_arm(
+                    ticket_key(key)?,
+                    target,
+                    origin,
+                    number(max)?,
+                    sources,
+                    text,
+                )
+            }
+            ["capture-plan-status", key] => self.plan_status(ticket_key(key)?),
+            ["capture-plan-watch", key] => self.plan_watch(ticket_key(key)?),
+            ["capture-plan-program", key] => self.plan_program(ticket_key(key)?),
             [
                 op @ ("capture-status" | "capture-stop" | "capture-cancel"),
                 key,

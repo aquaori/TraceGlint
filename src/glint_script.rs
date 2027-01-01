@@ -22,7 +22,7 @@ const LIMIT: Error = Error(
 );
 const FORM: Error = Error(
     "GLINT_FORM",
-    "Use run for queries/programs, watch for a watch form, or project with an owned lease. See help glint.",
+    "Use run for queries/programs, watch for a watch form, project with an owned lease, or an operator-granted investigation. See help glint.",
 );
 const TYPE: Error = Error(
     "TYPE_ERROR",
@@ -41,6 +41,8 @@ pub const HELP: &str = concat!(
     "console info prefix \"apply:\" max 1 json [1] {arg1: {revision: number}}\n",
     "stream \"/events\" received {op: {id: text(24)}}\n",
     "within is seconds. Choose only the one to three explicitly authorized sources. Shapes: number, boolean, null, text(n), {field: shape}, list(n, shape). Own fresh lease required; project only arms, never drives UI. Seal before values. Explicit operator policy remains required.\n",
+    "Investigation: investigate within 20 observe network\nwatch network.requests within 5000 | where status >= 500 | min 1 | select method,status | retain 1\nthen let errors = network.requests | where status >= 500 | count\nreturn errors.count\n",
+    "Use an explicit operator-granted one-shot investigation; observe network, console or both; optional watch; then one sealed metadata program. No browser action, value grant or imported view.\n",
     "Legacy pipe-only .glint files remain supported. # comments and semicolons are allowed in new forms. Errors give a one-based line/column. Use capabilities for fields."
 );
 #[derive(Debug)]
@@ -584,7 +586,7 @@ impl<'a> Parser<'a> {
             deferred: self.deferred,
         })
     }
-    fn watch(mut self) -> CResult<Compiled> {
+    fn watch_part(&mut self) -> CResult<(u64, Value)> {
         self.require("watch")?;
         let at = self.here().at;
         let source = self.source()?;
@@ -610,12 +612,71 @@ impl<'a> Parser<'a> {
                 _ => return Err(self.at(clause, SYNTAX)),
             }
         }
-        self.end()?;
         let fields = select.unwrap_or_default();
         let keep = retain.unwrap_or(if fields.is_empty() { 0 } else { 1 });
         let ir = json!({"source":source,"where":filters,"min":min.unwrap_or(1),"select":fields,"retain":keep});
         crate::watches::check_spec(ms, &ir.to_string()).map_err(|e| self.at(at, e))?;
+        Ok((ms, ir))
+    }
+    fn watch(mut self) -> CResult<Compiled> {
+        let (ms, ir) = self.watch_part()?;
+        self.end()?;
         Ok(Compiled::Watch { ms, ir })
+    }
+    fn investigation(mut self) -> CResult<Compiled> {
+        self.require("investigate")?;
+        self.require("within")?;
+        let secs = self.number()? as u64;
+        if !(1..=60).contains(&secs) {
+            return Err(self.err(INPUT));
+        }
+        self.eat(";");
+        self.require("observe")?;
+        let source = self.ident()?;
+        if !matches!(source.as_str(), "network" | "console" | "both") {
+            return Err(self.err(INPUT));
+        }
+        self.eat(";");
+        let allowed = |s: &str| {
+            s == "network.requests" && source != "console"
+                || s == "console.events" && source != "network"
+        };
+        let watch = if self.here().text == "watch" {
+            let (ms, ir) = self.watch_part()?;
+            if ms > secs * 1000 || !ir["source"].as_str().is_some_and(allowed) {
+                return Err(self.err(INPUT));
+            }
+            if ir["where"]
+                .as_array()
+                .is_some_and(|xs| xs.iter().any(|x| x[0] == "code"))
+                || ir["select"]
+                    .as_array()
+                    .is_some_and(|xs| xs.iter().any(|x| x == "code"))
+            {
+                return Err(self.err(crate::projected_rows::NO_GRANT));
+            }
+            self.eat(";");
+            Some(json!({"ttlMs":ms,"spec":ir}))
+        } else {
+            None
+        };
+        self.require("then")?;
+        let input = self.input;
+        let compiled = self.program()?;
+        let program = compiled
+            .ad_hoc(false)
+            .map_err(|e| Diagnostic::at(input, 0, e))?;
+        if program["let"].as_array().is_none_or(|xs| {
+            xs.iter().any(|x| {
+                let s = x["query"]["source"].as_str().unwrap_or("");
+                !allowed(s) && s != "run.coverage"
+            })
+        }) {
+            return Err(Diagnostic::at(input, 0, INPUT));
+        }
+        let ir = json!({"ttlSeconds":secs,"sources":source,"watch":watch,"program":program});
+        bounded(input, &ir)?;
+        Ok(Compiled::Investigation { ir })
     }
     fn shape(&mut self, depth: usize) -> CResult<Value> {
         if depth > 4 {
@@ -749,6 +810,9 @@ pub enum Compiled {
         secs: u64,
         ir: Value,
     },
+    Investigation {
+        ir: Value,
+    },
 }
 impl Compiled {
     // Ad-hoc sealed use has an additional host value gate and cannot import
@@ -787,6 +851,12 @@ impl Compiled {
         }
         Ok(ir)
     }
+    pub(crate) fn investigation_ir(&self) -> crate::Result<&Value> {
+        match self {
+            Self::Investigation { ir } => Ok(ir),
+            _ => Err(FORM),
+        }
+    }
     pub fn describe(&self, full: bool) -> Value {
         let (kind, ir, mut v) = match self {
             Self::Legacy { ir, pipelines, .. } => ("queries", ir, json!({"pipelines":pipelines})),
@@ -800,6 +870,11 @@ impl Compiled {
                 "project",
                 ir,
                 json!({"ttlSeconds":secs,"grants":ir.as_object().map_or(0,serde_json::Map::len)}),
+            ),
+            Self::Investigation { ir } => (
+                "investigation",
+                ir,
+                json!({"ttlSeconds":ir["ttlSeconds"],"sources":ir["sources"],"hasWatch":ir["watch"].is_object()}),
             ),
         };
         v["status"] = json!("ok");
@@ -867,6 +942,7 @@ pub fn compile(input: &str) -> CResult<Compiled> {
         "let" | "allow" | "assert" | "return" => Parser::new(input)?.program(),
         "watch" => Parser::new(input)?.watch(),
         "project" => Parser::new(input)?.project(),
+        "investigate" => Parser::new(input)?.investigation(),
         _ => {
             let plans = glint::program(input).map_err(|e| Diagnostic::at(input, 0, e))?;
             let pipelines = plans.len();

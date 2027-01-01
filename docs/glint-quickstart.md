@@ -85,3 +85,45 @@ Raw window capture can influence page performance under bursts; see [actual loca
     Remove-Item Env:TRACEGLINT_SESSION
 
 Detach leaves the independently owned browser open, retires its runtime and releases any disposable owned lease. Do not copy session strings into a report. For advanced recipes, see [recipes](agent-recipes.md), [structured observations](structured-observations.md) and [SDK/MCP constraints](post-alpha-preview.md). This is a local preview; no new registry/release is implied.
+
+## One planned investigation (preferred when an Agent already knows its question)
+
+A cooperating host first grants one exact isolated existing page, loopback origin, maximum capture domains/time and ad-hoc metadata program permission. The Agent does not need to create another manifest, select a ticket, bind a different page, or acquire a sandbox lease per question. A single [investigation.glint](../examples/investigation.glint) document declares observation, an optional bounded positive watch, and the frozen result:
+
+```glint
+investigate within 20
+observe both
+watch network.requests within 5000
+  | where status >= 500 | min 1
+  | select method,status | retain 1
+then
+let failed = network.requests | where status >= 500 | count
+let warning = console.events | where level == "warning" | count
+assert oneFailure: failed.count == 1
+assert oneWarning: warning.count == 1
+return {failures:failed.count,warnings:warning.count}
+```
+
+This assertion describes a diagnostic hypothesis, not a successful business transaction. Change predicates to the actual question. `observe network`, `observe console`, or `observe both` can only narrow the host permission. `within` in the investigation header is seconds (1–60); watch duration is milliseconds (100–15000, within capture duration). Omit the watch for a planned negative/aggregate check; specify the final metadata program after `then`. No selected business values, raw response, foreign target, imported view, loop, arbitrary expression or UI action is granted by the text. The existing typed fields/where/count/first/group/summarize reference rules and four lets/asserts apply. `check FILE` and `compile FILE` are offline, using the same compiler and existing Watch/Program IR; these do not observe a browser.
+
+**Agent MCP:** if the owner enabled ad-hoc metadata programs, send this text to `traceglint_begin_investigation({plan: text})` (omit seconds). Wait for ready before independently performing the authorized test action. Optionally `traceglint_investigation_status({waitMs: 3000})` waits only on the selected watch; it is not a click or browser automation. Then `traceglint_finish_investigation({mode: "stop"})` seals that capture and returns its watch witness plus the structured program result. For a lost reply inspect the same plan via status or cancel, never begin again. No additional MCP tool names; conventional arm/read/Glint flow remains for callers choosing it. Watch absence, deadline, loss or cancelled observation is not a positive witness; a known program assertion can remain separate from a partial watch. The program's business truth still needs an independent application check. To retest after a separately authorized repair, the host grants another fresh one-use investigation; do not replay a write in Glint.
+
+**CLI host alternative:** with the exact existing target/origin and authorized source/time, generate a fresh UUID, then:
+
+```powershell
+& $tg check examples/investigation.glint
+$ticket = [Guid]::NewGuid().ToString()
+& $tg investigate $ticket $target $origin 30 both examples/investigation.glint
+# Wait for armed/ready, then drive the one authorized test action separately.
+& $tg capture-plan-watch $ticket
+& $tg capture-stop $ticket
+& $tg capture-plan-program $ticket
+```
+
+`capture-plan-status` recovers the same plan (no re-arm); on abort use `capture-cancel`. Keep session credential/ticket with the operator. An already retained watch can answer a bounded question without granting another collection; if the watch could not be installed, the native runtime cancels its own capture rather than return ready. The plan and result are scoped to this retained run, not a reusable global script or persistent monitor. A summary/watch/analysis that exceeds the existing bounded tool reply is explicitly refused; use a narrower program/selection.
+
+### Local validation of the planned path (2027-01-01, development)
+
+Native Windows x64 SHA-256 `994AC362FC8B1E9F5BA3E3C0ACC542719DF487996CE4327349ED9189A3D5C4A9` (3,397,632 bytes). Real Chromium local test with one actual button action and independent HTTP server: pre-arm 503 and same-URL sibling page 503 excluded; one selected 503 and independent Console warning observed. The CLI, source and independently installed SDK, and actual MCP official client all returned the selected watch witness and the same structured assertions. A separately configured repaired fixture action actually persisted one result, no HTTP error, narrowed Network-only and Console count null. This is a deterministic test fixture retest, not an independent agent source repair. Deliberately sealing before the watch fired returned partial witness plus known failed assertions (not a claimed app success). Forged source/TTL, actual-value/old view grant, watch-code misuse, concurrent and repeat arm were rejected. A test-only relay discarded an already-successful native plan arm response; status recovered the same run and watch, rearm refused and the later actual action was observed/finished correctly.
+
+The actual MCP test used three plan tools (begin, status/wait, finish) plus the separate UI action; existing six authorized tool names remain. The serialized six-tool discovery result for the same legacy protocol increased from 3,306 to 4,054 bytes, including the grant-compatible plan example; this is wire size, **not** model tokens or a same-task usability comparison. One agent workflow cannot yet establish adoption/quality/time improvement. Actual offline SDK archive 24,389 bytes, old alpha/current read-only consumer and former one-time capture, M17 text/JSON parity, M18 ad-hoc, M22 official legacy/modern, disconnect, arm-race and TTL cleanup, ordinary e2e, M24 source proof, M25 timeline short regression passed. A separate ordinary 60 HTTP + 960 Console object workload native idle sampled WS 5.56–5.57 MiB/private 0.91–0.93 MiB; loaded 6.76–6.79 MiB/private 2.01–2.02 MiB. This is not Node adapter or overall browser memory. Reproduce native/SDK with `node lab/m26-investigation-plan.ts`, and actual MCP after the local offline pack/install with `TRACEGLINT_TEST_MCP=1`. No release or npm publication implied.

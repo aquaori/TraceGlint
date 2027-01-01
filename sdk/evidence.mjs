@@ -95,7 +95,7 @@ function aggregateResult(q,x,s){
  if(observed===0?!(r.min===null&&r.max===null&&r.mean===null):![r.min,r.mean,r.max].every(n=>Number.isFinite(n)&&n>=0)||r.min>r.mean||r.mean>r.max)stop('INVALID_EVIDENCE')
  return frozen({...base,kind:'statistics',field:r.field,observed,missing,min:r.min,max:r.max,mean:r.mean})
 }
-const errors=new Set(['CONTROL_BUSY','NOT_CAPTURED','STALE_REF','EVICTED','INCOMPARABLE_SCOPE','DISCONNECTED','IPC_ERROR','TIMEOUT','CAPTURE_GAP','PERMISSION_DENIED','INPUT_ERROR','TYPE_ERROR','EVIDENCE_GAP','OUTPUT_LIMIT','INVALID_INPUT','SEAL_FIRST','PROGRAM_REF','PROGRAM_BUDGET','SCOPE_MISMATCH','VALUES_NOT_GRANTED','PROJECTION_LIMIT','GLINT_FORM','GLINT_SYNTAX','GLINT_LIMIT','VIEW_NOT_GRANTED','UNKNOWN_SOURCE','INVESTIGATION_USED','INVESTIGATION_BUDGET','CLEANUP_INCOMPLETE','AMBIGUOUS_TARGET'])
+const errors=new Set(['CONTROL_BUSY','NOT_CAPTURED','STALE_REF','EVICTED','INCOMPARABLE_SCOPE','DISCONNECTED','IPC_ERROR','TIMEOUT','CAPTURE_GAP','PERMISSION_DENIED','INPUT_ERROR','TYPE_ERROR','EVIDENCE_GAP','OUTPUT_LIMIT','INVALID_INPUT','SEAL_FIRST','PROGRAM_REF','PROGRAM_BUDGET','SCOPE_MISMATCH','VALUES_NOT_GRANTED','PROJECTION_LIMIT','GLINT_FORM','GLINT_SYNTAX','GLINT_LIMIT','VIEW_NOT_GRANTED','UNKNOWN_SOURCE','INVESTIGATION_USED','INVESTIGATION_BUDGET','CLEANUP_INCOMPLETE','AMBIGUOUS_TARGET','WATCH_BUDGET'])
 function immutableResult(v,level=0){if(level>9)stop('INVALID_EVIDENCE');if(v===null||typeof v==='boolean')return v;if(typeof v==='number'&&Number.isFinite(v)&&(!Number.isInteger(v)||Number.isSafeInteger(v)))return v;if(typeof v==='string'&&Buffer.byteLength(v)<=2048)return v;if(Array.isArray(v)&&v.length<=64)return frozen(v.map(x=>immutableResult(x,level+1)));if(obj(v)){const keys=Object.keys(v);if(keys.length<=32&&keys.every(k=>/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(k)&&!['constructor','prototype'].includes(k)))return frozen(Object.fromEntries(keys.map(k=>[k,immutableResult(v[k],level+1)])))}stop('INVALID_EVIDENCE')}
 const recipeName=s=>typeof s==='string'&&/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(s)&&!['constructor','prototype'].includes(s)
 function frozenResult(v,id,name){
@@ -207,8 +207,9 @@ export async function openInvestigation(options){
  if(url.origin!==options.origin||!['http:','https:'].includes(url.protocol)||!['localhost','127.0.0.1','[::1]'].includes(url.hostname))stop('INVALID_CONFIG')
  const {targetId,origin,sources,maxSeconds}=options,allowProgram=options.allowAdHocProgram===true
  let {token}=await verifyNative(options)
- const ticket=randomUUID(),network=sources!=='console',consoleEnabled=sources!=='network',enabled=frozen({network,console:consoleEnabled})
- let attempted=false,closed=false,inFlight=false,run=null,requested=null,last=null
+ const ticket=randomUUID()
+ let network=sources!=='console',consoleEnabled=sources!=='network',enabled=frozen({network,console:consoleEnabled})
+ let attempted=false,closed=false,inFlight=false,run=null,requested=null,last=null,planned=null
  const localIdle=()=>frozen({schema:'traceglint.investigation-state.v1',run:null,state:'not-started',status:'ok',cleanup:true,epoch:null,sources:enabled,counts:frozen({requests:null,console:null}),coverage:null})
  const guard=async fn=>{if(closed)stop('CLOSED');if(inFlight)stop('INVESTIGATION_BUSY');inFlight=true;try{return await fn()}finally{inFlight=false}}
  const call=async(args,assertReport=false)=>{
@@ -230,7 +231,62 @@ export async function openInvestigation(options){
  }
  const readState=async()=>attempted?state(await call(['capture-status',ticket])):localIdle()
  const sealed=async()=>{const s=await readState();if(s.state==='armed')stop('CONTROL_BUSY');if(s.run===null)stop('NOT_CAPTURED');return s.run}
+ function validatePlan(v){
+  if(!obj(v)||v.kind!=='investigation'||!['network','console','both'].includes(v.sources)||!Number.isSafeInteger(v.ttlSeconds)||v.ttlSeconds<1||v.ttlSeconds>60||typeof v.hasWatch!=='boolean')stop('INVALID_EVIDENCE')
+  if(v.ttlSeconds>maxSeconds||sources!=='both'&&v.sources!==sources)stop('PERMISSION_DENIED')
+  return frozen({sources:v.sources,ttlSeconds:v.ttlSeconds,hasWatch:v.hasWatch})
+ }
+ const declared=v=>obj(v)&&v.sources===planned.sources&&v.ttlSeconds===planned.ttlSeconds&&v.hasWatch===planned.hasWatch
+ async function witness(){
+  const v=await call(['capture-plan-watch',ticket])
+  if(v.run!==run||!['ok','partial'].includes(v.status)||Object.hasOwn(v,'watch'))stop('INVALID_EVIDENCE')
+  if(v.state==='not-requested'){if(planned.hasWatch||v.status!=='ok')stop('INVALID_EVIDENCE');return frozen({status:'ok',state:'not-requested'})}
+  if(!planned.hasWatch||!(v.source==='network.requests'&&network||v.source==='console.events'&&consoleEnabled))stop('INVALID_EVIDENCE')
+  if(v.state==='unavailable'){if(v.status!=='partial')stop('INVALID_EVIDENCE');return frozen({status:'partial',state:'unavailable',source:v.source})}
+  if(v.schema!=='traceglint.metadata-watch.v1'||!['armed','matched','deadline','sealed-before-match','lost-run','cancelled'].includes(v.state)||!Array.isArray(v.witnesses)||v.witnesses.length>4)stop('INVALID_EVIDENCE')
+  const matched=int(v.matched),minimum=int(v.min,true),unknown=int(v.unknownRows),fromRunMs=int(v.fromRunMs),beforeRunMs=int(v.beforeRunMs)
+  if(beforeRunMs<=fromRunMs||beforeRunMs-fromRunMs>15000||v.witnesses.length>matched||v.state==='matched'&&matched<minimum)stop('INVALID_EVIDENCE')
+  const status=v.status==='partial'||['deadline','sealed-before-match','lost-run','cancelled'].includes(v.state)?'partial':'ok'
+  return frozen({status,state:v.state,source:v.source,matched,minimum,unknown,fromRunMs,beforeRunMs,firstSeq:v.firstSeq===null?null:int(v.firstSeq,true),lastSeq:v.lastSeq===null?null:int(v.lastSeq,true),witnesses:immutableResult(v.witnesses)})
+ }
+ async function readPlanned(waitMs=0){
+  if(!planned)stop('NOT_CAPTURED')
+  if(!Number.isSafeInteger(waitMs)||waitMs<0||waitMs>5000)stop('INVALID_INPUT')
+  const until=performance.now()+waitMs
+  let s,observed
+  do{
+   const v=await call(['capture-plan-status',ticket]);s=state(v)
+   if(s.run===null||v.plan===null)return frozen({capture:s,plan:planned,ready:false,witness:null,wait:'not-ready'})
+   if(!declared(v.plan))stop('INVALID_EVIDENCE')
+   observed=await witness()
+   if(observed.state!=='armed'||s.state!=='armed'||performance.now()>=until||waitMs===0)break
+   await new Promise(resolve=>setTimeout(resolve,Math.min(80,Math.max(0,until-performance.now()))))
+  }while(true)
+  return frozen({capture:s,plan:planned,ready:true,witness:observed,wait:waitMs>0&&observed.state==='armed'?'caller-timeout':'observed'})
+ }
  return frozen({
+  get hasPlan(){return planned!==null},
+  beginPlan:text=>guard(async()=>{
+   if(attempted)stop('INVESTIGATION_USED')
+   if(!allowProgram)stop('AD_HOC_NOT_GRANTED')
+   if(typeof text!=='string'||!text.length||Buffer.byteLength(text)>4096||text.includes('\0'))stop('INVALID_INPUT')
+   // Validate and choose only a subset of the host-granted domains first.
+   // A syntactically invalid plan has not armed anything.
+   planned=validatePlan(await call(['glint-investigation-plan',text]))
+   requested=planned.ttlSeconds;network=planned.sources!=='console';consoleEnabled=planned.sources!=='network';enabled=frozen({network,console:consoleEnabled})
+   attempted=true
+   const v=await call(['capture-plan-arm',ticket,targetId,origin,String(maxSeconds),sources,text])
+   const s=state(v);if(s.state!=='armed'||!declared(v.plan))stop('INVALID_EVIDENCE')
+   return frozen({capture:s,plan:planned,ready:true,witness:await witness(),wait:'observed'})
+  }),
+  planStatus:(waitMs=0)=>guard(()=>readPlanned(waitMs)),
+  finishPlan:()=>guard(async()=>{
+   if(!planned||!attempted)stop('NOT_CAPTURED')
+   const s=state(await call(['capture-stop',ticket]));if(s.run===null||s.state==='armed')stop('NOT_CAPTURED')
+   const observed=await readPlanned();if(!observed.ready)stop('NOT_CAPTURED')
+   const analysis=frozenResult(await call(['capture-plan-program',ticket],true),s.run,'investigation-plan')
+   return frozen({status:s.status==='partial'||observed.witness?.status==='partial'||analysis.status==='partial'?'partial':'ok',capture:observed.capture,plan:planned,witness:observed.witness,analysis})
+  }),
   arm:(seconds=maxSeconds)=>guard(async()=>{
    if(attempted)stop('INVESTIGATION_USED')
    if(!Number.isSafeInteger(seconds)||seconds<1||seconds>maxSeconds)stop('INVALID_INPUT')
