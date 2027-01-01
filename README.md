@@ -10,7 +10,7 @@ Record an action on one explicitly chosen Chromium page. Query what happened fro
 
 Using the portable Windows package? Follow the [five-minute quick start](docs/portable-windows.md). No installer, Rust or Node is required to run the binary. Building from source? Use PowerShell 7 and `pwsh -File lab/release-build.ps1`; add `-Offline` if the exact locked registry crates are already cached. The release build checks for private compiler paths and the 10 MB executable limit. [Qualification and reproducible tests](docs/release-validation.md).
 
-For the new unified textual workflow, see [Glint in one page](docs/glint-quickstart.md) or run traceglint help glint. Use check/compile offline; explicit run, watch and project forms reuse the existing bounded typed IR. See [measured page interference](docs/interference.md) before enabling broad capture.
+For the new unified textual workflow, see [Glint in one page](docs/glint-quickstart.md) or run traceglint help glint. Use check/compile offline; explicit run, watch and project forms reuse the existing bounded typed IR. See [measured page interference](docs/interference.md) before enabling broad capture. See the [independent agent holdout](docs/agent-holdout.md) for a scoped real diagnostic trial and its limitations.
 
 ## Run a real investigation locally
 
