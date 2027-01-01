@@ -38,6 +38,14 @@ try{
  const doctor=run(['doctor']);assert.equal(doctor.result.binary.sha256,sha);assert.equal(doctor.result.chrome.systemExecutableFound,true);assert.equal(doctor.result.sessionInspected,false)
  assert.deepEqual(profiles(),baseline,'doctor should not create a profile')
  const offline=run(['trace-window','examples/mini-timeline.json','1','7','1000','1100']);assert.equal(offline.result.observedInstrumentedWallUnionUs,80)
+ // Force failure in only this child's temporary directory (a regular file).
+ // No system Chrome/profile/permissions change. The guard must fail honestly.
+ const blocked=join(dir,'temp-is-a-file.txt');writeFileSync(blocked,'not a directory',{flag:'wx'})
+ const badEnv=Object.fromEntries(Object.entries(childEnv).filter(([k])=>!['temp','tmp'].includes(k.toLowerCase())))
+ const failure=spawnSync(exe,['demo'],{cwd:dir,env:{...badEnv,TEMP:blocked,TMP:blocked},encoding:'utf8',timeout:30000,windowsHide:true})
+ assert.ok(!failure.error);assert.equal(failure.status,2,failure.stdout+failure.stderr)
+ const refused=JSON.parse(failure.stdout);assert.equal(refused.status,'error');assert.equal(refused.error.code,'BROWSER_STARTUP');assert.match(refused.error.next,/Chromium.*temporary/i)
+ assert.equal(await ownExeCount(),0);assert.deepEqual(profiles(),baseline)
  const demo=run(['demo']);const r=demo.result
  assert.equal(r.result.before.observed.httpStatus,409);assert.equal(r.result.before.independentApp.storedRecords,0);assert.equal(r.result.after.observed.httpStatus,204)
  assert.deepEqual(r.result.independentReload,{documentLoads:2,storedRecords:1,visibleState:'Saved'})
@@ -63,7 +71,7 @@ try{
  for(let i=0;(exeCount||chromeCount)&&i<20;i++){await wait(100);exeCount=await ownExeCount();chromeCount=await ownChromeCount(owned)}
  assert.equal(exeCount,0,'owned demo process remains');assert.equal(chromeCount,0,'owned private Chrome process remains')
  assert.deepEqual(profiles(),baseline)
- report={utc:new Date().toISOString(),sha256:sha,bytes:readFileSync(exe).length,doctor:doctor.result,offlineTutorial:{wallUnionUs:offline.result.observedInstrumentedWallUnionUs},demo:r,doctorMs:doctor.elapsedMs,demoMs:demo.elapsedMs,cleanChildPathNoNodeOrRust:true,ignoredSessionCanary:true,forceKilledActualDemo:true,ownedBrowserSurvives:false,ownedProfileSurvives:false,ownedDemoProcesses:exeCount,profileInventoryUnchanged:true,limitations:'Existing Windows VM/laptop system Chrome and CRT, system-only child PATH; not clean OS install or other platforms.'}
+ report={utc:new Date().toISOString(),sha256:sha,bytes:readFileSync(exe).length,doctor:doctor.result,offlineTutorial:{wallUnionUs:offline.result.observedInstrumentedWallUnionUs},demo:r,doctorMs:doctor.elapsedMs,demoMs:demo.elapsedMs,cleanChildPathNoNodeOrRust:true,ignoredSessionCanary:true,startupFailure:{exitCode:failure.status,code:refused.error.code,noOwnedProcess:true,profileInventoryUnchanged:true},forceKilledActualDemo:true,ownedBrowserSurvives:false,ownedProfileSurvives:false,ownedDemoProcesses:exeCount,profileInventoryUnchanged:true,limitations:'Existing Windows VM/laptop system Chrome and CRT, system-only child PATH; not clean OS install or other platforms.'}
 }finally{
  if(child?.exitCode===null&&child.signalCode===null){child.kill('SIGKILL');await once(child,'exit').catch(()=>{})}
  if(existsSync(dir)&&await ownExeCount()===0){const d=realpathSync.native(dir);assert.equal(dirname(d),out);assert.ok(basename(d).startsWith('fresh TraceGlint demo '));rmSync(d,{recursive:true,force:false,maxRetries:3,retryDelay:100})}

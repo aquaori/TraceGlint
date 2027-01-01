@@ -1,6 +1,12 @@
 # Glint: one-page local investigation
 
 A short textual front end for TraceGlint's existing typed plans and frozen programs. It is not JavaScript and has no ambient browser authority. Use a **disposable, local Chromium test instance** driven by your own tests. See traceglint help glint and traceglint capabilities for discoverable fields. The original JSON and legacy pipe-only files remain available.
+For a simple query, the actual source names are network.requests,
+console.events and run.coverage. Run traceglint capabilities for the
+complete field list and types, or traceglint help glint for syntax. For
+an independent reload to check persisted state, stop the action capture
+first; a navigation within the capture may make its document-bound
+observations partial. Do not guess missing evidence.
 
 ## Start and observe one action
 

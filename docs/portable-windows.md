@@ -7,7 +7,7 @@ query what happened, and independently verify the result.
 
 Compare the ZIP's SHA-256 to the checksum supplied with the trusted GitHub
 release: Get-FileHash .\traceglint-windows-x64.zip. Extract it to its own
-folder. This unsigned MSVC executable does not need an installer, Node, Rust
+folder. The v0.1.0-alpha-2 unsigned MSVC executable does not need an installer, Node, Rust
 or a PATH change. A clean Windows installation may need Microsoft's official
 x64 Visual C++ v14 Redistributable; do not download individual DLLs from
 untrusted sites or override signing policy.
@@ -24,7 +24,7 @@ executable is present. It does not launch or inspect your current browser.
 Demo performs a real save attempt on a tiny local test app in a **new temporary
 Chrome profile**, using a separate driver and TraceGlint observer. Then it
 performs a controlled retest, checks the independent application state and
-reloads the page. The isolated profile and fixture are cleaned up.
+reloads the page. The isolated profile and fixture are cleaned up. If demo returns BROWSER_STARTUP, check the local Chromium installation, permission to launch its private profile and writable temporary folder; keep the browser sandbox enabled.
 
 Expected output (excerpt):
 
@@ -77,7 +77,7 @@ try {
 ~~~
 
 The 30-second capture is bounded; if it expires before the action is finished,
-inspect the returned state and use a new explicitly authorized run. Never infer
+inspect the returned state and use a new explicitly authorized run. Seal the action before independently reloading the page. Discover actual source names and fields with traceglint capabilities; network.requests and console.events are the primary sources. For syntax see traceglint help glint. Never infer
 that no captured error means the action succeeded. Check lost/pending rows,
 scope, coverage and independent application behavior.
 

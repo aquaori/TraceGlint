@@ -314,7 +314,7 @@ pub struct Output {
 
 impl Plan {
     pub fn check(&self) -> Result<()> {
-        let mut fields=fields_for(&self.source).ok_or(Error("UNKNOWN_SOURCE","Use capabilities to select a supported source; transport and target sources require opt-in."))?.to_vec();
+        let mut fields=fields_for(&self.source).ok_or(Error("UNKNOWN_SOURCE","Use network.requests, console.events or run.coverage. Run traceglint capabilities for fields and other sources. Transport and target sources require opt-in."))?.to_vec();
         if self.steps.len() > 16 {
             return Err(INPUT);
         }

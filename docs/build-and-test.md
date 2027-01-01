@@ -30,6 +30,30 @@ The complete bundle validation also extracts the prepared archives and
 rebuilds from locked source in a fresh directory; see
 [release validation](release-validation.md).
 
+## Cross-platform CI (native build and offline smoke)
+
+The GitHub Actions workflow builds on actual Windows x64 MSVC, Linux x64
+and macOS ARM64 hosts, requires their expected native targets, and uses
+Rust 1.100.1, the locked Rust dependency graph, formatting, Clippy, unit
+tests and a release build. Its independent offline test runs the real CLI
+doctor and tutorial against known results (80 microseconds observed wall
+union and 45 microseconds RunTask self). It does not launch Chromium,
+exercise browser attachment/recording or qualify a release on another OS.
+Only the Windows x64 Chromium workflows have been qualified end to end
+at the time of this alpha. Consult the actual CI result rather than assume
+that the configured matrix has passed. An independently built Linux x64
+M35 source snapshot also passed locked Rust tests, strict lint, native
+release build, doctor, offline timeline and MCP discovery/refusal checks;
+the live Chromium demo could not start under that cloud sandbox. This is
+limited offline/native protocol evidence, not Linux browser support or a
+qualified Linux release artifact. See release-validation.md.
+
+The workflow uses read-only repository permissions, no persistent checkout
+credential, no artifact publication, and no npm or browser installation.
+Runner labels are from the [GitHub-hosted runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+The same offline gate can be invoked on an already built native
+executable using lab/ci-native.ps1 with its expected platform and version.
+
 Further documentation: [DOM, storage, transport](m2-guide.md),
 [source inspection](m3-guide.md), [Performance and Memory](m4-guide.md),
 [Glint](glint-quickstart.md), [SDK](../sdk/README.md),

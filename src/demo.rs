@@ -471,8 +471,18 @@ pub fn run_demo() -> Result<Value> {
             "The isolated demo needs Chrome/Chromium at the documented system location. Run traceglint doctor.",
         ));
     }
-    let fixture = Fixture::new()?;
-    let guardian = Recorder::browser_only()?;
+    let fixture = Fixture::new().map_err(|_| {
+        Error(
+            "DEMO_STARTUP",
+            "The demo could not start its local loopback fixture. Check local listening permissions and retry; no diagnosis was made.",
+        )
+    })?;
+    let guardian = Recorder::browser_only().map_err(|_| {
+        Error(
+            "BROWSER_STARTUP",
+            "The demo could not start its private Chromium or open its debugging connection. Run traceglint doctor; check Chromium startup permission and a writable temporary directory. Keep the browser sandbox enabled.",
+        )
+    })?;
     let result = exercise(&fixture, &guardian);
     // Close only the guard-owned profile even if the independent or observed
     // state failed. Do not claim a pass if cleanup cannot be confirmed.

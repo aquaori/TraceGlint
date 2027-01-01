@@ -4,13 +4,13 @@
 
 An agent should not have to scroll through DevTools or ingest a huge log dump to figure out why a save failed. TraceGlint observes a specified browser action, lets the agent query the relevant evidence, and makes missing or incomplete evidence visible instead of inventing a conclusion.
 
-[Download for Windows x64](https://github.com/aquaori/TraceGlint/releases) · [Quick start](docs/portable-windows.md) · [Glint](docs/glint-quickstart.md) · [MCP](docs/native-mcp.md)
+[Download v0.1.0-alpha-2 for Windows x64](https://github.com/aquaori/TraceGlint/releases/download/v0.1.0-alpha-2/traceglint-windows-x64.zip) · [Quick start](docs/portable-windows.md) · [Glint](docs/glint-quickstart.md) · [MCP](docs/native-mcp.md)
 
-> Alpha-2 preview: Windows x64 and Chromium are the tested platform. The older v0.1.0-alpha download does not include all the features on this page, including the new demo.
+> v0.1.0-alpha-2 is an unsigned experimental Windows x64/Chromium release. Linux x64 native build and offline analysis have been independently exercised; Linux live browser capture and macOS are not qualified.
 
 ## Try it in two commands
 
-1. Download the alpha-2 Windows ZIP and its checksum from [Releases](https://github.com/aquaori/TraceGlint/releases). Compare the ZIP's SHA-256 against the manifest, then extract it into an ordinary folder.
+1. Download the [Windows ZIP](https://github.com/aquaori/TraceGlint/releases/download/v0.1.0-alpha-2/traceglint-windows-x64.zip) and [SHA256SUMS.json](https://github.com/aquaori/TraceGlint/releases/download/v0.1.0-alpha-2/SHA256SUMS.json). Compare with Get-FileHash .\traceglint-windows-x64.zip, then extract it into an ordinary folder.
 2. Open a PowerShell terminal in that folder:
 
 ~~~powershell
@@ -54,7 +54,9 @@ try {
 }
 ~~~
 
-Wait for the capture to be ready before performing the action. Use a short capture, avoid your signed-in browser, and keep the session credential private. The program leaves your test browser open when detached.
+Wait for the capture to be ready before performing the action. Seal it with stop before an independent reload: a navigation during capture can invalidate the document boundary. Partial/unknown is not zero or success. Use a short capture, avoid your signed-in browser, and keep the session credential private. The program leaves your test browser open when detached.
+
+Discover the actual schema using traceglint capabilities (all source names and typed fields) and traceglint help glint (syntax). The main sources are network.requests, console.events and run.coverage; the names are not bare "network" or "console". Try a small query such as network.requests | where status >= 400 | count. Do not guess a field or treat inaccessible data as empty.
 
 For a more involved investigation, write a few lines of Glint:
 
@@ -98,7 +100,7 @@ The grant defines the exact page, origin, allowed observation domains and time. 
 
 ## Designed to stay lightweight
 
-The current Windows executable is about 3.9 MB. In measured Windows development runs, the native daemon used about 5.9 MB working set / 1.0 MB private memory while idle. After observing 20 HTTP requests and 240 console warnings, native MCP plus its daemon used about 3.1–3.8 MB private memory and 14.4–15.2 MB summed working sets. The corresponding optional Node MCP stack used about 112–113 MB private memory in four matched runs.
+The current Windows executable is about 3.9 MB. In measured Windows development runs, the native daemon used about 5.87 MB working set / 0.96 MB private memory while idle (7.14 / 2.09 MB after the measured workload). After observing 20 HTTP requests and 240 console warnings, native MCP plus its daemon used about 3.10–3.81 MB private memory and 14.46–15.17 MB summed working sets. The corresponding optional Node MCP stack used 111.87–113.49 MB private memory in four matched runs.
 
 These figures exclude Chrome and the external test client; summed working sets can count shared pages more than once. They are workload-specific, not a general speed comparison. Live instrumentation itself can affect page performance during event bursts, so prefer short, selective observations over continuous full-domain monitoring. [MCP measurements](docs/native-mcp.md) · [Page interference measurements](docs/interference.md).
 
@@ -107,7 +109,7 @@ These figures exclude Chrome and the external test client; summed working sets c
 - Use a disposable, locally authorized Chromium instance. A debugging endpoint can provide broad browser access; TraceGlint is not a substitute for isolating your test setup.
 - Missing evidence, dropped events, expired observations and ambiguous targets stay partial or unknown. Transport success is not proof of persistence, rendering or correctness.
 - Actual selected values, control and raw profiling artifacts have separate explicit permissions. The default workflow is metadata-first.
-- Windows x64 Chromium is the exercised platform; Linux/macOS preparation does not imply qualified releases. The native MCP entry currently supports one live metadata investigation; other supported modes have the optional Node adapter.
+- Windows x64 Chromium is the exercised live platform; Linux x64 offline/native protocol checks passed on an independent source build, while Linux live Chromium and macOS remain unqualified. The native MCP entry currently supports one live metadata investigation; other supported modes have the optional Node adapter.
 - The product is experimental, unsigned and not a full DevTools replacement.
 
-[Build and test from source](docs/build-and-test.md) · [Release verification](docs/release-validation.md) · [License](LICENSE)
+[Independent repair pilot](docs/agent-tool-pilot.md) (small exploratory comparison, no superiority claim). [Build and test from source](docs/build-and-test.md) · [Release verification](docs/release-validation.md) · [License](LICENSE)

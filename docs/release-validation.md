@@ -99,3 +99,94 @@ The eight implementation/evidence commits after the previously published M24 mai
 The same native SHA was packaged with 202 reviewed source members, 14 portable members, and all 64 locked dependency notice packages. Actual extraction into a fresh Windows directory containing spaces, with no Rust/Node on the launched native process PATH, passed version/help/plan, offline tutorial and real isolated browser save/HTTP204/detach. The original test page remained alive after detach. A clean independent extracted-source build using the locked dependencies offline reproduced every one of the 3,463,680 EXE bytes, including the linker timestamp; all 26 public Markdown files' local links were checked. The fresh extraction/build was removed. Same-host/toolchain reproducibility is not a cross-machine certification. Final documentation-only archive refresh retains this exact tested native and source code.
 
 The local private npm candidate `0.1.0-dev.b90a850dad169` pins the same binary: native tgz 1,423,328 bytes, thin JS launcher 4,216 bytes, separately installed TypeScript SDK 24,702 bytes. Actual clean offline installation into a path with spaces, Windows bin shim, local npm exec, and real Chromium save+SDK/independent reload checks passed. A missing platform package, a same-length modified executable, and simulated unsupported OS are explicit refusals; no lifecycle downloads/hooks, registry publication, package-name reservation or global install. See [local packaging rehearsal](../packaging/npm/README.md). No untested Linux/macOS binary is claimed by this qualification.
+
+## Independent Linux x64 native check (M35 snapshot)
+
+An independent worker verified the source snapshot based on commit
+c4b835eb5e6f3cd4e86321faef61fafafb6de898, with only the cross-platform CI
+script/guide overlay. Its source ZIP SHA-256 was
+ad9255169369f25eb76c7fd8c56971e65c4a3e383f2fd970304967fc28d6d4f3
+(695,048 bytes; 213 source files; no app data or build artifacts).
+The native x86_64 Linux Rust 1.100.1 locked build passed formatting, strict
+Clippy, 39 library and 1 binary tests, and the release build. The resulting
+development ELF was 3,556,512 bytes, SHA-256
+eb7dca9e0a8974a0fef5bf622cec31c4b5364fcb284cf9144152c216c57a6fac.
+The release build took 38.48 seconds on this one cloud machine.
+
+Real CLI execution in a fresh path with no Rust/Node on the process PATH
+verified the self-reported executable identity, platform, timeline index
+(6 records) and independent wall/self results (80/45 microseconds). Native
+MCP stdio legacy and modern discovery (4 and 6 tools) and a wrong-executable-
+SHA refusal passed. This proves a native Linux build and limited offline/
+protocol functionality, not a qualified live-browser release.
+
+The cloud system Chromium wrapper pointed at a missing internal binary.
+Separate official Chrome for Testing 159.0.8154.112 probes could report
+their version but could not start headless Chromium because the cloud
+blocked an attempted Unix socket. The actual TraceGlint demo returned
+exit 2 (ARTIFACT_IO in this earlier snapshot; approximately 45 ms), with
+the temporary directory left empty and no false success. Do not treat
+these probe observations as separate successful demo tests. The later
+candidate improves the startup diagnostic without disabling Chromium's
+sandbox. Linux live capture/heap/trace and macOS remain unqualified; CI
+runner definitions are not equivalent to completed runs.
+
+## Windows v0.1.0-alpha-2 candidate
+
+The Windows distributable native build reports version 0.1.0-alpha-2,
+is 3,888,128 bytes (3.888128 MB / 3.708008 MiB) and has SHA-256
+777cf6a8f361ec7804e30f2369469164c86e987c71a05679fb329eee4ceb3332.
+It was rebuilt offline using Rust 1.100.1, locked dependencies, MSVC
+deterministic-link options and source path remapping. The executable
+size and exact local-source/user-path screens passed. The checked Rust
+graph adds SHA-256 digest support for the native MCP manifest compared
+with the older released alpha; notices cover all 65 locked Windows
+packages. The native release is unsigned, not an installer.
+
+The same optimized binary passed 39 library plus one binary Rust tests,
+strict Clippy/formatting and locked TypeScript checks. Actual Chromium
+159.0.8154.113 regression included T01–T08, all seven DOM/application/
+transport/target/control/record/layout cards and four source/probe/
+recovery/correlation cards, four Performance/Memory/resource cards,
+existing-Playwright-page trace and heap capture, WebSocket channel
+oracle, native investigation plan and official-client native MCP
+contract/negative tests. Real existing-page heap class counts were
+0, 16, 32, 0 with cancellation during streaming and owned page
+preservation. The standalone native offline oracle again returned
+6 trace records, wall union 80 µs and RunTask self 45 µs.
+
+The actual standalone doctor and demo succeeded from a fresh path with
+spaces without Rust or Node on the launched native process PATH. The
+HTTP 409 then HTTP 204 sequence was checked independently against server
+records and a separate document reload. A purposely unusable temporary
+directory in only the test child process caused exit 2 BROWSER_STARTUP
+with no owned process/profile left. Abrupt termination of a real demo
+also removed its own profile and browser; no personal Chrome was
+involved. The changed query error names common sources; the separate
+rehearsal exercised real capabilities/help, one expected unknown-source
+refusal, and all three oracle repairs. This is not a replacement for the
+nine independent attempts in [the exploratory pilot](agent-tool-pilot.md).
+
+The final same-executable ordinary observer samples measured 5,869,568
+bytes working set and 962,560 private bytes idle, and 7,135,232/
+2,088,960 bytes after workload. Native MCP plus daemon in two sealed
+matched samples used 14.46–15.17 MB summed working set and 3.10–3.81 MB
+private memory. Optional Node MCP plus daemon was 92.75–97.60 MB and
+111.87–113.49 MB respectively. These figures exclude Chrome/test clients;
+summed working sets can double-count shared pages and do not prove no
+page overhead. Historical high-frequency page-interference and large
+100–500 MB import checks are separate; those large datasets were not
+regenerated here. Earlier genuine Aevia integration/reconnection remains
+limited real application evidence, not three-arm blind repair. See
+[structured qualification](qualification-alpha-2.json).
+
+The local bundle process verifies version consistency and source member
+bytes, supplies checksum manifest and third-party notices, and pins
+portable documentation references to the matching release tag when the
+referenced source is not included. Its clean extracted-source rebuild and
+docs-only agent first-use outcomes are recorded with the distributable
+release candidate, rather than asserted from source or historical tests.
+Windows live browser support is qualified; the independent earlier
+Linux tests cover native/offline only. The read-only CI matrix is
+configured for native Windows/Linux/macOS but is not a cross-platform
+browser certification.

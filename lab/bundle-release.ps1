@@ -12,16 +12,16 @@ try{
  $source=Join-Path $base 'source';$binary=Join-Path $base 'portable'
  foreach($d in @($source,$binary)){[void][IO.Directory]::CreateDirectory($d)}
  $utf=[Text.UTF8Encoding]::new($false)
- $docs=@('docs/portable-windows.md','docs/m2-guide.md','docs/m3-guide.md','docs/m4-guide.md','docs/m5-capabilities.md','docs/release-validation.md','docs/qualification.json','docs/native-mcp.md')
+ $docs=@('docs/portable-windows.md','docs/m2-guide.md','docs/m3-guide.md','docs/m4-guide.md','docs/m5-capabilities.md','docs/release-validation.md','docs/qualification.json','docs/native-mcp.md','docs/qualification-alpha-2.json')
  $common=@('LICENSE','examples/errors.glint','examples/triage.glint','examples/mini-timeline.json')+$docs
  # Explicit, reviewed source paths only; update this list when adding a public
  # module, guide, adapter or reproducible lab. Never copy the entire work tree.
  $rust=@('accessibility','artifacts','boundary','capture','casefile','cdp','console_values','control','correlation','debug_values','debugger','generations','glint','glint_script','heap','heap_group','inspect','large_heap','large_input','large_trace','layout','lib','main','mcp','demo','preflight','probe','program','projected_capture','projected_rows','projection','record_guard','records','response_match','runtime','sourcemap','storage','streams','trace','trace_cpu_stream','watches')|%{"src/$_.rs"}
- $lab=@('bench','browser','client','e2e','hit-test','m1-pairs','m1-retention','m1-stability','m2-control','m2-dom','m2-layout','m2-records','m2-storage','m2-streams','m2-suite','m2-targets','m3-correlate','m3-fixture','m3-mapping','m3-oracle','m3-probe','m3-recovery','m3-suite','m4-capture-resource','m4-heap-fixture','m4-heap','m4-suite','m4-trace-fixture','m4-trace','m5-accessibility','m5-browser-compat','m5-compiler','m5-control','m5-errors','m5-import','m5-lifecycle','m5-native','m5-panel-memory','m5-record-cancel','m5-scale','m5-suite','m5-todomvc','m6-actual-values','m6-batch','m6-case','m6-console-values','m6-debug-values','m6-glint','m6-mcp','m6-response','m6-scope','m6-sdk','m6-suite','m7-existing-page','m7-import-edges','m7-scale','m7-todomvc','m8-agent-task','m8-program-watch','m8-suite','m9-ipc','m9-save-comparison','m10-projected-rows','m11-mcp-live','m12-boundary','m13-storage-boundary','m14-debug-ownership','m14-stream-values','m15-joint-capture','m16-cdp-sink','m16-interference','m16-recipe','m17-glint-cli','m18-adhoc','m19-holdout-host','m19-holdout-score','m20-selective','m21-investigation','m22-mcp-investigation','m23-aevia-real','m23-query-metadata','m24-source-completeness','m24-worker-cdp','m25-timeline-workbench','m26-investigation-plan','m27-repair-holdout','m29-ws-channels','m30-native-npm','m31-real-perf','m31-hotspots','m32-owned-heap','m32-heap-string-limit','m33-native-mcp','m34-focus','m35-first-use','todomvc-resources','probe','release-size','resident','portable-smoke')|%{"lab/$_.ts"}
- $scripts=@('archive-cold-fixtures','bundle-release','m4-memory','m6-mcp','m6-native-npm','m6-npm','m23-aevia-prepare','measure-import','prune-generated','release-build')|%{"lab/$_.ps1"}
- $previewDocs=@('agent-holdout','agent-repair-holdout','agent-recipes','build-and-test','glint-quickstart','interference','language/glint-spec','language/examples','large-imports','post-alpha-preview','real-aevia','real-performance','real-memory','source-completeness','structured-observations','task-comparison')|%{"docs/$_.md"}
+ $lab=@('alpha2-first-use-holdout','bench','browser','client','e2e','hit-test','m1-pairs','m1-retention','m1-stability','m2-control','m2-dom','m2-layout','m2-records','m2-storage','m2-streams','m2-suite','m2-targets','m3-correlate','m3-fixture','m3-mapping','m3-oracle','m3-probe','m3-recovery','m3-suite','m4-capture-resource','m4-heap-fixture','m4-heap','m4-suite','m4-trace-fixture','m4-trace','m5-accessibility','m5-browser-compat','m5-compiler','m5-control','m5-errors','m5-import','m5-lifecycle','m5-native','m5-panel-memory','m5-record-cancel','m5-scale','m5-suite','m5-todomvc','m6-actual-values','m6-batch','m6-case','m6-console-values','m6-debug-values','m6-glint','m6-mcp','m6-response','m6-scope','m6-sdk','m6-suite','m7-existing-page','m7-import-edges','m7-scale','m7-todomvc','m8-agent-task','m8-program-watch','m8-suite','m9-ipc','m9-save-comparison','m10-projected-rows','m11-mcp-live','m12-boundary','m13-storage-boundary','m14-debug-ownership','m14-stream-values','m15-joint-capture','m16-cdp-sink','m16-interference','m16-recipe','m17-glint-cli','m18-adhoc','m19-holdout-host','m19-holdout-score','m20-selective','m21-investigation','m22-mcp-investigation','m23-aevia-real','m23-query-metadata','m24-source-completeness','m24-worker-cdp','m25-timeline-workbench','m26-investigation-plan','m27-repair-holdout','m29-ws-channels','m30-native-npm','m31-real-perf','m31-hotspots','m32-owned-heap','m32-heap-string-limit','m33-native-mcp','m34-focus','m35-first-use','m36-agent-pilot','todomvc-resources','probe','release-size','resident','portable-smoke')|%{"lab/$_.ts"}
+ $scripts=@('archive-cold-fixtures','bundle-release','ci-native','m4-memory','m6-mcp','m6-native-npm','m6-npm','m23-aevia-prepare','measure-import','prune-generated','release-build')|%{"lab/$_.ps1"}
+ $previewDocs=@('agent-holdout','agent-repair-holdout','agent-tool-pilot','agent-recipes','build-and-test','glint-quickstart','interference','language/glint-spec','language/examples','large-imports','post-alpha-preview','real-aevia','real-performance','real-memory','source-completeness','structured-observations','task-comparison')|%{"docs/$_.md"}
  $sdk=@('sdk/LICENSE','sdk/README.md','sdk/evidence.d.mts','sdk/evidence.mjs','sdk/package.json','adapters/mcp/LICENSE','adapters/mcp/README.md','adapters/mcp/package.json','adapters/mcp/server.mjs','adapters/playwright/README.md','adapters/playwright/trace.mjs','adapters/playwright/trace.d.mts','packaging/npm/README.md','packaging/npm/cli.mjs','packaging/npm/resolve.d.mts','packaging/npm/resolve.mjs','packaging/npm/native-target.json')
- $public=@('Cargo.toml','Cargo.lock','package.json','package-lock.json','tsconfig.json','README.md','.gitignore','lab/m6-sdk-consumer.mts','examples/failure-program.glint','examples/failure-watch.glint','examples/granted-values.glint','examples/investigation.glint')+$common+$rust+@("src/mcp/mcp_evidence.rs","src/mcp/mcp_protocol.rs")+$lab+$scripts+$previewDocs+$sdk
+ $public=@('.github/workflows/native.yml','Cargo.toml','Cargo.lock','package.json','package-lock.json','tsconfig.json','README.md','.gitignore','lab/m6-sdk-consumer.mts','examples/failure-program.glint','examples/failure-watch.glint','examples/granted-values.glint','examples/investigation.glint')+$common+$rust+@("src/mcp/mcp_evidence.rs","src/mcp/mcp_protocol.rs")+$lab+$scripts+$previewDocs+$sdk
  function Copy-One([string]$from,[string]$to){
    $item=Get-Item -LiteralPath $from
    if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Refusing staged link.'}
@@ -37,6 +37,32 @@ try{
  # including build/proc-macro packages (a conservative superset of linked code).
  $raw=& cargo metadata --locked --offline --format-version 1 --filter-platform x86_64-pc-windows-msvc
  if($LASTEXITCODE){throw 'Locked graph unavailable.'};$meta=$raw|ConvertFrom-Json
+ $version=(@($meta.packages|Where-Object name -eq 'traceglint'))[0].version
+ $runtimeVersion=(& (Join-Path $binary 'traceglint.exe') --version | ConvertFrom-Json).version
+ if($LASTEXITCODE -or !$version -or $runtimeVersion -cne $version){throw 'Executable and source package versions do not match.'}
+ $releaseTag='v'+$version
+ # Portable is intentionally small; preserve links to included documents and
+ # pin any omitted public-source references to the matching release tag.
+ foreach($doc in Get-ChildItem -LiteralPath $binary -Recurse -File -Filter '*.md'){
+  $rel=[IO.Path]::GetRelativePath($binary,$doc.FullName)
+  $sourceRel=if($rel -eq 'README.md'){'docs/portable-windows.md'}else{$rel}
+  $from=Join-Path $source $sourceRel
+  $value=[IO.File]::ReadAllText($doc.FullName)
+  $value=[regex]::Replace($value,'(\[[^\]]*\]\()([^)\s]+)(\))',[Text.RegularExpressions.MatchEvaluator]{
+   param($m)
+   $link=$m.Groups[2].Value
+   if($link.StartsWith('#') -or $link.Contains('://') -or $link.StartsWith('mailto:')){return $m.Value}
+   $parts=$link.Split('#',2)
+   $target=[IO.Path]::GetFullPath((Join-Path (Split-Path $from) $parts[0]))
+   if(!$target.StartsWith($source+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) -or !(Test-Path -LiteralPath $target -PathType Leaf)){throw "Invalid source reference in $rel"}
+   $targetRel=[IO.Path]::GetRelativePath($source,$target)
+   $inPortable=Join-Path $binary $targetRel
+   $dest=if(Test-Path -LiteralPath $inPortable -PathType Leaf){[IO.Path]::GetRelativePath($doc.DirectoryName,$inPortable).Replace('\','/')}else{'https://github.com/aquaori/TraceGlint/blob/'+$releaseTag+'/'+$targetRel.Replace('\','/')}
+   if($parts.Count -eq 2){$dest+='#'+$parts[1]}
+   $m.Groups[1].Value+$dest+$m.Groups[3].Value
+  })
+  [IO.File]::WriteAllText($doc.FullName,$value,$utf)
+ }
  $out=[Text.StringBuilder]::new()
  [void]$out.AppendLine('Third-party notices: locked Windows x64 Cargo graph, including build-only inputs. TraceGlint is MIT; dependencies retain their own terms. Chrome, test-only Preact, Node/Playwright, TypeScript and Chrome Trace Engine are external installations, not bundled here.')
  $count=0
@@ -80,7 +106,7 @@ try{
    [ordered]@{file=$name;sha256=(Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant();bytes=(Get-Item -LiteralPath $zip).Length;verifiedMembers=$names.Count}
  }
  $srcZip=Zip-Checked $source 'traceglint-source.zip';$binZip=Zip-Checked $binary 'traceglint-windows-x64.zip';$exe=Get-Item -LiteralPath (Join-Path $binary 'traceglint.exe')
- $manifest=[ordered]@{schema='traceglint.local-release.v1';version='0.1.0';platform='Windows x64 MSVC';unsigned=$true;archives=@($srcZip,$binZip);exe=[ordered]@{sha256=(Get-FileHash -LiteralPath $exe.FullName).Hash.ToLowerInvariant();bytes=$exe.Length};noticePackages=$count;sourcePolicy='explicit reviewed allowlist; optional local-app harness source only, no app code/artifacts, private harness, raw captures, private design/handoff, local output or .git directory'}
+ $manifest=[ordered]@{schema='traceglint.local-release.v1';version=$version;releaseTag=$releaseTag;platform='Windows x64 MSVC';unsigned=$true;archives=@($srcZip,$binZip);exe=[ordered]@{sha256=(Get-FileHash -LiteralPath $exe.FullName).Hash.ToLowerInvariant();bytes=$exe.Length};noticePackages=$count;sourcePolicy='explicit reviewed allowlist; optional local-app harness source only, no app code/artifacts, private harness, raw captures, private design/handoff, local output or .git directory'}
  [IO.File]::WriteAllText((Join-Path $base 'SHA256SUMS.json'),($manifest|ConvertTo-Json -Depth 6),$utf)
  $base;$manifest|ConvertTo-Json -Depth 6
 } finally {Pop-Location}

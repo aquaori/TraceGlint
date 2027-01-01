@@ -1,0 +1,77 @@
+{
+  "schema": "traceglint.windows-alpha2.qualification.v1",
+  "version": "0.1.0-alpha-2",
+  "releaseTag": "v0.1.0-alpha-2",
+  "binary": {
+    "sha256": "777cf6a8f361ec7804e30f2369469164c86e987c71a05679fb329eee4ceb3332",
+    "bytes": 3888128,
+    "MB": 3.888128,
+    "MiB": 3.7080078125,
+    "unsigned": true
+  },
+  "system": {
+    "os": "Windows x64 MSVC",
+    "rust": "1.100.1",
+    "chrome": "159.0.8154.113"
+  },
+  "sameBinaryChecks": {
+    "rustLibraryTests": 39,
+    "rustBinaryTests": 1,
+    "formatting": "pass",
+    "lockedStrictClippy": "pass",
+    "typecheck": "pass",
+    "m1E2e": "T01–T08 pass",
+    "m2": "7/7 cards",
+    "m3": "4/4 cards",
+    "m4": "4/4 real trace, heap, capture/resource and memory cards",
+    "existingPlaywrightTrace": true,
+    "existingPlaywrightHeap": {
+      "classCounts": [0, 16, 32, 0],
+      "retainedBytes": [0, 41608, 83168, 0],
+      "cancelledInStream": true
+    },
+    "webSocketChannelOracle": "idle success, refusal/unknown status and nonempty success remain distinct",
+    "nativeMcp": "official client, both protocol modes, matched Node/native evidence and refusal tests",
+    "nativeInvestigationPlan": "pass",
+    "traceFocus": "pass including ambiguity and unavailable profile negatives",
+    "nativeOfflineTimeline": {
+      "records": 6,
+      "wallUnionUs": 80,
+      "runTaskSelfUs": 45
+    },
+    "freshDemo": {
+      "httpBefore": 409,
+      "httpAfter": 204,
+      "independentStoredBefore": 0,
+      "independentStoredAfterReload": 1,
+      "actualAbruptExitCleanup": true,
+      "startupFailure": {"exitCode": 2, "error": "BROWSER_STARTUP", "noOwnedProcessOrProfile": true}
+    },
+    "updatedDiscoveryRehearsal": "real capabilities/help and unknown source refusal plus 3/3 separate self-test; not a rerun of the independent agent pilot"
+  },
+  "sameBinaryResources": {
+    "nativeDaemonIdle": {"workingSetBytes": 5869568, "privateBytes": 962560},
+    "nativeDaemonLoaded": {"workingSetBytes": 7135232, "privateBytes": 2088960},
+    "nativeMcpPlusDaemonSealedMB": {"workingSet": [14.46, 15.17], "private": [3.10, 3.81]},
+    "nodeMcpPlusDaemonSealedMB": {"workingSet": [92.75, 97.60], "private": [111.87, 113.49]},
+    "scope": "two observer samples and four matched adapter windows; excludes Chrome and test client; summed working set can double count shared pages"
+  },
+  "earlierIndependentEvidence": {
+    "m36AgentPilot": {
+      "candidateSha256": "a54048cd934b9bc3c7a7a6433a4a7805a8f29e6b66c3eeba86e20abc5f0f2fd0",
+      "repairedTasksPerArm": [3, 3, 3],
+      "observationCalls": [17, 24, 70],
+      "observationReplyBytes": [90503, 17625, 39285],
+      "scope": "CDP, official DevTools MCP, native TraceGlint CLI; one agent and three shared tasks per arm; unequal schema discovery in pilot broker; no model token, superiority, or broad rate claim"
+    },
+    "linuxX64": {
+      "sourceBaseline": "c4b835eb5e6f3cd4e86321faef61fafafb6de898",
+      "binaryBytes": 3556512,
+      "binarySha256": "eb7dca9e0a8974a0fef5bf622cec31c4b5364fcb284cf9144152c216c57a6fac",
+      "scope": "earlier M35 native locked build, offline CLI and MCP discovery/refusal; live browser launch not qualified in cloud sandbox"
+    },
+    "realAevia": "earlier isolated Go/SQLite/two-client WebSocket failure/recovery, not blind repair in the three-arm pilot",
+    "largeImports": "earlier 100–500 MB bounded synthetic/real capture evidence retained; full large datasets not regenerated for this heat-conscious release gate"
+  },
+  "platformQualification": "Windows x64 Chromium live; independent Linux x64 earlier native/offline build only; macOS and Linux live browser unqualified"
+}

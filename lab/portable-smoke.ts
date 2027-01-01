@@ -28,6 +28,7 @@ try{
   assert.equal(demo.result.after.observed.httpStatus,204);assert.deepEqual(demo.result.independentReload,{documentLoads:2,storedRecords:1,visibleState:'Saved'});assert.deepEqual(demo.cleanup,{fixtureStopped:true,privateBrowserClosed:true,temporaryProfileRemoved:true})
   firstUse={doctor:true,demo:demo.result,cleanup:demo.cleanup}
  }
+ if(manifest.releaseTag){assert.equal(manifest.releaseTag,'v'+version);assert.ok(firstUse,'New release must actually exercise doctor/demo')}
  const offline=await run(['trace-window','examples/mini-timeline.json','1','7','1000','1100']);assert.equal(offline.observedInstrumentedWallUnionUs,80);assert.equal(offline.instrumentedCost.find((x:any)=>x.type==='RunTask').instrumentedSelfUs,45)
  let transactions=0;const lab=await fixture((q,r)=>{if(q.url==='/done'){transactions++;r.writeHead(204).end();return}r.writeHead(200,{'Content-Type':'text/html'}).end('<link rel="icon" href="data:,"><button>save</button><script>document.querySelector("button").onclick=async()=>{await fetch("/done");document.querySelector("button").textContent="saved"}</script>')})
  try{const opened=await run(['attach','--port',String(lab.port)]);try{const t=(await target(lab.page)).targetId;assert.ok((await run(['pages'],opened.session)).pages.some((x:any)=>x.targetId===t));await run(['bind',t],opened.session)
@@ -39,10 +40,26 @@ try{
  // Build without the original target/, node_modules/ or development handoff.
  shell('cargo test --locked --offline -j 2; if($LASTEXITCODE){exit $LASTEXITCODE}; pwsh -NoProfile -NonInteractive -File ./lab/release-build.ps1 -Offline; exit $LASTEXITCODE',source)
  const second=readFileSync(join(source,'target/release/traceglint.exe'));const rebuilt=sha(second);assert.equal(rebuilt,manifest.exe.sha256,'Exact same-host locked rebuild must match candidate bytes.');const pe=(b:Buffer)=>b.readUInt32LE(0x3c),stamp=pe(original)+8;let outsideStamp=0,insideStamp=0;if(original.length===second.length)for(let i=0;i<original.length;i++){if(original[i]!==second[i]){if(i>=stamp&&i<stamp+4)insideStamp++;else outsideStamp++}}
- // Check Markdown file links before generated Cargo target output enters audit.
- const paths:string[]=[];const list=(p:string)=>{for(const e of readdirSync(p,{withFileTypes:true})){if(e.name==='target')continue;const f=join(p,e.name);if(e.isDirectory())list(f);else if(e.name.endsWith('.md'))paths.push(f)}};list(source)
- for(const path of paths){const txt=readFileSync(path,'utf8');for(const m of txt.matchAll(/\[[^\]]*\]\(([^)\s]+)\)/g)){const u=m[1];if(u.startsWith('#')||u.includes('://')||u.startsWith('mailto:'))continue;const f=resolve(dirname(path),u.split('#')[0]);assert.ok(f.startsWith(source+sep)&&existsSync(f),'Broken public link in '+basename(path)+': '+u)}}
- report={utc:new Date().toISOString(),sha256:manifest.exe.sha256,bytes:original.length,sourceArchive:manifest.archives[0],portableArchive:manifest.archives[1],registryOrPathChanged:false,cleanEnvNoRustOrNode:true,versionHelpPlan:true,firstUse,offlineTutorial:{unionUs:80,parentSelfUs:45},realBrowser:{independentServerCount:1,visibleSaved:true,networkStatus:204,daemonExited:true,originalTestPageAlive:true},hashMismatchDetectedOnModifiedCopy:true,sourceBuild:{locked:true,offline:true,rustTestsPassed:true,rebuiltBytes:second.length,rebuiltSha256:rebuilt,byteIdentical:rebuilt===manifest.exe.sha256,sameLength:second.length===original.length,differentBytesOutsideLinkTimestamp:outsideStamp,differentBytesInsideLinkTimestamp:insideStamp},checkedMarkdownFiles:paths.length,thirdPartyNoticePackages:manifest.noticePackages}
+ // Check Markdown links in the actual extracted source AND portable archives.
+ // Portable links to omitted public source files must pin the matching tag.
+ const linkChecks=(root:string,portableOnly=false)=>{
+  const paths:string[]=[];const list=(p:string)=>{for(const e of readdirSync(p,{withFileTypes:true})){if(e.name==='target')continue;const f=join(p,e.name);if(e.isDirectory())list(f);else if(e.name.endsWith('.md'))paths.push(f)}};list(root)
+  for(const path of paths){const txt=readFileSync(path,'utf8');for(const m of txt.matchAll(/\[[^\]]*\]\(([^)\s]+)\)/g)){
+    const u=m[1];if(u.startsWith('#')||u.startsWith('mailto:'))continue
+    if(u.includes('://')){
+     if(portableOnly&&u.startsWith('https://github.com/aquaori/TraceGlint/blob/')&&manifest.releaseTag){
+      const prefix='https://github.com/aquaori/TraceGlint/blob/'+manifest.releaseTag+'/'
+      assert.ok(u.startsWith(prefix),'Unpinned portable source link')
+      const f=resolve(source,u.slice(prefix.length).split('#')[0]);assert.ok(f.startsWith(source+sep)&&existsSync(f),'Portable source link unavailable in archive')
+     }
+     continue
+    }
+    const f=resolve(dirname(path),u.split('#')[0]);assert.ok(f.startsWith(root+sep)&&existsSync(f),'Broken public link in '+basename(path)+': '+u)
+  }}
+  return paths.length
+ }
+ const sourceMarkdown=linkChecks(source),portableMarkdown=manifest.releaseTag?linkChecks(portable,true):null
+ report={utc:new Date().toISOString(),sha256:manifest.exe.sha256,bytes:original.length,sourceArchive:manifest.archives[0],portableArchive:manifest.archives[1],registryOrPathChanged:false,cleanEnvNoRustOrNode:true,versionHelpPlan:true,firstUse,offlineTutorial:{unionUs:80,parentSelfUs:45},realBrowser:{independentServerCount:1,visibleSaved:true,networkStatus:204,daemonExited:true,originalTestPageAlive:true},hashMismatchDetectedOnModifiedCopy:true,sourceBuild:{locked:true,offline:true,rustTestsPassed:true,rebuiltBytes:second.length,rebuiltSha256:rebuilt,byteIdentical:rebuilt===manifest.exe.sha256,sameLength:second.length===original.length,differentBytesOutsideLinkTimestamp:outsideStamp,differentBytesInsideLinkTimestamp:insideStamp},checkedMarkdownFiles:sourceMarkdown,checkedPortableMarkdownFiles:portableMarkdown,thirdPartyNoticePackages:manifest.noticePackages}
 }finally{const actual=realpathSync(tmp);assert.equal(dirname(actual),join(sourceRoot,'output'));assert.ok(basename(actual).startsWith('fresh portable '));rmSync(actual,{recursive:true,force:false,maxRetries:4,retryDelay:200})}
 assert.equal(existsSync(tmp),false);report.temporaryInstallRemoved=true;report.elapsedSeconds=(Date.now()-started)/1000
 const f='output/portable-smoke-'+Date.now()+'.json';writeFileSync(f,JSON.stringify(report,null,2)+'\n',{flag:'wx'});console.log(f,JSON.stringify(report))
