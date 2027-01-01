@@ -365,6 +365,16 @@ impl Run {
         if self.end.is_none() || self.state != "done" || !self.cleanup {
             return "incomplete";
         }
+        // Additional WS lifecycle events are a separate bounded observation.
+        // Do not retroactively change the portable message/HTTP summary contract.
+        if source == "transport.channels"
+            && self
+                .topic
+                .as_ref()
+                .is_none_or(|t| t.channel_gaps > 0 || t.channel_drops > 0)
+        {
+            return "incomplete";
+        }
         if !self.partial() {
             return "whole-run";
         }
@@ -399,7 +409,7 @@ impl Run {
             {
                 "isolated-pending-http"
             }
-            "transport.messages"
+            "transport.channels" | "transport.messages"
                 if self
                     .topic
                     .as_ref()
@@ -417,7 +427,7 @@ impl Run {
             "ttlMs":self.ttl.as_millis(),"pending":self.pending.len(),"unresolvedPreflights":self.early.len(),"dropped":self.dropped+self.topic.as_ref().map_or(0,|t|t.drops),
             "generations":self.generations.as_ref().map(|g|json!({"rows":g.rows.len(),"gaps":g.lost,"excluded":g.excluded,"earlierHistory":"unknown","targetScope":"bound page and explicitly selected same-origin lifecycle scope; optional related worker depth documented separately","nestedWorkerCoverage":if g.nested{"same-origin dedicated workers through depth 2; pre-subscription history unknown"}else{"not guaranteed"},"depth2Subscriptions":g.subscriptions,"foreignFrameContents":"excluded"})),"gaps":self.gaps+if self.end.is_some(){self.early.len() as u64}else{0}+self.generations.as_ref().map_or(0,|g|g.lost)+self.topic.as_ref().map_or(0,|t|t.gaps+u64::from(t.fenced)),"excluded":self.excluded,
             "chargedBytes":self.charged,"byteLimit":self.byte_limit,"byteDrops":self.byte_drops,
-            "sourceEnabled":{"network":self.sources.network(),"console":self.sources.console()},"defaultContextStable":self.sources.console().then_some(self.context_stable),"sourceDrops":{"console":self.sources.console().then_some(self.console_drops),"network":self.sources.network().then_some(self.network_drops),"transport":self.topic.as_ref().map_or(0,|t|t.drops)},"transport":self.topic.as_ref().map(|t|json!({"rows":t.rows.len(),"fenced":t.fenced,"gaps":t.gaps,"admittedChannels":t.admitted_channels(),"urlScopeExcludedChannels":t.url_scope_excluded,"queryMetadataAllowed":t.query_metadata,"numericProjection":t.field.is_some(),"valueProjection":t.projection.is_some(),"projectionMatches":t.projection_seen,"projectionDrops":t.projection_drops,"projectionIncomplete":t.projection_incomplete})),"requests":self.sources.network().then_some(self.requests.len()),"console":self.sources.console().then_some(self.logs.len()),
+            "sourceEnabled":{"network":self.sources.network(),"console":self.sources.console()},"defaultContextStable":self.sources.console().then_some(self.context_stable),"sourceDrops":{"console":self.sources.console().then_some(self.console_drops),"network":self.sources.network().then_some(self.network_drops),"transport":self.topic.as_ref().map_or(0,|t|t.drops)},"transport":self.topic.as_ref().map(|t|json!({"rows":t.rows.len(),"fenced":t.fenced,"gaps":t.gaps,"admittedChannels":t.admitted_channels(),"webSocketChannels":t.channel_rows.len(),"channelDrops":t.channel_drops,"channelGaps":t.channel_gaps,"urlScopeExcludedChannels":t.url_scope_excluded,"queryMetadataAllowed":t.query_metadata,"numericProjection":t.field.is_some(),"valueProjection":t.projection.is_some(),"projectionMatches":t.projection_seen,"projectionDrops":t.projection_drops,"projectionIncomplete":t.projection_incomplete})),"requests":self.sources.network().then_some(self.requests.len()),"console":self.sources.console().then_some(self.logs.len()),
             "codePath":self.code_path,"valueGrantCount":self.projection_count(),"responseMatchRequested":self.response_match.is_some(),"responseValueRequested":self.value_projection.is_some(),"consoleValueRequested":self.console_projection.is_some(),"consoleValueMatches":self.console_projection_seen,
             "scope":match self.sources{Sources::Both=>"main frame HTTP, default world console metadata",Sources::Network=>"main frame HTTP only; console not collected",Sources::Console=>"default world console metadata only; network not collected"},"origin":self.origin,"additionalOrigin":self.extra},
         "cleanup":if self.end.is_some(){Some(self.cleanup)}else{None}})

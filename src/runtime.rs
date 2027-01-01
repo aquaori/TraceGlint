@@ -1275,6 +1275,10 @@ impl Runtime {
             &r.generations.as_ref().ok_or(MISSING)?.rows
         } else if plan.source == "transport.messages" {
             &r.topic.as_ref().ok_or(MISSING)?.rows
+        } else if plan.source == "transport.channels" {
+            let t = r.topic.as_ref().ok_or(MISSING)?;
+            source_complete = t.channel_gaps == 0 && t.channel_drops == 0;
+            &t.channel_rows
         } else {
             if !r.sources.console() {
                 return Err(MISSING);
@@ -1644,7 +1648,8 @@ impl Runtime {
                 report["metadataSourceBasis"] = json!({
                     "network.requests":if run.sources.network(){run.evidence_basis("network.requests")}else{"not-captured"},
                     "console.events":if run.sources.console(){run.evidence_basis("console.events")}else{"not-captured"},
-                    "transport.messages":if run.topic.is_some(){run.evidence_basis("transport.messages")}else{"not-captured"}
+                    "transport.messages":if run.topic.is_some(){run.evidence_basis("transport.messages")}else{"not-captured"},
+                    "transport.channels":if run.topic.is_some(){run.evidence_basis("transport.channels")}else{"not-captured"}
                 });
                 if run.partial() {
                     report["status"] = json!("partial");

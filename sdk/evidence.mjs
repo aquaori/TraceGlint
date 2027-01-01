@@ -105,7 +105,7 @@ function frozenResult(v,id,name){
  if(runStatus!==null&&!['ok','partial'].includes(runStatus)||runStatus==='partial'&&v.status!=='partial')stop('INVALID_EVIDENCE')
  let metadataSourceBasis=null
  if(v.metadataSourceBasis!==undefined){
-  const keys=['network.requests','console.events','transport.messages'];if(!obj(v.metadataSourceBasis)||Object.keys(v.metadataSourceBasis).length!==3||runStatus===null||!keys.every(k=>bases.includes(v.metadataSourceBasis[k])))stop('INVALID_EVIDENCE')
+  const keys=['network.requests','console.events','transport.messages'];if(!obj(v.metadataSourceBasis))stop('INVALID_EVIDENCE');if(Object.hasOwn(v.metadataSourceBasis,'transport.channels'))keys.push('transport.channels');if(Object.keys(v.metadataSourceBasis).length!==keys.length||runStatus===null||!keys.every(k=>bases.includes(v.metadataSourceBasis[k])))stop('INVALID_EVIDENCE')
   if(keys.some(k=>runStatus==='partial'&&v.metadataSourceBasis[k]==='whole-run'||runStatus==='ok'&&v.metadataSourceBasis[k]==='isolated-pending-http'||k==='network.requests'&&v.metadataSourceBasis[k]==='isolated-pending-http'))stop('INCONSISTENT_EVIDENCE')
   metadataSourceBasis=frozen(Object.fromEntries(keys.map(k=>[k,v.metadataSourceBasis[k]])))
  }
@@ -113,7 +113,7 @@ function frozenResult(v,id,name){
 }
 function glintSchema(x,id,allowValues){
  if(x.schema!=='traceglint.glint-catalog.v1'||x.allowProjectedValues!==allowValues||x.viewImports!==false||!obj(x.sources)||typeof x.example!=='string'||Buffer.byteLength(x.example)>1024||typeof x.syntax!=='string'||Buffer.byteLength(x.syntax)>1024)stop('INVALID_EVIDENCE')
- const allowed=['network.requests','console.events','targets.events','transport.messages','run.coverage',...(allowValues?['diagnostics.projected']:[])]
+ const allowed=['network.requests','console.events','targets.events','transport.messages','run.coverage',...(allowValues?['diagnostics.projected']:[])];if(Object.hasOwn(x.sources,'transport.channels'))allowed.push('transport.channels')
  if(Object.keys(x.sources).length!==allowed.length||!allowed.every(s=>Object.hasOwn(x.sources,s)))stop('INVALID_EVIDENCE')
  const sources={};for(const s of allowed){const f=x.sources[s];if(!obj(f)||Object.keys(f).length>64)stop('INVALID_EVIDENCE');for(const [k,v]of Object.entries(f)){if(!recipeName(k)||!['number','boolean','string'].includes(v)||!allowValues&&s==='network.requests'&&k==='code')stop('INVALID_EVIDENCE')}sources[s]=frozen({...f})}
  if(x.limits?.lets!==4||x.limits?.assertions!==4||x.limits?.rowsPerBinding!==32||x.limits?.columns!==8||x.limits?.textBytes!==4096)stop('INVALID_EVIDENCE')

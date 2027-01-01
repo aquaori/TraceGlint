@@ -61,6 +61,24 @@ pub const FIELDS: &[&str] = &[
     "operations",
     "decode",
 ];
+// A frozen, per-attempt WS row. Times are observer-relative event receipt
+// times; null means no observation, not a completed/open or failed socket.
+pub const CHANNEL_FIELDS: &[&str] = &[
+    "channel",
+    "epoch",
+    "atMs",
+    "handshakeAtMs",
+    "handshakeStatus",
+    "closedAtMs",
+    "errorAtMs",
+    "errorCount",
+    "retainedMessages",
+];
+#[derive(Debug, Clone, Copy)]
+struct Binding {
+    ws: bool,
+    selected: Option<(u64, Option<usize>)>,
+}
 #[derive(Debug, PartialEq, Eq)]
 enum ChannelAdmission {
     Admitted,
@@ -80,7 +98,10 @@ pub struct Topic {
     pub query_metadata: bool,
     pub url_scope_excluded: u64,
     pub rows: Vec<Value>,
-    channels: HashMap<String, Option<(u64, bool)>>,
+    channels: HashMap<String, Binding>,
+    pub channel_rows: Vec<Value>,
+    pub channel_drops: u64,
+    pub channel_gaps: u64,
     serial: u64,
     pub gaps: u64,
     pub drops: u64,
@@ -130,6 +151,9 @@ impl Topic {
             url_scope_excluded: 0,
             rows: vec![],
             channels: HashMap::new(),
+            channel_rows: vec![],
+            channel_drops: 0,
+            channel_gaps: 0,
             serial: 0,
             gaps: 0,
             drops: 0,
@@ -203,6 +227,8 @@ impl Topic {
                 "Network.webSocketFrameSent"
                     | "Network.webSocketFrameReceived"
                     | "Network.webSocketClosed"
+                    | "Network.webSocketHandshakeResponseReceived"
+                    | "Network.webSocketFrameError"
                     | "Network.eventSourceMessageReceived"
                     | "Network.loadingFinished"
                     | "Network.loadingFailed"
@@ -219,7 +245,12 @@ impl Topic {
         };
         if ws || sse {
             let raw = if ws { &v["url"] } else { &v["request"]["url"] };
-            self.channels.remove(id);
+            if let Some(old) = self.channels.remove(id)
+                && old.ws
+                && old.selected.is_some()
+            {
+                self.channel_gaps += 1;
+            }
             let Some(url) = raw.as_str() else {
                 self.gaps += 1;
                 return 0;
@@ -232,31 +263,94 @@ impl Topic {
                 self.drops += 1;
                 return 0;
             }
-            let channel = if admission == ChannelAdmission::Admitted {
+            // Keep the existing message admission even when the additional
+            // frozen lifecycle table is full. Report that source's own loss.
+            let mut charged = 256;
+            let selected = if admission == ChannelAdmission::Admitted {
                 self.serial += 1;
-                Some((self.serial, ws))
+                let index = if ws {
+                    // Fixed conservative charge covers the retained JSON row and
+                    // updates (all fields bounded integers or null).
+                    if self.channel_rows.len() < 128 && headroom >= charged + 1024 {
+                        let i = self.channel_rows.len();
+                        self.channel_rows.push(json!({"channel":self.serial,"epoch":epoch,"atMs":ms,
+                            "handshakeAtMs":null,"handshakeStatus":null,"closedAtMs":null,"errorAtMs":null,"errorCount":0,"retainedMessages":0}));
+                        charged += 1024;
+                        Some(i)
+                    } else {
+                        self.channel_drops += 1;
+                        None
+                    }
+                } else {
+                    None
+                };
+                Some((self.serial, index))
             } else {
                 None
             }; // A witnessed excluded channel is not an unwitnessed selected channel.
-            self.channels.insert(id.into(), channel);
-            return 256;
+            self.channels.insert(id.into(), Binding { ws, selected });
+            return charged;
+        }
+        if matches!(event, "Network.loadingFinished" | "Network.loadingFailed") {
+            // HTTP loading events are not WebSocket closure evidence.
+            if self.channels.get(id).is_some_and(|b| !b.ws) {
+                self.channels.remove(id);
+            }
+            return 0;
         }
         if matches!(
             event,
-            "Network.webSocketClosed" | "Network.loadingFinished" | "Network.loadingFailed"
+            "Network.webSocketClosed"
+                | "Network.webSocketHandshakeResponseReceived"
+                | "Network.webSocketFrameError"
         ) {
-            self.channels.remove(id);
+            let closed = event == "Network.webSocketClosed";
+            let known = if closed {
+                self.channels.remove(id)
+            } else {
+                self.channels.get(id).copied()
+            };
+            let Some(binding) = known.filter(|b| b.ws) else {
+                self.channel_gaps += 1;
+                return 0;
+            };
+            if let Some((_, Some(i))) = binding.selected {
+                let row = &mut self.channel_rows[i];
+                if closed {
+                    row["closedAtMs"] = json!(ms);
+                } else if event == "Network.webSocketFrameError" {
+                    // The occurrence is evidence; errorMessage can contain
+                    // private URLs/values and cannot supply a typed status.
+                    if row["errorAtMs"].is_null() {
+                        row["errorAtMs"] = json!(ms);
+                    }
+                    row["errorCount"] = json!(row["errorCount"].as_u64().unwrap_or(0) + 1);
+                } else if let Some(status) = v["response"]["status"]
+                    .as_u64()
+                    .filter(|s| (100..=599).contains(s))
+                {
+                    if row["handshakeStatus"].is_null() {
+                        row["handshakeStatus"] = json!(status);
+                        row["handshakeAtMs"] = json!(ms);
+                    } else {
+                        self.channel_gaps += 1;
+                    }
+                } else {
+                    self.channel_gaps += 1;
+                }
+            }
             return 0;
         }
-        let Some(known) = self.channels.get(id) else {
+        let Some(known) = self.channels.get(id).copied() else {
             // Without a creation event we cannot know whether this is the selected
             // endpoint. Don't turn unwitnessed traffic into a complete negative.
             self.gaps += 1;
             return 0;
         };
-        let Some((channel, is_ws)) = *known else {
+        let Some((channel, index)) = known.selected else {
             return 0;
         };
+        let is_ws = known.ws;
         let (data, format, bytes, direction) = if is_ws
             && matches!(
                 event,
@@ -337,6 +431,10 @@ impl Topic {
             return 0;
         }
         self.rows.push(row);
+        if let Some(i) = index {
+            let r = &mut self.channel_rows[i];
+            r["retainedMessages"] = json!(r["retainedMessages"].as_u64().unwrap_or(0) + 1);
+        }
         charged
     }
 }
@@ -424,6 +522,83 @@ mod tests {
             assert_eq!(encoded_len(s), Some(n))
         }
         assert!(encoded_len("=h==").is_none());
+    }
+    #[test]
+    fn channel_evidence_is_bounded_and_never_infers_handshake() {
+        let mut t = Topic::new("/events", None).unwrap();
+        t.query_metadata = true;
+        let origin = "http://127.0.0.1:1";
+        let mut add =
+            |event: &str, v: Value, ms| t.observe(event, &v, "main", origin, (1, ms), 1 << 20);
+        for id in ["idle", "rejected", "unknown"] {
+            add(
+                "Network.webSocketCreated",
+                json!({"requestId":id,"url":"ws://127.0.0.1:1/events?secret=CANARY"}),
+                1,
+            );
+        }
+        add(
+            "Network.webSocketHandshakeResponseReceived",
+            json!({"requestId":"idle","response":{"status":101,"headers":{"Cookie":"CANARY"}}}),
+            2,
+        );
+        add(
+            "Network.webSocketHandshakeResponseReceived",
+            json!({"requestId":"rejected","response":{"status":503}}),
+            3,
+        );
+        add("Network.loadingFailed", json!({"requestId":"rejected"}), 4);
+        add(
+            "Network.webSocketClosed",
+            json!({"requestId":"rejected"}),
+            5,
+        );
+        add(
+            "Network.webSocketFrameReceived",
+            json!({"requestId":"unknown","response":{"opcode":1,"payloadData":"CANARY"}}),
+            6,
+        );
+        assert_eq!(t.channel_rows[0]["handshakeStatus"], 101);
+        assert_eq!(t.channel_rows[0]["retainedMessages"], 0);
+        assert!(t.channel_rows[0]["closedAtMs"].is_null());
+        assert_eq!(t.channel_rows[1]["handshakeStatus"], 503);
+        assert_eq!(t.channel_rows[1]["closedAtMs"], 5);
+        assert!(t.channel_rows[2]["handshakeStatus"].is_null());
+        assert_eq!(t.channel_rows[2]["retainedMessages"], 1);
+        assert_eq!(t.channel_gaps, 0);
+        assert!(!json!(t.channel_rows).to_string().contains("CANARY"));
+        for i in 0..130 {
+            let id = format!("seq-{i}");
+            t.observe(
+                "Network.webSocketCreated",
+                &json!({"requestId":id,"url":"ws://127.0.0.1:1/events"}),
+                "main",
+                origin,
+                (1, 10),
+                1 << 20,
+            );
+            t.observe(
+                "Network.webSocketClosed",
+                &json!({"requestId":id}),
+                "main",
+                origin,
+                (1, 11),
+                1 << 20,
+            );
+        }
+        assert_eq!(t.channel_rows.len(), 128);
+        assert_eq!(t.channel_drops, 5);
+        assert_eq!(t.admitted_channels(), 133);
+        assert_eq!(t.drops, 0);
+        t.observe(
+            "Network.webSocketClosed",
+            &json!({"requestId":"before-arm"}),
+            "main",
+            origin,
+            (1, 12),
+            1 << 20,
+        );
+        assert_eq!(t.channel_gaps, 1);
     }
     #[test]
     fn projected_payload_does_not_turn_missing_data_into_null() {

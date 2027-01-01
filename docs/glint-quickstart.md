@@ -51,6 +51,13 @@ Save failure.glint:
 
 No execute or browser access is needed for check or compile. Compile displays the actual typed IR. The run command is read-only (sealed program or legacy query); it cannot initiate a watch or new capture. The watcher and projection forms use distinct commands.
 
+For a selected WebSocket path, query frozen channel attempts (not a live watch):
+```glint
+let attempts = transport.channels | select channel,handshakeStatus,errorCount,closedAtMs,retainedMessages | take 8
+return rows(attempts,8,channel,handshakeStatus,errorCount,closedAtMs,retainedMessages)
+```
+The operator must first use `start N --stream /path` (explicit `--allow-query-metadata` for query-bearing URLs). Each row is one witnessed WS creation; only the numeric response in a WebSocket handshake CDP event is a status. Missing status/close/error time is null, even when an independent server saw an HTTP rejection. An error count records actual WS-specific error events, not their text or cause. Retained messages count retained frame records, not all traffic. These rows are mutable until seal, intentionally not watch sources. See [actual reconnect evidence](real-aevia.md#websocket-attempt-observation).
+
 Use first fields as select fields | take 1. With multiple rows explicitly select scalar columns then take N (<=32); binding.field is row zero, binding[2].field is row two. Return objects/arrays of references, or rows(binding, 4, status,method) for a bounded list. Declare assertions before or after the one return. Where operands may be literals or earlier refs; no forward refs or implicit coercion. Four lets and assertions, 8 KiB output, no loops. Unknown inputs stay unknown. Check failures include line/column; runtime type/scope validation is still authoritative. Exit 0 success, 1 known failed assertion, 5 partial/unknown; other errors have explicit codes. Check verdict/status in JSON as well as exit code. A sealed run may remain globally partial while separately witnessed Console/transport metadata has a known assertion. Inspect each assertion, its binding state and metadataSourceBasis; never infer a complete HTTP result from a partial run. See [source completeness](source-completeness.md).
 
 ## Explicit authorization for selected values

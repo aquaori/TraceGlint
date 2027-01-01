@@ -73,9 +73,9 @@ type Env = BTreeMap<String, Bound>;
 pub fn coverage(r: &crate::capture::Run) -> Vec<Value> {
     let run = r.summary();
     let c = &run["coverage"];
-    ["network.requests","console.events","transport.messages","targets.events",crate::projected_rows::SOURCE].into_iter().map(|source|{
-let (enabled,obs,drop,gaps)=match source{"network.requests"=>(c["sourceEnabled"]["network"]!=false,&c["requests"],&c["sourceDrops"]["network"],&Value::Null),"console.events"=>(c["sourceEnabled"]["console"]!=false,&c["console"],&c["sourceDrops"]["console"],&Value::Null),"transport.messages"=>(c["transport"].is_object(),&c["transport"]["rows"],&c["sourceDrops"]["transport"],&c["transport"]["gaps"]),crate::projected_rows::SOURCE=>(c["responseValueRequested"]==true||c["consoleValueRequested"]==true||c["transport"]["valueProjection"]==true,&Value::Null,&Value::Null,&Value::Null),_=>(c["generations"].is_object(),&c["generations"]["rows"],&Value::Null,&c["generations"]["gaps"])};
-json!({"sourceName":source,"enabled":enabled,"observedRows":if enabled{obs}else{&Value::Null},"sourceDrops":if enabled{drop}else{&Value::Null},"sourceGaps":if enabled{gaps}else{&Value::Null},"sourceExclusions":if source=="transport.messages"&&enabled {&c["transport"]["urlScopeExcludedChannels"]}else{&Value::Null},"sourceComplete":if matches!(source,"network.requests"|"console.events"|"transport.messages"){Some(enabled&&r.evidence_basis(source)!="incomplete")}else{None},"completenessBasis":if !enabled{Some("not-captured")}else if matches!(source,"network.requests"|"console.events"|"transport.messages"){Some(r.evidence_basis(source))}else{None},"runGaps":c["gaps"],"epoch":run["epoch"],"runState":run["state"]})}).collect()
+    ["network.requests","console.events","transport.messages","transport.channels","targets.events",crate::projected_rows::SOURCE].into_iter().map(|source|{
+let (enabled,obs,drop,gaps)=match source{"network.requests"=>(c["sourceEnabled"]["network"]!=false,&c["requests"],&c["sourceDrops"]["network"],&Value::Null),"console.events"=>(c["sourceEnabled"]["console"]!=false,&c["console"],&c["sourceDrops"]["console"],&Value::Null),"transport.messages"=>(c["transport"].is_object(),&c["transport"]["rows"],&c["sourceDrops"]["transport"],&c["transport"]["gaps"]),"transport.channels"=>(c["transport"].is_object(),&c["transport"]["webSocketChannels"],&c["transport"]["channelDrops"],&c["transport"]["channelGaps"]),crate::projected_rows::SOURCE=>(c["responseValueRequested"]==true||c["consoleValueRequested"]==true||c["transport"]["valueProjection"]==true,&Value::Null,&Value::Null,&Value::Null),_=>(c["generations"].is_object(),&c["generations"]["rows"],&Value::Null,&c["generations"]["gaps"])};
+json!({"sourceName":source,"enabled":enabled,"observedRows":if enabled{obs}else{&Value::Null},"sourceDrops":if enabled{drop}else{&Value::Null},"sourceGaps":if enabled{gaps}else{&Value::Null},"sourceExclusions":if matches!(source,"transport.messages"|"transport.channels")&&enabled {&c["transport"]["urlScopeExcludedChannels"]}else{&Value::Null},"sourceComplete":if matches!(source,"network.requests"|"console.events"|"transport.messages"|"transport.channels"){Some(enabled&&r.evidence_basis(source)!="incomplete")}else{None},"completenessBasis":if !enabled{Some("not-captured")}else if matches!(source,"network.requests"|"console.events"|"transport.messages"|"transport.channels"){Some(r.evidence_basis(source))}else{None},"runGaps":c["gaps"],"epoch":run["epoch"],"runState":run["state"]})}).collect()
 }
 pub type Columns = BTreeMap<String, &'static str>;
 pub struct Imported {
@@ -305,7 +305,10 @@ pub fn execute(
                 Ok((rows, known)) => (rows, known, false),
                 Err(e)
                     if e.0 == crate::MISSING.0
-                        && matches!(source.as_str(), "network.requests" | "console.events") =>
+                        && matches!(
+                            source.as_str(),
+                            "network.requests" | "console.events" | "transport.channels"
+                        ) =>
                 {
                     (vec![], false, true)
                 }

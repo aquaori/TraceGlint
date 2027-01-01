@@ -354,6 +354,29 @@ try{
     return {runStatus:count.runStatus,sourceStatus:count.sourceStatus,sourceComplete:count.sourceComplete,completenessBasis:count.completenessBasis,perChannel}
    }
    faultEvidence.scopedTransportProof={a:await scoped(a,ar,actualA),b:await scoped(b,br,actualB)}
+   if(process.env.TRACEGLINT_AEVIA_CHANNELS==='1'){
+    const rejected=faultEvidence.blocked.peerBRejectedRetries as number
+    assert.ok(rejected>=1,'fixture requires an actual rejected reconnect')
+    const lifecycle=async(api:ReturnType<typeof attach>,id:string,rows:any[],statuses:number[])=>{
+     const q=await api.asyncCmd(['query',id,'transport.channels'],[0,5])
+     assert.equal(q.sourceComplete,true);assert.equal(q.rows.length,statuses.length)
+     for(const [i,r] of q.rows.entries()){
+      assert.equal(r.channel,i+1)
+      assert.equal(r.retainedMessages,rows.filter(x=>x.channel===r.channel).length)
+      if(r.handshakeStatus!==null)assert.equal(r.handshakeStatus,statuses[i])
+      if(r.handshakeAtMs!==null)assert.ok(r.handshakeAtMs>=r.atMs)
+      if(r.closedAtMs!==null)assert.ok(r.closedAtMs>=r.atMs)
+     }
+     assert.equal(q.rows[0].handshakeStatus,101)
+     assert.equal(q.rows.at(-1).handshakeStatus,101)
+     return {rows:q.rows,sourceComplete:q.sourceComplete,runStatus:q.runStatus,completenessBasis:q.completenessBasis,independentUpgradeStatuses:statuses}
+    }
+    const lcA=await lifecycle(a,ar,actualA,[101]),lcB=await lifecycle(b,br,actualB,[101,...Array(rejected).fill(503),101])
+    assert.notEqual(lcB.rows[0].closedAtMs,null);assert.equal(lcA.rows[0].closedAtMs,null);assert.equal(lcB.rows.at(-1).closedAtMs,null)
+    assert.ok(lcB.rows.slice(1,-1).every((r:any)=>r.errorCount>0&&r.errorAtMs!==null))
+    assert.equal(lcA.rows[0].errorCount,0);assert.equal(lcB.rows.at(-1).errorCount,0)
+    faultEvidence.channelLifecycle={a:lcA,b:lcB,failedAttemptErrorObserved:lcB.rows.slice(1,-1).every((r:any)=>r.errorCount>0),failedHTTPStatusObservedByCDP:lcB.rows.slice(1,-1).every((r:any)=>r.handshakeStatus===503)}
+   }
   }
  }else{
   assert.equal(aRows,0);assert.equal(bRows,0);assert.ok(aseal.coverage.transport.urlScopeExcludedChannels>0&&bseal.coverage.transport.urlScopeExcludedChannels>0);assert.equal(aseal.status,'partial');assert.equal(bseal.status,'partial')

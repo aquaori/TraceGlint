@@ -65,20 +65,26 @@ const CONSOLE: &[&str] = &[
 ];
 
 pub fn capabilities() -> Value {
-    json!({"status":"ok","sources":{"network.requests":NETWORK,"console.events":CONSOLE,"transport.messages":crate::streams::FIELDS,"targets.events":crate::generations::FIELDS,"run.coverage":COVERAGE,"diagnostics.projected":crate::projected_rows::FIELDS},
-    "fieldTypes":field_catalog(), "importableSnapshots":{"elements.boundary":{"via":"program let view reference; not directly queried","fields":crate::boundary::columns(),"maxRetained":8,"maxGapMs":5000,"maxSnapshotMs":2000},"storage.boundary":{"via":"program let storage/record view reference; exact initial/final doc at matching side; same-origin reload permitted; integers require allowProjectedValues","fields":crate::storage::boundary_columns(),"maxRetained":8,"maxGapMs":5000,"maxSnapshotMs":2000}}, "inspection":{"accessibility":"role, selected states, accessible-name presence and current box for one node; optional one open shadow host; no text or values","hit-test":"center point on the bound main document, same-origin candidate CSS only","element-snapshot":"read-only center-point before/after snapshot; import ref via frozen program; same single-document run within 5s, no active capture","storage-snapshot":"named local/session/visible-cookie/indexed-db/cache/service-worker entry; no raw values","storage-diff":"same key, projection, origin and target; eight fixed snapshots"},
-    "controls":{"sandbox-open":"new, expiring, empty Chromium context; never take over bound pages","sandbox":"offline, throttle latencyMs kbps, cache-off, viewport, clear, close or numeric probe-style only on own lease"},
-    "debugger":{"source-map":"pinned ordinary v3 map on owned lease, exact position only","debug-arm":"owned one-shot typed local; debug-status and debug-cancel","correlate":"opt-in page ledger; delivery, application and visible paint are distinct"},
-    "watches":{"watch-open":"active run only; four simultaneous, 100..15000 ms, bounded metadata predicates and explicit witness fields","await":"wait on a watch, not a browser action; cancel, timeout and seal are distinct"},"programs":{"glint":"help glint; check/compile FILE; run RUN FILE; watch ACTIVE_RUN FILE; project OWN_LEASE FILE; investigate PLAN","program":"sealed run, up to four ordered let bindings, typed scalar references/structured return; bounded JSON or program-file; no writes","run.coverage":"enabled/observed/dropped and metadata source completeness; disabled sources are unknown, not empty","diagnostics.projected":"sealed opt-in projected scalar leaves only; sourceName and eventSeq identify the original event; program additionally requires allowProjectedValues:true; actual leaf values require explicit select","project-capture":"owned lease, one atomic arm of two or three existing HTTP/Console/stream projection grants; missing selected evidence stays partial"},"offlineArtifacts":{"trace-cpu":"bounded two-pass CPU samples of one file-local profile; 512 MiB max","trace-slice":"streaming selected-thread instrumented union, 512 MiB max","trace-workbench":"one-read indexed timeline; foreground JSONL, up to 64 windows","heap-census":"large offline shallow object counts","heap-class-cut":"budgeted whole-class removal strong-graph size and shortest path","trace-record":"new local raw file in separately launched browser","trace-index":"Chrome Trace Event object with traceEvents","trace-window":"one OS process/thread and bounded microsecond window, nested/CPU/frame data when present","heap-record":"new local raw V8 snapshot only in fresh owned context","heap-inspect":"named constructor counts and rooted strong projected retained graph","heap-compare":"ordered snapshot series; never infers a leak solely from growth"},
-    "additional":{"record-snapshot":"one named numeric IDB record or small cached JSON projection","transport.messages":"--stream route: optional --json-id, or explicit --allow-query-metadata (path only); owned lease stream-project for bounded JSON","targets.events":"--targets defaults to main/frame/direct workers; --nested opts into second-level same-origin dedicated worker lifetimes, no payloads; foreign frames and pre-arm past are excluded"},
-    "aggregates":{"group":"terminal categorical counts: network statusClass/method/outcome or console level; bounded other/unknown, excludes raw request values","summarize":"terminal network durationMs/bytes: observed, missing, min, max, mean; null for no observations","window":"half-open interval [fromMs,toMs) using run-relative atMs, 0..300000"},"operators":["where","window","sort","select","take","count","group","summarize","expect"],"comparisons":["==","!=",">",">=","<","<="],
-    "scope":"Bind exact loopback page; main frame. Start before actions. start 60 --sources network|console; unselected counts unknown. capture-arm grants exact target/origin and 1..60s metadata, one ticket; capture-status/stop/cancel recover it.",
+    json!({"status":"ok","sources":{"network.requests":NETWORK,"console.events":CONSOLE,"transport.messages":crate::streams::FIELDS,"transport.channels":crate::streams::CHANNEL_FIELDS,"targets.events":crate::generations::FIELDS,"run.coverage":COVERAGE,"diagnostics.projected":crate::projected_rows::FIELDS},
+    "fieldTypes":field_catalog(), "importableSnapshots":{"elements.boundary":{"via":"program view ref" ,"fields":crate::boundary::columns(),"maxRetained":8,"maxGapMs":5000,"maxSnapshotMs":2000},"storage.boundary":{"via":"program storage/record view ref; exact doc/side; same-origin reload; integers require allowProjectedValues","fields":crate::storage::boundary_columns(),"maxRetained":8,"maxGapMs":5000,"maxSnapshotMs":2000}}, "inspection":{"accessibility":"one node role/state/name presence/box; optional open shadow; no text/values","hit-test":"main-document center point; same-origin CSS","element-snapshot":"before/after center point; frozen view, single document within 5s, sealed only","storage-snapshot":"named local/session/cookie/IDB/cache/SW entry; no raw values","storage-diff":"same key, projection, origin and target; eight fixed snapshots"},
+    "controls":{"sandbox-open":"new expiring Chromium context; no borrowed pages","sandbox":"offline, throttle latencyMs kbps, cache-off, viewport, clear, close or numeric probe-style only on own lease"},
+    "debugger":{"source-map":"pinned ordinary v3 map on owned lease, exact position only","debug-arm":"owned one-shot local; status/cancel","correlate":"opt-in page ledger; delivery, application and visible paint are distinct"},
+    "watches":{"watch-open":"active run; four watches, 100..15000ms, metadata predicates/witness fields","await":"wait on a watch, not a browser action; cancel, timeout and seal are distinct"},"programs":{"glint":"help glint; check/compile FILE; run RUN FILE; watch ACTIVE_RUN FILE; project OWN_LEASE FILE; investigate PLAN","program":"sealed run, four typed lets/structured return; bounded JSON or program-file; no writes","run.coverage":"enabled/observed/dropped and metadata source completeness; disabled sources are unknown, not empty","diagnostics.projected":"sealed opt-in scalar leaves; sourceName/eventSeq identify event; programs require allowProjectedValues:true; values require explicit select","project-capture":"own lease, atomic 2–3 HTTP/Console/stream grants; missing stays partial"},"offlineArtifacts":{"trace-cpu":"bounded two-pass CPU samples of one file-local profile; 512 MiB max","trace-slice":"streaming selected-thread instrumented union, 512 MiB max","trace-workbench":"one-read indexed timeline; foreground JSONL, up to 64 windows","heap-census":"large offline shallow object counts","heap-class-cut":"budgeted whole-class removal strong-graph size and shortest path","trace-record":"new local raw file in separately launched browser","trace-index":"Chrome Trace Event object with traceEvents","trace-window":"one OS thread/window in µs; nested/CPU/frame data when present","heap-record":"new local raw V8 snapshot only in fresh owned context","heap-inspect":"named constructor counts and rooted strong projected retained graph","heap-compare":"ordered snapshot series; never infers a leak solely from growth"},
+    "additional":{"record-snapshot":"one named numeric IDB record or small cached JSON projection","transport":"--stream PATH; optional --json-id or --allow-query-metadata (path only). Frozen WS channels: null handshake/close/error time unobserved; errorCount is event count, retainedMessages counts rows. Own lease stream-project for bounded JSON.","targets.events":"--targets main/frame/direct workers; --nested depth2 same-origin dedicated workers; no payloads, foreign frames or pre-arm history"},
+    "aggregates":{"group":"network statusClass/method/outcome or console level; bounded other/unknown","summarize":"network durationMs/bytes: observed/missing/min/max/mean; null if none","window":"run-relative [fromMs,toMs), 0..300000"},"operators":["where","window","sort","select","take","count","group","summarize","expect"],"comparisons":["==","!=",">",">=","<","<="],
+    "scope":"Bind exact loopback page/main frame; arm before action. start 60 --sources network|console; unselected unknown. capture-arm grants target/origin/1..60s, one ticket; capture-status/stop/cancel recover.",
     "omitted":["headers","bodies","URL queries","console arguments","object handles"],
     "optIn":"start 60 --read-code /path reads one small JSON response at stop. Only integer code retained.",
     "limits":{"rowsPerSource":4096,"pageRows":20,"bytes":8192,"runs":4,"views":8,"maxRunChargedBytes":crate::capture::MAX_RUN_BYTES,"maxViewPoolChargedBytes":crate::capture::MAX_VIEW_BYTES},
     "example":"network.requests | where status >= 400 | sort durationMs desc | take 5"})
 }
 
+#[cfg(test)]
+#[test]
+fn capability_catalog_fits_wire_limit() {
+    let bytes = capabilities().to_string().len();
+    assert!(bytes < 8192, "capabilities {bytes} bytes");
+}
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
@@ -189,7 +195,10 @@ pub(crate) fn field_kind(key: &str) -> &'static str {
         "seq" | "epoch" | "atMs" | "hop" | "status" | "wireStatus" | "durationMs" | "bytes"
         | "timestamp" | "code" | "instance" | "generation" | "channel" | "repeatGroup"
         | "depth" | "parentInstance" | "observedRows" | "sourceDrops" | "sourceGaps"
-        | "sourceExclusions" | "runGaps" | "eventSeq" | "numberValue" => "number",
+        | "sourceExclusions" | "runGaps" | "eventSeq" | "numberValue" | "handshakeAtMs"
+        | "handshakeStatus" | "closedAtMs" | "errorAtMs" | "errorCount" | "retainedMessages" => {
+            "number"
+        }
         "stackIncomplete" | "responseMatches" | "enabled" | "booleanValue" | "sourceComplete"
         | "projectionComplete" => "boolean",
         "id" | "origin" | "path" | "method" | "outcome" | "failureKind" | "cacheSource"
@@ -206,17 +215,19 @@ fn fields_for(source: &str) -> Option<&'static [&'static str]> {
         "console.events" => Some(CONSOLE),
         "run.coverage" => Some(COVERAGE),
         "transport.messages" => Some(crate::streams::FIELDS),
+        "transport.channels" => Some(crate::streams::CHANNEL_FIELDS),
         crate::projected_rows::SOURCE => Some(crate::projected_rows::FIELDS),
         "targets.events" => Some(crate::generations::FIELDS),
         _ => None,
     }
 }
-const SOURCES: [&str; 6] = [
+const SOURCES: [&str; 7] = [
     crate::projected_rows::SOURCE,
     "run.coverage",
     "network.requests",
     "console.events",
     "transport.messages",
+    "transport.channels",
     "targets.events",
 ];
 pub(crate) fn field_catalog() -> Value {
