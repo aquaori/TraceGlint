@@ -1451,6 +1451,9 @@ impl Runtime {
                     crate::accessibility::inspect(b, s, o, selector, Some(host))
                 })
             }
+            ["visibility", selector] => {
+                self.inspect_bound(|b, s, o| crate::inspect::visibility(b, s, o, selector))
+            }
             ["hit-test", selector] => {
                 self.inspect_bound(|b, s, o| crate::inspect::hit_test(b, s, o, selector, None))
             }

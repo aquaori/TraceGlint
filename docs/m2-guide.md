@@ -54,3 +54,77 @@ Run `npm run test:m2` for all local validation cards. Passes apply to these decl
 `start 45 --targets` remains direct lifecycle observation. Opt into `start 45 --targets --nested` to observe the first **two** levels of same-origin dedicated workers of that bound page. Query `targets.events | select kind,instance,parentInstance,depth,event`. It does not pause a worker, read its payload, or claim worker creation time from a pre-existing attachment. Unknown pre-subscription history, third-level workers, foreign-origin content and arbitrary target graphs are not covered. The cumulative recursive-subscription ceiling is 32, with explicit coverage gaps on loss.
 
 In a fresh, exclusively owned lease only, `sandbox <lease> cache-off` disables cache use and `sandbox <lease> throttle 240 1024` models 240ms latency and 1024 **kilobits per second** each way. `clear` restores known fresh defaults. Do not use a protocol acknowledgement as a performance measurement; verify the action by timing/counters on the test app.
+
+## Passive diagnosis of a hidden control (development source)
+
+After attaching and binding the exact isolated local test page, ask:
+
+```text
+visibility .toggle-all-label
+hit-test .toggle-all-label
+```
+
+The first command can be useful even when a hidden element has no box and
+center hit testing is not possible. It reads bounded computed `display`,
+`visibility`, `opacity` and `content-visibility` on the selected main-document
+node and up to 11 DOM ancestors. It identifies a witnessed `display:none` on
+self or a verified ancestor, eligible zero opacity on a box-generating
+style, and the **selected element's** computed hidden/collapsed visibility.
+That distinction matters: a child can explicitly override an ancestor's
+`visibility:hidden`. Zero opacity on a `display:contents` ancestor is not
+reported as a blocker. Content visibility is shown as observation only, not
+diagnosed. No supported blocker observed is not proof of visibility, paint,
+actionability or correct rendering. Use the real application and hit-test
+for those conclusions. Clipping, occlusion, masks, transforms, composed
+shadow ancestry, and foreign child documents are outside this classifier.
+
+The output is point-in-time metadata only: standard tags, enumerated/numeric
+computed values, relation and depth, at most eight distinct candidate-rule
+projections from four relevant chain nodes. Inline style candidates and
+matched same-origin external stylesheet paths with one-based declaration
+lines may be identified; unlocated or sensitive paths are withheld.
+Matched declarations are not definite cascade winners, and zero candidates
+is not evidence that no CSS rule exists. No HTML, CSS selector text, names,
+attribute values or arbitrary rules are exported. The inspector does not
+scroll, click, evaluate caller scripts, modify CSS, start capture or take
+ownership. It verifies selected node/backend identity, the observed chain
+and computed values twice within a bounded inspection; a detected document
+change, mutation, differing sample or active capture is refused, and
+missing/deep ancestry or missing properties produces partial. This is not
+an atomic browser snapshot; it cannot prove every interleaved mutation was
+detected. The existing exact bind and detach contracts
+apply, with no additional perpetual observer.
+
+Actual untouched pinned TodoMVC JavaScript-ES5 distribution
+(ff43b02e59dfa604386bb382034b2cd07c2bcd8a), with ordinary independent UI
+actions and model checks: empty list, toggle-all label itself computes flex
+and visible, but ancestor `main` at depth two has display none and label
+has no rects. An inline candidate is identified. Adding one actual item
+removes that observed ancestor blocker. Without completed items, the clear
+button itself computes display none; completing the item makes it visible.
+While editing the row, the actual `.view` element computes display none,
+with a matched `/index.css` line 178 candidate verified against the pinned
+source. Clicking clear-completed then returns to the original empty state,
+with the hidden ancestor observed again. The independent store/UI counts
+are 0/0, 1/0, 1/1, 0/0 (all/completed), and sibling unaffected. Additional
+separate synthetic controls cover opacity, visibility inheritance and
+override, display:contents, offscreen/no scrolling, privacy, depth cap,
+closed shadow/subframe, active capture, and mutation followed by stable
+lookup. Not a claim of universal visibility or complete DevTools CSS.
+Reproduce with `node lab/m46-visibility.ts` on the configured pinned local
+TodoMVC checkout; no upstream app changes or third-party fixture source
+redistribution.
+
+Final integrated Windows native release build SHA-256
+`16c3e296f8b9ba043678e07193a884f464953b9c001d277edf17c2e0bc524f83`
+(4,141,056 bytes) passed these actual UI/scoped tests, strict Clippy, 43+1
+Rust tests, TypeScript, existing hit-test and accessibility, before/after
+DOM/network boundary with real clicks and independent server state, metadata
+presets/discovery (8,170-byte full catalog within its wire cap), and heap
+structural negatives. The asynchronous mutation test does not fake a
+rejection: an initial background timing attempt on the final binary
+returned a legitimate stable sample; the improved foreground test observed
+16 timer ticks over the first complete command with an accepted sample and
+15 over the second with actual `STALE_REF`, followed by a valid stable
+lookup after stopping the timer. Those tick counts include CLI overhead;
+not every tick is known to fall within the native two-sample window.
