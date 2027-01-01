@@ -9,8 +9,8 @@ import {isAbsolute} from 'node:path'
 import {createConnection} from 'node:net'
 const fileExec=promisify(execFile),counts=['requests','console','httpErrors','finished','redirects','cancelled','failed'],cov=['dropped','gaps','pending','excluded'],scope2=['targets','nestedTargets','stream','scalarStreamProjection','correlationLedger']
 const frozen=Object.freeze,states=new Set(['done','cancelled','expired','target_closed','scope_changed','disconnected'])
-export class EvidenceError extends Error{constructor(code){super('TraceGlint evidence: '+code);this.name='EvidenceError';this.code=code}}
-const stop=c=>{throw new EvidenceError(c)}
+export class EvidenceError extends Error{constructor(code,location){super('TraceGlint evidence: '+code);this.name='EvidenceError';this.code=code;if(location)this.location=frozen(location)}}
+const stop=(c,location)=>{throw new EvidenceError(c,location)}
 const obj=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)
 const int=(v,positive=false)=>{if(!Number.isSafeInteger(v)||v<(positive?1:0))stop('INVALID_EVIDENCE');return v}
 const flag=v=>{if(typeof v!=='boolean')stop('INVALID_EVIDENCE');return v}
@@ -72,9 +72,22 @@ function aggregateResult(q,x,s){
  if(observed===0?!(r.min===null&&r.max===null&&r.mean===null):![r.min,r.mean,r.max].every(n=>Number.isFinite(n)&&n>=0)||r.min>r.mean||r.mean>r.max)stop('INVALID_EVIDENCE')
  return frozen({...base,kind:'statistics',field:r.field,observed,missing,min:r.min,max:r.max,mean:r.mean})
 }
-const errors=new Set(['CONTROL_BUSY','NOT_CAPTURED','STALE_REF','EVICTED','INCOMPARABLE_SCOPE','DISCONNECTED','IPC_ERROR','TIMEOUT','CAPTURE_GAP','PERMISSION_DENIED','INPUT_ERROR','TYPE_ERROR','EVIDENCE_GAP','OUTPUT_LIMIT','INVALID_INPUT','SEAL_FIRST','PROGRAM_REF','PROGRAM_BUDGET','SCOPE_MISMATCH','VALUES_NOT_GRANTED','PROJECTION_LIMIT'])
+const errors=new Set(['CONTROL_BUSY','NOT_CAPTURED','STALE_REF','EVICTED','INCOMPARABLE_SCOPE','DISCONNECTED','IPC_ERROR','TIMEOUT','CAPTURE_GAP','PERMISSION_DENIED','INPUT_ERROR','TYPE_ERROR','EVIDENCE_GAP','OUTPUT_LIMIT','INVALID_INPUT','SEAL_FIRST','PROGRAM_REF','PROGRAM_BUDGET','SCOPE_MISMATCH','VALUES_NOT_GRANTED','PROJECTION_LIMIT','GLINT_FORM','GLINT_SYNTAX','GLINT_LIMIT','VIEW_NOT_GRANTED','UNKNOWN_SOURCE'])
 function immutableResult(v,level=0){if(level>9)stop('INVALID_EVIDENCE');if(v===null||typeof v==='boolean')return v;if(typeof v==='number'&&Number.isFinite(v)&&(!Number.isInteger(v)||Number.isSafeInteger(v)))return v;if(typeof v==='string'&&Buffer.byteLength(v)<=2048)return v;if(Array.isArray(v)&&v.length<=64)return frozen(v.map(x=>immutableResult(x,level+1)));if(obj(v)){const keys=Object.keys(v);if(keys.length<=32&&keys.every(k=>/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(k)&&!['constructor','prototype'].includes(k)))return frozen(Object.fromEntries(keys.map(k=>[k,immutableResult(v[k],level+1)])))}stop('INVALID_EVIDENCE')}
 const recipeName=s=>typeof s==='string'&&/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(s)&&!['constructor','prototype'].includes(s)
+function frozenResult(v,id,name){
+ if(v.schema!=='traceglint.frozen-program.v1'||v.run!==id||!Array.isArray(v.assertions)||v.assertions.length>4||![null,'pass','fail','unknown'].includes(v.verdict)||!Object.hasOwn(v,'result')||!Number.isSafeInteger(v.unavailableReturnedFields)||v.unavailableReturnedFields<0)stop('INVALID_EVIDENCE');
+ if(v.assertions.some(c=>!obj(c)||!recipeName(c.name)||!['pass','fail','unknown'].includes(c.verdict)))stop('INVALID_EVIDENCE');
+ return frozen({run:id,program:name,status:v.status,verdict:v.verdict,assertions:immutableResult(v.assertions),result:immutableResult(v.result),unavailableReturnedFields:v.unavailableReturnedFields})
+}
+function glintSchema(x,id,allowValues){
+ if(x.schema!=='traceglint.glint-catalog.v1'||x.allowProjectedValues!==allowValues||x.viewImports!==false||!obj(x.sources)||typeof x.example!=='string'||Buffer.byteLength(x.example)>1024||typeof x.syntax!=='string'||Buffer.byteLength(x.syntax)>1024)stop('INVALID_EVIDENCE')
+ const allowed=['network.requests','console.events','targets.events','transport.messages','run.coverage',...(allowValues?['diagnostics.projected']:[])]
+ if(Object.keys(x.sources).length!==allowed.length||!allowed.every(s=>Object.hasOwn(x.sources,s)))stop('INVALID_EVIDENCE')
+ const sources={};for(const s of allowed){const f=x.sources[s];if(!obj(f)||Object.keys(f).length>64)stop('INVALID_EVIDENCE');for(const [k,v]of Object.entries(f)){if(!recipeName(k)||!['number','boolean','string'].includes(v)||!allowValues&&s==='network.requests'&&k==='code')stop('INVALID_EVIDENCE')}sources[s]=frozen({...f})}
+ if(x.limits?.lets!==4||x.limits?.assertions!==4||x.limits?.rowsPerBinding!==32||x.limits?.columns!==8||x.limits?.textBytes!==4096)stop('INVALID_EVIDENCE')
+ return frozen({run:id,schema:x.schema,status:'ok',allowProjectedValues:allowValues,viewImports:false,sources:frozen(sources),limits:frozen({lets:4,assertions:4,rowsPerBinding:32,columns:8,textBytes:4096}),example:x.example,syntax:x.syntax})
+}
 // A one-request authenticated loopback socket reuses the existing Rust daemon.
 // No additional listening process, child, arbitrary endpoint or browser domain.
 function localRequest(session,args){
@@ -99,6 +112,8 @@ export async function openEvidenceReader(options){
  if(options.allowProjectedValues!==undefined&&typeof options.allowProjectedValues!=='boolean')stop('INVALID_CONFIG');const allowValues=options.allowProjectedValues===true
  const transport=options.transport??'ipc';if(!['ipc','cli'].includes(transport))stop('INVALID_CONFIG')
  const programs=new Map();if(options.programs!==undefined){if(!obj(options.programs)||Object.keys(options.programs).length>8)stop('INVALID_CONFIG');for(const [name,recipe] of Object.entries(options.programs)){if(!recipeName(name)||!obj(recipe)||!Array.isArray(recipe.let)||!Object.hasOwn(recipe,'return'))stop('INVALID_CONFIG');if(recipe.allowProjectedValues!==undefined&&typeof recipe.allowProjectedValues!=='boolean')stop('INVALID_CONFIG');if(recipe.allowProjectedValues===true&&!allowValues)stop('VALUES_NOT_GRANTED');const text=JSON.stringify(recipe);if(Buffer.byteLength(text)>8192)stop('INVALID_CONFIG');programs.set(name,text)}}
+ const adHoc=options.adHocRuns===undefined?[]:options.adHocRuns;if(!Array.isArray(adHoc)||adHoc.length>4||new Set(adHoc).size!==adHoc.length||!adHoc.every(v=>options.runs.includes(v)))stop('INVALID_CONFIG')
+ const dynamic=new Set(adHoc)
  const granted=new Set(options.runs),input=options.executable;if(typeof input!=='string'||!isAbsolute(input)||input.startsWith('\\\\')||input.startsWith('//')||typeof options.sha256!=='string'||!/^[a-f0-9]{64}$/.test(options.sha256))stop('INVALID_CONFIG')
  let token=options.session;if(typeof token!=='string'||!/^\d{1,5}\.[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(token)||Number(token.split('.')[0])<1||Number(token.split('.')[0])>65535)stop('INVALID_CONFIG')
  let exe;try{const st=await lstat(input);if(!st.isFile()||st.size>64*1024*1024||st.size===0)stop('INVALID_BINARY');exe=await realpath(input);const hash=createHash('sha256');for await(const chunk of createReadStream(exe))hash.update(chunk);if(hash.digest('hex')!==options.sha256)stop('BINARY_MISMATCH')}catch(e){if(e instanceof EvidenceError)throw e;stop('INVALID_BINARY')}
@@ -108,7 +123,7 @@ export async function openEvidenceReader(options){
   if(transport==='ipc')raw=await localRequest(token,args)
   else{try{const r=await fileExec(exe,args,{encoding:'utf8',windowsHide:true,timeout:6500,maxBuffer:8192,env:{SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,TRACEGLINT_SESSION:token}});raw=r.stdout}
     catch(e){if(typeof e.code!=='number'||e.killed)stop('EXECUTION_FAILED');code=e.code;raw=e.stdout??''}}
-  const out=json(raw);if(out?.error)stop(errors.has(out.error.code)?out.error.code:'CLI_ERROR')
+  const out=json(raw);if(out?.error){const e=out.error,loc=Number.isSafeInteger(e.line)&&e.line>0&&e.line<=8193&&Number.isSafeInteger(e.column)&&e.column>0&&e.column<=8193?{line:e.line,column:e.column}:undefined;stop(errors.has(e.code)?e.code:'CLI_ERROR',loc)}
   if(!['ok','partial'].includes(out?.status))stop('INVALID_EVIDENCE')
   if(transport==='cli'&&!(assertReport&&code===1&&out.verdict==='fail')&&(![0,5].includes(code)||(code===5)!==(out.status==='partial')))stop('INVALID_EVIDENCE')
   if(!assertReport&&out.verdict==='fail'||out.verdict==='unknown'&&out.status!=='partial')stop('INVALID_EVIDENCE')
@@ -116,14 +131,18 @@ export async function openEvidenceReader(options){
  }
  const guard=async(ids,fn)=>{if(closed)stop('CLOSED');if(ids.some(id=>!granted.has(id)))stop('RUN_NOT_GRANTED');if(inFlight>=4)stop('READER_BUSY');inFlight++;try{return await fn()}finally{inFlight--}}
  const snapshot=async id=>{const r=summary(await call(['export',String(id)]));if(r.run!==id)stop('INVALID_EVIDENCE');return r}
+ const programCall=async(args,id,name)=>{
+  let v;try{v=await call(args,true)}catch(e){if(e instanceof EvidenceError&&e.code==='SEAL_FIRST')stop('CONTROL_BUSY');throw e}
+  return frozenResult(v,id,name)
+ }
  return frozen({
+  glintCatalog:id=>guard([id],async()=>{if(!dynamic.has(id))stop('AD_HOC_NOT_GRANTED');return glintSchema(await call(['glint-catalog',allowValues?'projected':'metadata']),id,allowValues)}),
+  runGlint:(id,source)=>guard([id],async()=>{if(!dynamic.has(id))stop('AD_HOC_NOT_GRANTED');if(typeof source!=='string'||source.length===0||Buffer.byteLength(source)>4096||source.includes('\0'))stop('INVALID_INPUT');return programCall(['glint-program',String(id),allowValues?'projected':'metadata',source],id,'adHoc')}),
   summary:id=>guard([id],()=>snapshot(id)),
   runProgram:(id,name)=>guard([id],async()=>{if(!programs.has(name))stop('PROGRAM_NOT_GRANTED');
     // Unlike generic plan, the native program endpoint atomically requires this run to be sealed.
     // A separate export would create a redundant round-trip and a possible intervening eviction.
-    let v;try{v=await call(['program',String(id),programs.get(name)],true)}catch(e){if(e instanceof EvidenceError&&e.code==='SEAL_FIRST')stop('CONTROL_BUSY');throw e}
-    if(v.schema!=='traceglint.frozen-program.v1'||v.run!==id||!Array.isArray(v.assertions)||v.assertions.length>4||![null,'pass','fail','unknown'].includes(v.verdict)||!Object.hasOwn(v,'result')||!Number.isSafeInteger(v.unavailableReturnedFields)||v.unavailableReturnedFields<0)stop('INVALID_EVIDENCE');
-    if(v.assertions.some(c=>!obj(c)||!recipeName(c.name)||!['pass','fail','unknown'].includes(c.verdict)))stop('INVALID_EVIDENCE');return frozen({run:id,program:name,status:v.status,verdict:v.verdict,assertions:immutableResult(v.assertions),result:immutableResult(v.result),unavailableReturnedFields:v.unavailableReturnedFields})}),
+    return programCall(['program',String(id),programs.get(name)],id,name)}),
   projectedResponse:id=>guard([id],async()=>{if(!allowValues)stop('VALUES_NOT_GRANTED');const s=await snapshot(id);if(!s.scope.extended?.responseValueRequested)stop('NOT_CAPTURED');const x=await call(['projected-response',String(id)]);if(x.schema!=='traceglint.projected-response.v1'||x.run!==id||typeof x.observed!=='boolean'||(!x.observed&&x.projection!==null)||x.status==='ok'&&(!x.observed||x.projection?.complete!==true||s.status!=='ok'))stop('INVALID_EVIDENCE');return frozen({run:id,status:x.status,observed:x.observed,projection:x.observed?valueProjection(x.projection):null,coverage:s.coverage,businessVerdict:'unknown'})}),
   projectedConsole:id=>guard([id],async()=>{if(!allowValues)stop('VALUES_NOT_GRANTED');const s=await snapshot(id);if(!s.scope.extended?.consoleValueRequested)stop('NOT_CAPTURED');const x=await call(['projected-console',String(id)]);if(x.schema!=='traceglint.projected-console.v1'||x.run!==id||!Array.isArray(x.entries)||x.entries.length>3||int(x.matched)<x.entries.length||x.status==='ok'&&(s.status!=='ok'||!x.entries.length||x.matched!==x.entries.length))stop('INVALID_EVIDENCE');const entries=x.entries.map(e=>{if(!obj(e)||x.status==='ok'&&e.projection?.complete!==true||!['log','info','warning','error','debug'].includes(e.level))stop('INVALID_EVIDENCE');return frozen({seq:int(e.seq,true),level:e.level,projection:valueProjection(e.projection)})});return frozen({run:id,status:x.status,matched:x.matched,entries:frozen(entries),coverage:s.coverage,businessVerdict:'unknown'})}),
   count:(id,q)=>guard([id],async()=>{const plan=countPlan(q),sealed=await snapshot(id);const data=await call(['plan',String(id),JSON.stringify(plan)]);if(data.run!==id||data.source!==plan.source||data.state!==sealed.state||!Array.isArray(data.rows)||data.rows.length!==1)stop('INVALID_EVIDENCE')

@@ -19,7 +19,7 @@ export interface ObservedCount {readonly run:number;readonly source:CountPlan['s
 export type DiagnosticValue=null|boolean|number|string|readonly DiagnosticValue[]|{readonly [field:string]:DiagnosticValue};
 export interface ValueProjection {readonly value:DiagnosticValue;readonly complete:boolean;readonly issues:readonly Readonly<{path:string;reason:string}>[];readonly issueCount:number}
 export interface Comparison {readonly before:Summary;readonly after:Summary;readonly delta:Counts;readonly status:EvidenceStatus;readonly businessVerdict:'unknown'}
-export class EvidenceError extends Error {readonly code:string;constructor(code:string)}
+export class EvidenceError extends Error {readonly code:string;readonly location?:Readonly<{line:number;column:number}>;constructor(code:string,location?:Readonly<{line:number;column:number}>);}
 export function parseSealedSummary(raw:string):Summary;
 export type ProgramSource='network.requests'|'console.events'|'targets.events'|'transport.messages'|'run.coverage'|'diagnostics.projected'
 export interface ProgramField {readonly from:string;readonly row:number;readonly field:string}
@@ -28,8 +28,11 @@ export type ProgramStep='count'|{readonly where:readonly[string,'=='|'!='|'<'|'<
 export type ProgramReturn=ProgramField|{readonly from:string;readonly columns:readonly string[];readonly take:number}|readonly ProgramReturn[]|{readonly [key:string]:ProgramReturn}
 export interface FrozenProgram {readonly allowProjectedValues?:boolean;readonly let:readonly ({readonly name:string;readonly query:{readonly source:ProgramSource;readonly steps:readonly ProgramStep[]}}|{readonly name:string;readonly view:string})[];readonly return:ProgramReturn;readonly assert?:readonly {readonly name:string;readonly left:ProgramField;readonly op:'=='|'!='|'<'|'<='|'>'|'>=';readonly right:ProgramField|{readonly literal:string|number|boolean}}[]}
 export interface FrozenResult {readonly run:number;readonly program:string;readonly status:EvidenceStatus;readonly verdict:'pass'|'fail'|'unknown'|null;readonly assertions:readonly {readonly name:string;readonly verdict:'pass'|'fail'|'unknown'}[];readonly result:DiagnosticValue;readonly unavailableReturnedFields:number}
-export function openEvidenceReader(options:{executable:string;sha256:string;session:string;runs:readonly number[];allowProjectedValues?:boolean;transport?:'ipc'|'cli';programs?:Readonly<Record<string,FrozenProgram>>}):Promise<Readonly<{
+export interface GlintCatalog {readonly run:number;readonly schema:'traceglint.glint-catalog.v1';readonly status:'ok';readonly allowProjectedValues:boolean;readonly viewImports:false;readonly sources:Readonly<Partial<Record<ProgramSource,Readonly<Record<string,'number'|'boolean'|'string'>>>>>;readonly limits:Readonly<{lets:4;assertions:4;rowsPerBinding:32;columns:8;textBytes:4096}>;readonly example:string;readonly syntax:string}
+export function openEvidenceReader(options:{executable:string;sha256:string;session:string;runs:readonly number[];adHocRuns?:readonly number[];allowProjectedValues?:boolean;transport?:'ipc'|'cli';programs?:Readonly<Record<string,FrozenProgram>>}):Promise<Readonly<{
  runProgram(run:number,registeredName:string):Promise<FrozenResult>;
+ runGlint(run:number,source:string):Promise<FrozenResult>;
+ glintCatalog(run:number):Promise<GlintCatalog>;
  aggregate(run:number,plan:AggregatePlan):Promise<AggregateResult>;
  projectedConsole(run:number):Promise<Readonly<{run:number;status:EvidenceStatus;matched:number;entries:readonly Readonly<{seq:number;level:string;projection:ValueProjection}>[];coverage:Coverage;businessVerdict:'unknown'}>>; projectedResponse(run:number):Promise<Readonly<{run:number;status:EvidenceStatus;observed:boolean;projection:ValueProjection|null;coverage:Coverage;businessVerdict:'unknown'}>>; summary(run:number):Promise<Summary>; count(run:number,plan:CountPlan):Promise<ObservedCount>; compare(before:number,after:number):Promise<Comparison>; close():void;
 }>>;

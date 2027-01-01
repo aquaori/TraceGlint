@@ -12,14 +12,14 @@ const invalid=()=>{throw new Error('invalid configuration')}
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)
 const nameOk=x=>typeof x==='string'&&/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(x)&&!['prototype','constructor'].includes(x)
 const annotations={readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}
-const err=code=>({isError:true,content:[{type:'text',text:JSON.stringify({status:'error',code})}]})
+const err=(code,location)=>({isError:true,content:[{type:'text',text:JSON.stringify({status:'error',code,...(location?{location}:{})})}]})
 function reply(v){
  const response={content:[{type:'text',text:JSON.stringify(v)}],structuredContent:v}
  // MCP duplicates its structured result in the compatibility text content.
  return Buffer.byteLength(JSON.stringify(response))<=8192?response:err('MCP_OUTPUT_LIMIT')
 }
 async function guarded(fn){
- try{return reply(await fn())}catch(e){return err(e instanceof EvidenceError?e.code:'EVIDENCE_UNAVAILABLE')}
+ try{return reply(await fn())}catch(e){return e instanceof EvidenceError?err(e.code,e.location):err('EVIDENCE_UNAVAILABLE')}
 }
 async function localText(input,limit){
  if(!isAbsolute(input)||input.startsWith('\\\\')||input.startsWith('//')||!input.toLowerCase().endsWith('.json'))invalid()
@@ -46,7 +46,7 @@ async function loadFiles(args){
 const manifestShape=z.strictObject({
  schema:z.literal('traceglint.mcp.sealed-session.v1'),
  executable:z.string(),sha256:z.string(),
- runs:z.array(z.strictObject({id:z.number().int().positive(),programs:z.array(z.string()).max(8).optional(),metadataQuery:z.boolean().optional()})).min(1).max(4),
+ runs:z.array(z.strictObject({id:z.number().int().positive(),programs:z.array(z.string()).max(8).optional(),metadataQuery:z.boolean().optional(),adHocProgram:z.boolean().optional()})).min(1).max(4),
  programs:z.record(z.string(),z.unknown()).optional(),allowProjectedValues:z.boolean().optional()
 })
 async function sessionMode(path){
@@ -57,13 +57,13 @@ async function sessionMode(path){
   if(!Number.isSafeInteger(r.id)||ids.has(r.id))invalid()
   const p=r.programs??[]
   if(new Set(p).size!==p.length||!p.every(k=>names.includes(k)))invalid()
-  p.forEach(k=>granted.add(k));ids.add(r.id);runs.set('r'+(runs.size+1),{id:r.id,programs:new Set(p),metadata:r.metadataQuery===true})
+  p.forEach(k=>granted.add(k));ids.add(r.id);runs.set('r'+(runs.size+1),{id:r.id,programs:new Set(p),metadata:r.metadataQuery===true,dynamic:r.adHocProgram===true})
  }
  if(granted.size!==names.length)invalid()
  // A secret is passed through the trusted host environment, never an MCP argument or file.
  const session=process.env.TRACEGLINT_SESSION
  delete process.env.TRACEGLINT_SESSION
- const reader=await openEvidenceReader({executable:cfg.executable,sha256:cfg.sha256,session,runs:[...ids],programs:raw,allowProjectedValues:cfg.allowProjectedValues===true,transport:'ipc'})
+ const reader=await openEvidenceReader({executable:cfg.executable,sha256:cfg.sha256,session,runs:[...ids],adHocRuns:[...runs.values()].filter(v=>v.dynamic).map(v=>v.id),programs:raw,allowProjectedValues:cfg.allowProjectedValues===true,transport:'ipc'})
  try{
   // The connection and every run must actually be sealed at initialization.
   for(const id of ids)await reader.summary(id)
@@ -83,7 +83,7 @@ function offlineFactory(records){
 const fields=['seq','epoch','atMs','status','wireStatus','durationMs','bytes','hop','outcome','method','failureKind','responseMatches','level']
 const predicate=z.strictObject({field:z.enum(fields),op:z.enum(['==','!=','<','<=','>','>=']),value:z.union([z.number().nonnegative().max(Number.MAX_SAFE_INTEGER),z.boolean(),z.string().max(64)])})
 function liveFactory({runs,reader,names}){
- const refs=[...runs.keys()],programRefs=refs.filter(r=>runs.get(r).programs.size>0),metaRefs=refs.filter(r=>runs.get(r).metadata)
+ const refs=[...runs.keys()],programRefs=refs.filter(r=>runs.get(r).programs.size>0),metaRefs=refs.filter(r=>runs.get(r).metadata),dynamicRefs=refs.filter(r=>runs.get(r).dynamic)
  const srv=base('Read sealed observations from an operator-owned TraceGlint daemon. Only the listed slots and granted operations are available. A partial observation or passing transport assertion does not prove an application postcondition.')
  srv.registerTool('traceglint_read_summary',{title:'Read one sealed evidence summary',description:'Get scoped counts and coverage. An evicted or unavailable run is not an empty result.',inputSchema:z.strictObject({ref:refSchema(refs)}),annotations},async({ref})=>guarded(()=>reader.summary(runs.get(ref).id)))
  if(programRefs.length){
@@ -92,6 +92,10 @@ function liveFactory({runs,reader,names}){
    const r=runs.get(ref);if(!r.programs.has(program))return err('PROGRAM_NOT_GRANTED')
    return guarded(()=>reader.runProgram(r.id,program))
   })
+ }
+ if(dynamicRefs.length){
+  srv.registerTool('traceglint_glint_schema',{title:'Discover admitted Glint syntax and fields',description:'Return actual scalar field types and bounded program grammar for an ad-hoc-enabled sealed slot. No browser access, capture or new value permission.',inputSchema:z.strictObject({ref:refSchema(dynamicRefs)}),annotations},async({ref})=>guarded(()=>reader.glintCatalog(runs.get(ref).id)))
+  srv.registerTool('traceglint_run_glint',{title:'Run a newly authored sealed Glint program',description:'Compose retained observations in the explicitly granted sealed slot. Syntax: let failures = network.requests | where status >= 500 | count; assert once: failures.count == 1; return {failures: failures.count}. Use traceglint_glint_schema for types. No new capture, watch, project, browser action, imported view or arbitrary execution. Projected actual values need both operator grant and explicit allow projected values. Partial means unknown, not pass.',inputSchema:z.strictObject({ref:refSchema(dynamicRefs),source:z.string().min(1).max(4096).describe('Bounded Glint source text, not a filename, JavaScript or command.')}),annotations},async({ref,source})=>guarded(()=>reader.runGlint(runs.get(ref).id,source)))
  }
  if(metaRefs.length){
   srv.registerTool('traceglint_query_metadata',{title:'Count or summarize sealed metadata',description:'Count retained network/console records with an optional typed filter, or request a group/statistic. Excluded, dropped, and unknown data are not evidence of absence.',inputSchema:z.strictObject({

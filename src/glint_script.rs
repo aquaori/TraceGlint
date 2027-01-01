@@ -751,6 +751,42 @@ pub enum Compiled {
     },
 }
 impl Compiled {
+    // Ad-hoc sealed use has an additional host value gate and cannot import
+    // arbitrary snapshot references. Registered recipes retain their explicit refs.
+    pub(crate) fn ad_hoc(&self, allow_values: bool) -> crate::Result<&Value> {
+        let Self::Program { ir, deferred } = self else {
+            return Err(FORM);
+        };
+        if *deferred {
+            return Err(Error(
+                "VIEW_NOT_GRANTED",
+                "Use an operator-registered program for explicit frozen view references.",
+            ));
+        }
+        let explicit = ir["allowProjectedValues"] == true;
+        if explicit && !allow_values {
+            return Err(crate::projected_rows::NO_GRANT);
+        }
+        for decl in ir["let"].as_array().ok_or(FORM)? {
+            let q: Plan = serde_json::from_value(decl["query"].clone()).map_err(|_| FORM)?;
+            // Legacy integer response code is also explicitly selected application data.
+            // A filter over it can reveal it just as a direct return can.
+            let code = q.source == "network.requests"
+                && q.steps.iter().any(|s| match s {
+                    Step::Where(k, ..)
+                    | Step::Expect(k, ..)
+                    | Step::Sort(k, _)
+                    | Step::Summarize(k)
+                    | Step::Group(k) => k == "code",
+                    Step::Select(v) => v.iter().any(|k| k == "code"),
+                    _ => false,
+                });
+            if (q.source == crate::projected_rows::SOURCE || code) && !(allow_values && explicit) {
+                return Err(crate::projected_rows::NO_GRANT);
+            }
+        }
+        Ok(ir)
+    }
     pub fn describe(&self, full: bool) -> Value {
         let (kind, ir, mut v) = match self {
             Self::Legacy { ir, pipelines, .. } => ("queries", ir, json!({"pipelines":pipelines})),
@@ -813,6 +849,9 @@ impl Compiled {
     }
 }
 pub fn compile(input: &str) -> CResult<Compiled> {
+    if input.len() > 8192 {
+        return Err(Diagnostic::at(input, 0, LIMIT));
+    }
     // Legacy files may contain JSON strings and standard pipeline punctuation;
     // delegate their established grammar instead of altering compatibility.
     let first = input
@@ -841,9 +880,61 @@ pub fn compile(input: &str) -> CResult<Compiled> {
     }
 }
 
+pub(crate) fn ad_hoc_catalog(allow_values: bool) -> Value {
+    let mut fields = glint::field_catalog();
+    if let Some(sources) = fields.as_object_mut() {
+        if !allow_values {
+            sources.remove(crate::projected_rows::SOURCE);
+        }
+        for (source, cols) in sources {
+            if let Some(cols) = cols.as_object_mut() {
+                cols.retain(|k, v| {
+                    v != "projection"
+                        && (allow_values || source != "network.requests" || k != "code")
+                });
+            }
+        }
+    }
+    json!({"schema":"traceglint.glint-catalog.v1","status":"ok","allowProjectedValues":allow_values,"viewImports":false,
+    "sources":fields,"limits":{"lets":4,"assertions":4,"rowsPerBinding":32,"columns":8,"textBytes":4096},
+    "example":"let errors = network.requests | where status >= 500 | count\nassert once: errors.count == 1\nreturn {failures: errors.count}",
+    "syntax":"let name = source | where field op literalOrEarlierRef | first field1,field2; or select fields | take N; or count/group/summarize. Use binding.field or binding[2].field, assert name: ref op literalOrRef, return {key: ref}. Opt-in 'allow projected values' only when granted. No capture/watch/project, view imports or arbitrary expressions. A disabled source is unknown, not empty."})
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ad_hoc_grants_do_not_include_control_or_legacy_values() {
+        let a =
+            compile("let x = network.requests | where code == 3 | count\nreturn x.count").unwrap();
+        assert!(a.ad_hoc(false).is_err());
+        assert!(a.ad_hoc(true).is_err());
+        let a=compile("allow projected values\nlet x = network.requests | where code == 3 | count\nreturn x.count").unwrap();
+        assert!(a.ad_hoc(false).is_err());
+        assert!(a.ad_hoc(true).is_ok());
+        assert!(
+            compile("let v = view \"@fixture\"\nreturn v.integer")
+                .unwrap()
+                .ad_hoc(true)
+                .is_err()
+        );
+        assert!(
+            compile("watch network.requests within 3000 | min 1")
+                .unwrap()
+                .ad_hoc(true)
+                .is_err()
+        );
+        assert!(
+            ad_hoc_catalog(false)["sources"]["network.requests"]
+                .get("code")
+                .is_none()
+        );
+        assert!(
+            ad_hoc_catalog(false)["sources"]
+                .get("diagnostics.projected")
+                .is_none()
+        );
+    }
     #[test]
     fn program_reference_and_ir_are_existing_shapes() {
         let c=compile("let first = network.requests | where status >= 500 | first status,method\nlet same = network.requests | where status == first.status | count\nassert one: same.count == 1\nreturn { status: first.status, same: same.count, rows: rows(first,1,status,method) }").unwrap();

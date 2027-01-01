@@ -216,7 +216,7 @@ const SOURCES: [&str; 6] = [
     "transport.messages",
     "targets.events",
 ];
-fn field_catalog() -> Value {
+pub(crate) fn field_catalog() -> Value {
     let mut all = json!({});
     for src in SOURCES {
         let mut fields = json!({});

@@ -75,6 +75,8 @@ Only then query literal selected values in a program:
 
 SourceName + eventSeq is observation identity, not causation. Independently verify the actual application result. A view from an existing sanctioned snapshot can be imported with let before = view "@actual-ref"; view types and identity are deferred to runtime, never invented by check. Explicit numeric/projected import also requires allow projected values.
 
+For an authorized existing SDK/MCP reader, the operator may separately enable ad-hoc programs on selected sealed runs (SDK adHocRuns or MCP adHocProgram:true for a slot). Discover scalar fields through glintCatalog / traceglint_glint_schema, then send this same program text to runGlint / traceglint_run_glint. Dynamic imports of snapshot refs and all browser/capture/watch/project forms stay refused. For selected actual values the host and text both need explicit permission. No pre-registration is needed when that per-run permission is enabled; default readers still require registered recipes.
+
 Raw window capture can influence page performance under bursts; see [actual local interference test](interference.md). Prefer inactive attachment and short bounded scopes.
 
 ## Finish

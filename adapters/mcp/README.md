@@ -8,7 +8,7 @@ Start with command `node`, args `[absolute/server.mjs, absolute/summary-a.json, 
 
 ## 2. Operator-owned sealed runtime
 
-Use the local SDK-backed session manifest mode if a permitted TraceGlint daemon is still running, **after** the relevant runs are sealed. The operator may grant a 1–4 run list with a separate per-run metadata and named-recipe permission. The adapter never attaches to a browser, selects a replacement run, starts a capture, or changes a page. All execution remains in the original native engine; the Node adapter does not duplicate evidence analysis or spawn a CLI process on each read.
+Use the local SDK-backed session manifest mode if a permitted TraceGlint daemon is still running, **after** the relevant runs are sealed. The operator may grant a 1–4 run list with separate per-run metadata, named-recipe and optional ad-hoc-program permissions. The adapter never attaches to a browser, selects a replacement run, starts a capture, or changes a page. All execution remains in the original native engine; the Node adapter does not duplicate evidence analysis or spawn a CLI process on each read.
 
 Create a canonical local JSON manifest (max 32 KiB), for example:
 
@@ -18,7 +18,7 @@ Create a canonical local JSON manifest (max 32 KiB), for example:
   "executable": "C:/replace/traceglint.exe",
   "sha256": "replace-with-the-trusted-build-sha256",
   "runs": [
-    {"id": 1, "metadataQuery": true, "programs": ["VerifySave"]},
+    {"id": 1, "metadataQuery": true, "programs": ["VerifySave"], "adHocProgram": true},
     {"id": 2, "programs": []}
   ],
   "programs": {
@@ -43,9 +43,11 @@ The manifest and recipes are read once; replacing the file does not escalate a r
 | --- | --- |
 | `traceglint_read_summary` | Any explicitly granted sealed run's counts, scope and coverage; opaque slot `r1`, `r2`, etc. |
 | `traceglint_query_metadata` | Only slots with `metadataQuery:true`. Typed count, group or numeric statistic of retained network/console metadata, with single bounded scalar filter; no URL/path filter, bodies, log messages or arbitrary plan. Optional half-open run-relative window for aggregates. |
-| `traceglint_run_program` | Only named recipes and exact slot/program pairs granted in the manifest. Immutable, bounded native programs and structured tri-state assertions. No caller-supplied recipe JSON, shell expression or raw query. |
+| traceglint_run_program | Only named recipes and exact slot/program pairs granted in the manifest. Immutable, bounded native programs and structured tri-state assertions. No caller-supplied recipe JSON, shell expression or raw query. |
+| traceglint_glint_schema | Only slots with adHocProgram:true. Discover the real scalar field types and concise text grammar/limits; static catalog, not source capture evidence. |
+| traceglint_run_glint | Only slots with adHocProgram:true. Submit a newly authored bounded read-only Glint program (up to 4096 UTF-8 bytes) on its existing sealed run. No named recipe needed. |
 
-Only available tools/refs are advertised. If the manifest intentionally has no metadata or program grants, the corresponding tool is not registered. See [agent recipes](../../docs/agent-recipes.md) and [structured observations](../../docs/structured-observations.md) in the repository. Actual selected diagnostic values (including storage-boundary integers) require three independent steps: a previously schema-granted HTTP/Console/WS/SSE capture or explicit numeric storage/record projection, the named recipe's `allowProjectedValues:true`, and the manifest's `allowProjectedValues:true`. Do not grant an artificial or sensitive run to an agent. An operator can also grant a named recipe over a multi-source project-capture run (scope contract v6); one explicit sourceName plus its own eventSeq identifies a leaf's original event. Default summaries and metadata tools never export projected values. A passing assertion is about its declared predicate, not necessarily the app's business result; independently verify the postcondition.
+Only available tools/refs are advertised. If the manifest intentionally has no metadata, named-program or ad-hoc grants, the corresponding tools are not registered. Ad-hoc remains separately disabled by default: it cannot open a run or watch, project data, read an ungranted frozen view, perform CDP or issue a browser action. The Rust compiler returns typed syntax/error locations and runs exactly the existing sealed program engine. Actual data (including legacy numeric response code) needs both the host allowProjectedValues:true permission and explicit allow projected values in the program, in addition to prior capture authorization. The summary and narrow metadata tools never implicitly acquire this authority. See [agent recipes](../../docs/agent-recipes.md) and [structured observations](../../docs/structured-observations.md) in the repository. Actual selected diagnostic values (including storage-boundary integers) require three independent steps: a previously schema-granted HTTP/Console/WS/SSE capture or explicit numeric storage/record projection, the named recipe's `allowProjectedValues:true`, and the manifest's `allowProjectedValues:true`. Do not grant an artificial or sensitive run to an agent. An operator can also grant a named recipe over a multi-source project-capture run (scope contract v6); one explicit sourceName plus its own eventSeq identifies a leaf's original event. Default summaries and metadata tools never export projected values. A passing assertion is about its declared predicate, not necessarily the app's business result; independently verify the postcondition.
 
 The optional stdio process uses the official MCP server library; no install/download or registry publishing at runtime. Maximum 8 KiB input frame/256 lines/512 KiB lifetime input and 8 KiB serialized tool result (including compatibility text plus structured result). Output exceeding that limit returns `MCP_OUTPUT_LIMIT` without partial values; narrow the operator-approved recipe. The existing SDK has four concurrent read slots. Closing the adapter does not detach or close the user's daemon/browser. Resource accounting distinguishes this optional Node process from the native resident daemon.
 

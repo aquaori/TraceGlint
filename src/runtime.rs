@@ -1166,6 +1166,38 @@ impl Runtime {
             ["watch-list"] => Ok(self.watches.list()),
             ["watch-status", id] => self.watches.get(id, false),
             ["watch-cancel", id] => self.watches.get(id, true),
+            ["glint-catalog", policy] => {
+                let values = match *policy {
+                    "metadata" => false,
+                    "projected" => true,
+                    _ => return Err(INPUT),
+                };
+                Ok(crate::glint_script::ad_hoc_catalog(values))
+            }
+            ["glint-program", id, policy, text] => {
+                let n = number(id)?;
+                if self.run(n)?.end.is_none() {
+                    return Err(Error(
+                        "SEAL_FIRST",
+                        "Stop the capture before composing a frozen evidence program.",
+                    ));
+                }
+                if text.len() > 4096 {
+                    return Err(INPUT);
+                }
+                let values = match *policy {
+                    "metadata" => false,
+                    "projected" => true,
+                    _ => return Err(INPUT),
+                };
+                let c = match crate::glint_script::compile(text) {
+                    Ok(v) => v,
+                    Err(e) => return Ok(e.json()),
+                };
+                let ir = c.ad_hoc(values)?;
+                // The only executable form is the existing sealed program endpoint.
+                self.execute(&["program".into(), id.to_string(), ir.to_string()])
+            }
             ["program", id, text] => {
                 let id = number(id)?;
                 let run = self.run(id)?;
