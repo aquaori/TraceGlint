@@ -119,7 +119,7 @@ struct Obs {
     issues: Vec<Value>,
     count: usize,
 }
-fn sensitive(s: &str) -> bool {
+pub(crate) fn sensitive(s: &str) -> bool {
     let s = s.to_ascii_lowercase();
     s.chars().any(char::is_control)
         || s.contains('@')

@@ -1,6 +1,8 @@
 //! Large-scene CPU projection. Never imports trace rows, all sampled stacks or file paths into RAM.
 //! A first pass bounds profile node dictionaries and builds per-chunk clocks; a second retains
 //! only samples in the requested window and the earliest succeeding endpoint.
+//! Optional hotspot discovery projects bounded identifier-like function names
+//! from the selected profile only; the ordinary exact-symbol path retains none.
 use crate::{INPUT, Result, artifacts::LIMIT, large_input, trace::FORMAT};
 use serde::{
     Deserialize, Deserializer,
@@ -165,6 +167,66 @@ pub fn list(path: &str) -> Result<Value> {
         json!({"status":if complete&&!all.is_empty(){"ok"}else{"partial"},"fileBytes":bytes,"profileCount":all.len(),"listed":all.iter().take(32).map(|((p,id),(t,n,c))|json!({"pid":p,"recordedThread":t,"profile":id,"starts":n,"chunks":c})).collect::<Vec<_>>(),"truncated":all.len()>32,"scope":"Profile identifiers originate in this file, not a browser connection."}),
     )
 }
+fn disclosed_symbol(s: &str) -> bool {
+    if !safe(s, 64)
+        || !s.as_bytes()[0].is_ascii_alphabetic() && !matches!(s.as_bytes()[0], b'_' | b'$')
+        || crate::projection::sensitive(s)
+    {
+        return false;
+    }
+    let lower = s.to_ascii_lowercase();
+    ![
+        "secret",
+        "token",
+        "credential",
+        "cookie",
+        "authorization",
+        "session",
+    ]
+    .iter()
+    .any(|k| lower.contains(k))
+}
+#[derive(Default)]
+struct Hotspots {
+    pool: String,
+    names: HashMap<u32, (usize, usize)>,
+    costs: HashMap<u32, (u64, u64)>,
+    unlabeled_leaf: u64,
+}
+impl Hotspots {
+    fn name(&mut self, id: u32, s: &str) {
+        if disclosed_symbol(s) {
+            let offset = self.pool.len();
+            self.pool.push_str(s);
+            self.names.insert(id, (offset, s.len()));
+        }
+    }
+    fn sample(&mut self, id: u32, us: u64, leaf: bool) {
+        if self.names.contains_key(&id) {
+            let cost = self.costs.entry(id).or_default();
+            if leaf {
+                cost.0 += us;
+            }
+            cost.1 += us;
+        } else if leaf {
+            self.unlabeled_leaf += us;
+        }
+    }
+    fn rank(&self, by_self: bool) -> Vec<Value> {
+        let mut rows = self
+            .costs
+            .iter()
+            .filter(|(_, (s, _))| !by_self || *s > 0)
+            .collect::<Vec<_>>();
+        rows.sort_unstable_by_key(|(id, (s, i))| {
+            (std::cmp::Reverse(if by_self { *s } else { *i }), **id)
+        });
+        rows.into_iter().take(8).map(|(id,(s,i))| {
+            let (offset,len) = self.names[id];
+            json!({"node":id,"functionName":&self.pool[offset..offset+len],"selfEstimatedUs":s,"inclusiveEstimatedUs":i})
+        }).collect()
+    }
+}
 pub fn window(
     path: &str,
     pid: u32,
@@ -174,7 +236,21 @@ pub fn window(
     hi: u64,
     symbol: &str,
 ) -> Result<Value> {
-    if !safe(id, 32) || !safe(symbol, 64) || hi <= lo || hi - lo > 120_000_000 {
+    analyze(path, pid, tid, id, lo, hi, Some(symbol))
+}
+pub fn hotspots(path: &str, pid: u32, tid: u32, id: &str, lo: u64, hi: u64) -> Result<Value> {
+    analyze(path, pid, tid, id, lo, hi, None)
+}
+fn analyze(
+    path: &str,
+    pid: u32,
+    tid: u32,
+    id: &str,
+    lo: u64,
+    hi: u64,
+    symbol: Option<&str>,
+) -> Result<Value> {
+    if !safe(id, 32) || symbol.is_some_and(|s| !safe(s, 64)) || hi <= lo || hi - lo > 120_000_000 {
         return Err(INPUT);
     }
     let (mut f, bytes) = large_input::open(path)?;
@@ -188,6 +264,7 @@ pub fn window(
     let mut gap = false;
     let mut chunks = Vec::new();
     let mut nodes = HashMap::<u32, (u32, bool)>::new();
+    let mut names = symbol.is_none().then(Hotspots::default);
     let mut all_samples = 0u64;
     let mut negative = 0u64;
     rows(&mut f, |r, ord| {
@@ -217,10 +294,12 @@ pub fn window(
             }
             if n.id == 0
                 || nodes
-                    .insert(n.id, (n.parent, n.frame.name == symbol))
+                    .insert(n.id, (n.parent, symbol.is_some_and(|s| n.frame.name == s)))
                     .is_some()
             {
                 gap = true
+            } else if let Some(h) = &mut names {
+                h.name(n.id, &n.frame.name);
             }
         }
         if cpu.samples.len() != d.deltas.len() {
@@ -243,7 +322,13 @@ pub fn window(
         chunks.push((stamp, ord, delta));
         Ok(())
     })?;
-    let unknown = |why: &str| json!({"status":"partial","reason":why,"profile":id,"pid":pid,"tid":tid,"fileBytes":bytes,"symbolSelfEstimatedUs":null,"symbolInclusiveEstimatedUs":null,"weightedIntervalUs":null});
+    let unknown = |why: &str| {
+        if symbol.is_none() {
+            json!({"schema":"traceglint.streaming-cpu-hotspots.v1","status":"partial","reason":why,"profile":id,"pid":pid,"tid":tid,"fileBytes":bytes,"weightedIntervalUs":null,"topSelf":null,"topInclusive":null})
+        } else {
+            json!({"status":"partial","reason":why,"profile":id,"pid":pid,"tid":tid,"fileBytes":bytes,"symbolSelfEstimatedUs":null,"symbolInclusiveEstimatedUs":null,"weightedIntervalUs":null})
+        }
+    };
     let Some(start) = origin else {
         return Ok(unknown("missing usable profile start"));
     };
@@ -318,6 +403,9 @@ pub fn window(
                 gap = true;
                 break;
             };
+            if let Some(h) = &mut names {
+                h.sample(cur, d, cur == leaf);
+            }
             if matches {
                 hit = true;
                 if cur == leaf {
@@ -342,6 +430,15 @@ pub fn window(
         return Err(FORMAT);
     }
     let usable = !gap && count > 0;
+    if let Some(h) = names {
+        let named = usable && !h.costs.is_empty();
+        return Ok(
+            json!({"schema":"traceglint.streaming-cpu-hotspots.v1","status":if named{"ok"}else{"partial"},"reason":if !usable{Some("sample/stack evidence incomplete")}else if !named{Some("no eligible sampled function names")}else{None},
+            "pid":pid,"tid":tid,"profile":id,"fileBytes":bytes,"fromUs":lo,"toUs":hi,"weightedSamplesInWindow":count,"weightedIntervalUs":usable.then_some(total),"topSelf":named.then(||h.rank(true)),"topInclusive":named.then(||h.rank(false)),
+            "unlabeledLeafUs":usable.then_some(h.unlabeled_leaf),"eligibleNamedNodes":h.names.len(),"sampledNamedNodes":usable.then_some(h.costs.len()),"nameBytes":h.pool.len(),
+            "meaning":"Profile-local nodes, not unique JavaScript functions; inclusive costs overlap. Identifier-like names only; no URLs, scripts or values. Missing/withheld names are not zero cost."}),
+        );
+    }
     Ok(
         json!({"schema":"traceglint.streaming-cpu-window.v1","status":if usable{"ok"}else{"partial"},"fileBytes":bytes,"pid":pid,"tid":tid,"profile":id,"fromUs":lo,"toUs":hi,"clockOriginUs":start,"chunks":chunks.len(),"profileNodes":nodes.len(),"allProfileSamples":all_samples,"weightedSamplesInWindow":count,"negativeDeltas":negative,"weightedIntervalUs":(count>0).then_some(total),"symbol":symbol,"symbolSelfEstimatedUs":usable.then_some(self_us),"symbolInclusiveEstimatedUs":usable.then_some(inclusive),"hottestSampledStacks":hot,"meaning":"Sample-weighted interval estimate, not instrumented wall time. Stack IDs are local to this profile; only the requested exact symbol is matched. Unknown stack/clock prevents a symbol cost claim."}),
     )

@@ -1,5 +1,5 @@
 # Measures only the child CLI that imports an explicitly selected fixture.
-[CmdletBinding()]param([Parameter(Mandatory)][string]$Binary,[Parameter(Mandatory)][string]$InputFile,[ValidateSet('trace','heap','stream-trace','heap-census','heap-cut','stream-cpu')][string]$Kind,[int]$EndUs)
+[CmdletBinding()]param([Parameter(Mandatory)][string]$Binary,[Parameter(Mandatory)][string]$InputFile,[ValidateSet('trace','heap','stream-trace','heap-census','heap-cut','stream-cpu','stream-hotspots')][string]$Kind,[int]$EndUs)
 $ErrorActionPreference='Stop'
 # Query process memory counters directly to avoid timing dominated by the
 # PowerShell Process.Refresh pipeline on a short import. Keep own process handle.
@@ -30,13 +30,13 @@ $si=[Diagnostics.ProcessStartInfo]::new()
 $si.FileName=(Resolve-Path -LiteralPath $Binary).Path
 $si.UseShellExecute=$false;$si.CreateNoWindow=$true
 $si.RedirectStandardOutput=$true;$si.RedirectStandardError=$true
-$argv=switch($Kind){'trace' {@('trace-window',$InputFile,'7','9','0',[string]$EndUs)} 'stream-trace' {@('trace-slice',$InputFile,'7','9','0',[string]$EndUs)} 'stream-cpu'{@('trace-cpu',$InputFile,'7','9','0xabc','0',[string]$EndUs,'--symbol','update')} 'heap-cut'{@('heap-class-cut',$InputFile,'--class','Selected','--memory-mib','320')} 'heap-census'{@('heap-census',$InputFile,'--class','Selected')} default{@('heap-inspect',$InputFile,'--class','Selected')}}
+$argv=switch($Kind){'trace' {@('trace-window',$InputFile,'7','9','0',[string]$EndUs)} 'stream-trace' {@('trace-slice',$InputFile,'7','9','0',[string]$EndUs)} 'stream-cpu'{@('trace-cpu',$InputFile,'7','9','0xabc','0',[string]$EndUs,'--symbol','update')} 'stream-hotspots'{@('trace-cpu',$InputFile,'7','9','0xabc','0',[string]$EndUs,'--hotspots')} 'heap-cut'{@('heap-class-cut',$InputFile,'--class','Selected','--memory-mib','320')} 'heap-census'{@('heap-census',$InputFile,'--class','Selected')} default{@('heap-inspect',$InputFile,'--class','Selected')}}
 foreach($a in $argv){$si.ArgumentList.Add($a)}
 $p=[Diagnostics.Process]::new();$p.StartInfo=$si
 try{
  $tm=[Diagnostics.Stopwatch]::StartNew();if(!$p.Start()){throw 'CLI not started'}
  $out=$p.StandardOutput.ReadToEndAsync();$err=$p.StandardError.ReadToEndAsync()
- $sample=[OwnedImportMeter]::Observe($p,($Kind -in @('heap-census','heap-cut','stream-trace','stream-cpu')));$ws,$pb,$peak,$peakCommit,$n=$sample
+ $sample=[OwnedImportMeter]::Observe($p,($Kind -in @('heap-census','heap-cut','stream-trace','stream-cpu','stream-hotspots')));$ws,$pb,$peak,$peakCommit,$n=$sample
  $p.WaitForExit();$raw=$out.GetAwaiter().GetResult();[void]$err.GetAwaiter().GetResult()
  if($p.ExitCode -ne 0 -or $n -lt 1 -or $peak -le 0){throw "Import failed or no valid samples: exit $($p.ExitCode)"}
  [ordered]@{data=($raw|ConvertFrom-Json);ms=$tm.Elapsed.TotalMilliseconds;samples=$n;sampledWorkingSetBytes=$ws;sampledPrivateBytes=$pb;observedOSPeakWorkingSetBytes=$peak;osReportedPeakCommitBytes=$peakCommit}|ConvertTo-Json -Depth 12 -Compress

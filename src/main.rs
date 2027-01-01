@@ -40,7 +40,7 @@ query <run> 'network.requests | where method == \"PUT\" | expect status == 200'
 export <sealed-run> | compare <sealed-run> <sealed-run> (redacted aggregate JSON; no file write)\ninspect <ref> [offset] | plan <run> <JSON> | batch <run> <JSON-array>\nwatch-open <active-run> <100..15000ms> <JSON> | watch-status <watch> | watch-list | watch-cancel <watch> | await <watch> <100..15000ms>\nprogram <sealed-run> <JSON> | program-file <sealed-run> <local.JSON> (frozen let bindings, scalar refs and structured return)
 trace-scan <local.trace.json> | trace-slice <local.trace.json> <pid> <tid> <from-us> <to-us> (streaming timeline, up to 512 MiB)
 trace-workbench <local.trace.json> --memory-mib <16..128> (one validated read; up to 64 JSONL pid/tid/fromUs/toUs queries on stdin; EOF closes)
-trace-profiles <local.trace.json> | trace-cpu <local.trace.json> <pid> <tid> <profile-id> <from-us> <to-us> --symbol <name>
+trace-profiles <local.trace.json> | trace-cpu <local.trace.json> <pid> <tid> <profile-id> <from-us> <to-us> --symbol <name> | --hotspots (opt-in bounded function-name projection)
 heap-census <local.heapsnapshot> --class <constructor> (streamed counts and shallow bytes, not retained sizes)
 heap-class-cut <local.heapsnapshot> --class <constructor> --memory-mib <16..384> (rooted reachability with/without the whole class)
 trace-store-stdin <new.trace.json> --local-raw (framed input from opt-in Playwright performance recorder; never attach or navigate)
@@ -400,6 +400,16 @@ fn cli() -> Result<Value> {
                 a.parse().map_err(|_| INPUT)?,
                 b.parse().map_err(|_| INPUT)?,
                 symbol,
+            )
+        }
+        ["trace-cpu", path, p, t, id, a, b, "--hotspots"] => {
+            traceglint::trace_cpu_stream::hotspots(
+                path,
+                p.parse().map_err(|_| INPUT)?,
+                t.parse().map_err(|_| INPUT)?,
+                id,
+                a.parse().map_err(|_| INPUT)?,
+                b.parse().map_err(|_| INPUT)?,
             )
         }
         ["heap-census", path, "--class", name] => traceglint::large_heap::census(path, name),
