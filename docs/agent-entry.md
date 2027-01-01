@@ -401,3 +401,57 @@ the report-only owner's startup. The prior full CSP qualification is
 therefore not a full same-binary regression, and reliable startup of
 these narrow special modes remains unproven. No broadened target exemption
 or unsupported whole-browser claim.
+
+## Observe a new directly owned Worker (development CLI)
+
+Use this only when you explicitly control an isolated test page and know
+which same-origin Worker script will be created during your next action.
+Bind its exact page first, then arm *before* creating the worker:
+
+~~~text
+traceglint start 30 --worker-http /worker.js
+traceglint worker-http RUN
+# External authorized driver creates the worker; wait for worker.state=observing.
+# External driver performs the actual operation; seal before reload.
+traceglint stop RUN
+traceglint worker-http RUN
+traceglint query RUN 'requests | where path == "/worker.js" | select seq,status,outcome'
+~~~
+
+Use the actual app's own known script path; the example is not universal.
+`worker-http RUN OFFSET` follows the returned numeric `cursor` if more than
+12 rows are retained. While active, only a lifecycle receipt is available.
+Missing/refused observation has null totals, not zero. After confirmed
+Network enable on exactly one newly created, direct main-frame, same-context
+worker, the separate report contains bounded same-origin HTTP metadata.
+`sourceComplete` means the observed enabled lifetime only; earlier history
+is unknown. Termination, ambiguity, navigation, missing owner identity,
+unsupported traffic, loss and expiration may leave partial or refused
+results. The selected worker is never paused and no arbitrary workers are
+auto-attached. If cleanup is uncertain, the observer closes its own CDP
+transport; detach and, if appropriate, explicitly attach again. The page
+and worker remain owned by the original driver.
+
+The ordinary `requests` query contains only the page rows; the exact
+bootstrap `targetId == requestId` and actual child terminal can close its
+pending script request if the original document and lifetime were proved.
+`worker.bootstrap.observedPageWireStatus` is not an effective HTTP status.
+The `effectiveStatus` field remains null when no effective response was
+witnessed, even with observed wire 200 and terminal `finished`. A page run
+can remain globally partial, and no business state is implied by an HTTP
+terminal. Scoped selected-worker rows are not merged into ordinary Glint
+sources. The 5–60s mode reserves 512 KiB of the existing capture budget;
+no raw bodies, headers, ungranted target identities or arbitrary nested
+worker/iframe traffic. The CLI mode is intentionally unavailable through
+ordinary `launch`, SDK/MCP investigation permissions or compact case
+export/comparison. Default capture and the earlier separated-source
+completeness contract are unchanged. See [source completeness](source-completeness.md).
+
+The final M53 Windows binary SHA-256
+`9bc2c4ffaf54c99dd09f7875d43ce75c20f3bc393e826150128c914e5c86a1b7`
+(4,552,192 bytes) passed the actual selected worker suite, default worker
+CDP diagnostic, source-local completeness, target generations, M1
+stability, ordinary launch refusal/cleanup, SDK/MCP and focused catalog,
+plus Rust 55+1, formatting, strict Clippy and TypeScript. The actual prior
+real Aevia result is separately identified above and in source completeness,
+not a full final-binary Aevia rerun. No new platform qualification.

@@ -36,6 +36,7 @@ mod streams;
 pub mod trace;
 pub mod trace_cpu_stream;
 mod watches;
+mod worker_http;
 pub use runtime::Runtime;
 use serde_json::{Value, json};
 

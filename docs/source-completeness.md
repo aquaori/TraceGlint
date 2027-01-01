@@ -38,3 +38,54 @@ This may legitimately yield a known first assertion and an unknown second assert
 **Real Aevia dual-client check:** exact committed backend source snapshot `62df470c...` with independent Go build and test-only signed APG deployment, separately snapshotted existing compiled frontend, fresh DB, localhost and two fresh Chromium client contexts. Two actual UI strokes: durable command count 0 to 6 to 11, both peers' initially blank strips acquired ink, both strips still had ink after actual reload (one identical strip hash, the other different). Independent Playwright frame observations A40/B38 match native selected transport direction, format and size in order. Each run has one pending worker-script GET, source-local transport complete, global partial. Both programs independently pass the transport observation assertion and leave HTTP assertion unknown. These are metadata coverage and independent application observations, not decoded binary operation semantics or a claim of protocol-level causal attribution. See [optional Aevia integration](real-aevia.md).
 
 Reproduce the controlled diagnostic with `node lab/m24-worker-cdp.ts` and the positive/negative separated-source test with `node lab/m24-source-completeness.ts` against a freshly built release and locked lab dependencies. Current development native SHA-256 `E4AF763FFA5CA9B713B3390C3CF1B4C8E55D65AFE6405ED1597178A7EAFEE1E7`, 3,343,360 bytes. The separate canonical remapped release candidate 7D5AE0CF736CC158604A0B8533F22BC68D392E44FC9819414739122BA28A5346 was also tested with actual installed MCP, two-source proof and the complete disposable Aevia UI/DB oracle: exact independent A41/B40 transport metadata, DB 0 to 6 to 12, both reloaded ink strips present (neither exact hash matched), separate transport known / HTTP unknown / global partial. This cross-run variation is expected, not a claim of deterministic rendering or fixed frame counts. The historical portable alpha does not contain this feature.
+
+## Explicit directly owned worker HTTP (development M53)
+
+The default page-only observation above remains unchanged. Separately,
+`start 30 --worker-http /worker.js` on an explicitly bound isolated page
+can discover metadata for new worker targets and manually attach exactly
+one selected direct main-frame worker *without pausing it*. Positive proof
+requires new target creation after arming; the same target's exact URL,
+page parent ID, frame ID and browser context; and a page GET script request
+with empty loader and request ID equal to the selected worker target ID.
+Other contexts, frames, nested or unselected worker targets are not
+attached. A duplicate matching worker or changed scope fences the result.
+A URL/path match by itself is not evidence of identity. The independent
+CDP qualification saw initial target creation with an empty URL followed
+by a change to the same target's exact URL. The exact non-pausing manual
+attachment then produced a real script terminal and a real worker fetch
+response. No alternative auto-attach/worker-pause path is used by the product.
+
+The selected worker's post-enable same-origin requests have a separate
+bounded `worker-http RUN [offset]` view. The initial bootstrap terminal
+can be linked at seal to the exact pending page request only after the
+original document scope and cleanup are confirmed. It does not convert
+wire status into effective status. The actual synthetic fixture observed
+14 selected HTTP requests (real 200s, a 403, and a rejected POST), rows
+paginated 12+2, other same-origin iframe/neighbor/nested/direct workers'
+actual independent requests excluded, and actual page script terminal
+`finished` with effective status unknown. A true second matching worker,
+old worker, changed document and failed bootstrap did not produce a
+success claim. A terminated worker retained only observed evidence with
+source completeness false. TTL left the original worker functional.
+
+A later independent real Aevia integration used the existing snapshotted
+frontend and separately built pinned Go source, fresh local SQLite and
+fixture-only trust. Two real peers drew and reloaded; durable commands
+0→6→12, ink present in both after reload, one exact strip hash match. The
+ordinary page observers matched 41/40 independent selected WS frames,
+each retained the old pending script row and source-local transport
+completeness. A third explicitly selected A-only observer instead linked
+the actual canvas Worker script terminal. Independent Playwright witnessed
+one created/finished script in A and two in B, all gateway HTTP 200. The
+native selected A bootstrap `finished`, observed wire 200 and effective
+status null; selected Worker had zero later HTTP rows after confirmed
+enable, source complete for that interval. Overall still partial and B
+not included; no binary application protocol/causal claim. This real-app
+proof used SHA-256 `e7c9a006b821f4b10f6e7897483f7b4bde9a0bc41a429e0396019fefea0a600b`
+before the final change making unobserved/withheld row counts null.
+`lab/m53-worker-owner-qualify.ts` is the independent CDP qualification;
+`lab/m53-worker-http.ts` the native separate positive/negative suite.
+`TRACEGLINT_AEVIA_WORKER_HTTP=1` adds the optional A-only probe to the existing
+isolated local integration (see [real Aevia](real-aevia.md)). No original
+project/production data was modified or published.

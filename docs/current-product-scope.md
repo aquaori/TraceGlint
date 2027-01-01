@@ -3,10 +3,10 @@
 This is an **unreleased development snapshot**, not the capabilities of the
 published `v0.1.0-alpha-2` Windows download. The tag remains the original
 alpha-2. The later public source CI checkpoint is `87f19b6`; this local
-assessment is anchored to implementation checkpoint `bba15d7` (M52),
+assessment is anchored to implementation snapshot M53,
 Windows executable SHA-256
-`00ffefee11b29af84ef2e3ace04d123579d24bb9733b1fd9d9600005ad02ac99`,
-4,424,192 bytes (4.424 MB / 4.219 MiB). It is not a new release artifact,
+`9bc2c4ffaf54c99dd09f7875d43ce75c20f3bc393e826150128c914e5c86a1b7`,
+4,552,192 bytes (4.552 MB / 4.341 MiB). It is not a new release artifact,
 platform qualification, or npm package. See the [installed alpha-2 guide](portable-windows.md)
 for the published version and [development workflows](agent-entry.md) for
 later command additions.
@@ -31,12 +31,12 @@ not every historical workload has been repeated against the latest binary.
 | --- | --- | --- |
 | S01 Session / target | Native exact local target, page/context identity, bounded capture and retained references, explicit detach; private owned foreground launch, TTL and guardian cleanup. SDK launch automates exact grant handoff. | Not arbitrary personal browser attach, automatic cross-process recovery by workspace name, unbounded session persistence, or transparent full multi-target routing. |
 | S02 Console | Native selected level/time/source/exception metadata, counts, scoped opt-in tagged argument projections; bounded snapshots and typed leaves. | No unrestricted log of all message contents, live object/getter expansion, arbitrary evaluation or automatic long-term monitoring. |
-| S03 Network | Native request lifecycle, status/effective vs wire statuses, failure/cancel/gap semantics, redirects, initiator evidence, selected response values; real CORS enums and CSP blocked reasons. | Explicit same-origin scope and limited selected extra origin; incomplete worker terminal, no raw response/credential dump, arbitrary proxy or complete HAR replacement. |
+| S03 Network | Native request lifecycle, status/effective vs wire statuses, failure/cancel/gap semantics, redirects, initiator evidence, selected response values; real CORS enums and CSP blocked reasons. | Explicit same-origin scope and limited selected extra origin; explicit direct worker terminal only when witnessed; no raw response/credential dump, arbitrary proxy or complete HAR replacement. |
 | S04 Glint / tasks | Native query, filter/group/window, bounded watch, references, structured sealed program and three-valued assertions; aliases and focused discovery; named JSON leaf view (explicit read and program grants). | No arbitrary code / loops / generic browser actions; ad-hoc host programs cannot import views, and custom authorized recipes remain bounded. |
 | S05 Evidence / comparison | Derived frozen views, retention, normalized exports, explicit evidence scope and comparison contracts; real before/after DOM, storage, network and transport workflows. | Independent business postconditions and action driver still required; no global history recorder or persistent unlimited case database, no causal guarantee from time proximity. |
 | S06 Elements / CSS | Native hit-test, bounded role/state/box and open shadow, computed visibility blockers with candidate rule locations; explicitly owned layout probes. | Not a full Elements editor or exact general cascade winner/event-listener inspector; no closed shadow flattening, unrestricted DOM text or complete accessibility audit. |
 | S07 Application | Native named key presence, explicit numeric local/session and record projection for IDB/cache, script-visible cookie and SW metadata; named JSON read/same-shape comparison and exact-leaf sealed program. Actual DUEL storage/reload and HTTP 204 false-success cases. | No full key dump, HttpOnly value access, arbitrary IDB enumeration, hidden application values, storage mutation/reset or proof of which script wrote a value. |
-| S08 Realtime / multi-target | Native selected-path WS/SSE direction/format/bytes, optional bounded schema-selected JSON data, supported handshake/close metadata, target-generation observations. Real isolated Aevia bilateral drawing, reload, disconnect/reconnect and independent SQLite/UI checks. | A general binary/protobuf decoder, arbitrary nested workers/frames, complete worker network terminals and whole-browser business causality are not established. |
+| S08 Realtime / multi-target | Native selected-path WS/SSE direction/format/bytes, optional bounded schema-selected JSON data, supported handshake/close metadata, target-generation observations. Real isolated Aevia bilateral drawing, reload, disconnect/reconnect and independent SQLite/UI checks. Explicit CLI-only HTTP evidence for one newly created directly owned main-frame worker, with observed exact bootstrap terminal linked in a real Aevia app. | A general binary/protobuf decoder, arbitrary nested workers/frames, historical worker observation, guaranteed effective bootstrap response and whole-browser business causality are not established. |
 | S09 Controlled simulation | Native new disposable sandbox lease, scoped offline/throttle/cache/viewport and limited style probes; safe ownership and cleanup checks. | No general interception/mock engine, interception ownership takeover, arbitrary write replay or changes to a borrowed page. |
 | S10 Sources | Derived exact ordinary v3 source map and pinned build manifest; native one-shot named local value observation with bounded opt-in shapes on explicit owner. | Not a complete debugger: indexed/section mapping, search, general step/pause/conditional/logpoint controls and arbitrary expressions are not comprehensive. |
 | S11 Probes | Native one-shot bounded local probes/cancellation and conservative pause ownership/recovery; scoped event watch and sealed evidence. | Continuous broad debugger instrumentation, arbitrary DOM/XHR/event breaks, general sampling and unambiguous coordination with every external debugger are not established. |
@@ -159,13 +159,12 @@ assertion that other tools cannot perform the same diagnoses.
    evidence, sensitive-data/notice audit and fresh first-use check. Preserve
    the old release. No upload/publish until explicitly requested.
 2. **Close the most important real-app scope gap before panel parity.**
-   Modern apps depend on Workers and iframes. The existing real Aevia
-   pending Worker HTTP response illustrates the need: separately authorized
-   same-origin direct-worker evidence with stable target generations and
-   independent terminal events, without claiming global completeness or
-   broad unrelated capture. Prefer a real matched failure/recovery task to
-   generic protocol expansion. Continue to return unknown if a terminal,
-   owner or generation identity cannot be established.
+   The new explicitly authorized direct-worker CLI closes one real Aevia
+   bootstrap terminal gap without assuming the effective response status
+   or global completeness. Broader existing/nested worker and iframe
+   scope needs separately verified identity and actual investigation demand,
+   not wider automatic subscription. Continue to return unknown for
+   unproved owner, terminal or generation identity.
 3. **Reduce first useful evidence friction.** The tools work, but blind
    tests showed source discovery, multiple profiling/heap calls and mode
    boundaries were costly. Use the shortest normal documented action,

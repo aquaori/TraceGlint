@@ -58,6 +58,9 @@ const index=assetBytes.get('index.html')!.toString('utf8'),main=/src="\/(assets\
 const bundle=assetBytes.get(main)!.toString('utf8');assert.ok(bundle.includes('http://127.0.0.1:4646')&&bundle.includes('ws://127.0.0.1:4646/ws'),'dist no longer uses expected local endpoints')
 const origin='http://127.0.0.1:4646',gatewayKey='FAKE_SECRET_'+randomUUID(),room='682619'
 const faultMode=process.env.TRACEGLINT_AEVIA_DISCONNECT==='1'
+const workerMode=process.env.TRACEGLINT_AEVIA_WORKER_HTTP==='1'
+if(workerMode){assert.equal(repairMode,'');assert.equal(faultMode,false);assert.equal(process.env.TRACEGLINT_AEVIA_ALLOW_QUERY,'1')}
+const workerPaths=Object.keys(manifest).filter(p=>/^assets\/canvasWorker-[A-Za-z0-9_-]+\.js$/.test(p));if(workerMode)assert.equal(workerPaths.length,1,'exact compiled worker asset required');const workerPath=workerMode?'/'+workerPaths[0]:''
 const trackedPeers=faultMode||!!repairMode
 if(faultMode){assert.equal(process.env.TRACEGLINT_AEVIA_ALLOW_QUERY,'1');assert.notEqual(process.env.TRACEGLINT_AEVIA_SOURCE_PROOF,'1')}
 const runDir=mkdtempSync(join(scratch,'real-run-')),db=join(runDir,'isolated.sqlite'),apg=join(runDir,'apg')
@@ -182,7 +185,7 @@ async function stroke(p:Page,pt:XY){
  assert.ok(await canHit(p,pt))
  await p.mouse.move(pt.x,pt.y);await p.mouse.down();await p.mouse.move(pt.x+68,pt.y,{steps:12});await p.mouse.up();await p.mouse.move(100,95);await delay(150)
 }
-let lab:Awaited<ReturnType<typeof fixture>>|undefined,contexts:BrowserContext[]=[],a:ReturnType<typeof attach>|undefined,b:ReturnType<typeof attach>|undefined,attemptPages:Page[]=[]
+let lab:Awaited<ReturnType<typeof fixture>>|undefined,contexts:BrowserContext[]=[],a:ReturnType<typeof attach>|undefined,b:ReturnType<typeof attach>|undefined,c:ReturnType<typeof attach>|undefined,attemptPages:Page[]=[]
 const mark=()=>({utc:new Date().toISOString()})
 try{
  // Bind the compiled artifact's expected default origin only if free.
@@ -211,6 +214,9 @@ try{
  const [pa,pb]=await Promise.all(contexts.map(c=>c.newPage())),wa=wire(pa),wb=wire(pb);attemptPages=[pa,pb]
  const [ja,jb]=await Promise.all([guest(pa,'TraceAlice'),guest(pb,'TraceBob')])
  const aid=(await target(pa)).targetId,bid=(await target(pb)).targetId;assert.notEqual(aid,bid)
+ const workerWitness={A:{created:0,finished:0,statuses:[] as (number|null)[]},B:{created:0,finished:0,statuses:[] as (number|null)[]}},workerResponses:Promise<void>[]= []
+ if(workerMode)for(const [page,side]of [[pa,'A'],[pb,'B']]as const){page.on('worker',w=>{if(w.url()===origin+workerPath)workerWitness[side].created++});page.on('requestfinished',r=>{if(r.url()===origin+workerPath){workerWitness[side].finished++;workerResponses.push(r.response().then(v=>{workerWitness[side].statuses.push(v?.status()??null)}).catch(()=>{workerWitness[side].statuses.push(null)}))}})}
+
  const selectPen=async(p:Page)=>{
 
   const enter=p.getByRole('button',{name:'直接画画'});try{await enter.waitFor({state:'visible',timeout:3000});await enter.click({timeout:2500})}catch{/* card may already have been dismissed */}
@@ -266,6 +272,9 @@ try{
  await a.asyncCmd(['bind',aid]);await b.asyncCmd(['bind',bid])
  const streamArgs=['start','60','--stream','/ws',...(process.env.TRACEGLINT_AEVIA_ALLOW_QUERY==='1'?['--allow-query-metadata']:[])]
  const ar=String((await a.asyncCmd(streamArgs)).run),br=String((await b.asyncCmd(streamArgs)).run)
+ let workerRun:string|undefined
+ if(workerMode){c=attach(lab.port);await c.asyncCmd(['bind',aid]);const armed=await c.asyncCmd(['start','60','--worker-http',workerPath]);assert.equal(armed.state,'armed');workerRun=String(armed.run)}
+
 
  const corridor=await prepareBoard(faultMode?4:2)
  const before=dbTruth(),startA=wa.frames.length,startB=wb.frames.length
@@ -364,6 +373,9 @@ try{
  await delay(250)
  const beforeWire={a:wa.frames.length,b:wb.frames.length}
  const [aseal,bseal]=await Promise.all([a.asyncCmd(['stop',ar],[0,5]),b.asyncCmd(['stop',br],[0,5])])
+ let workerEvidence:any=null
+ if(c&&workerRun){const stopped=await c.asyncCmd(['stop',workerRun],[0,5]),w=await c.asyncCmd(['worker-http',workerRun],[0,5]);await Promise.all(workerResponses);const pageRows=(await c.asyncCmd(['query',workerRun,'requests | where path == '+JSON.stringify(workerPath)+' | select seq,path,method,status,outcome,wireStatus'],[0,5])).rows;assert.ok(pageRows.some((r:any)=>r.path===workerPath&&r.method==='GET'));assert.ok(served.has(workerPath.slice(1)),'real gateway served selected worker script');assert.ok(workerWitness.A.created>=1&&workerWitness.B.created>=1,'independent actual Worker creation required');const boot=w.worker.bootstrap;if(boot?.state==='terminal-linked'){const row=pageRows.find((r:any)=>r.seq===boot.pageSeq);assert.ok(row&&row.outcome===boot.outcome&&row.status===boot.effectiveStatus);assert.equal(boot.terminalSource,'exact-owned-worker-session');assert.ok(boot.effectiveStatus===null||boot.effectiveStatus===200);assert.equal(w.worker.attachedOne,true)}workerEvidence={selectedPeer:'A only',workerPath,independent:workerWitness,native:{state:stopped.state,status:stopped.status,worker:w.worker,rows:w.rows,pageRows,cleanup:stopped.cleanup},terminalLinked:boot?.state==='terminal-linked',note:'Actual independent worker creation/gateway/app oracle; no inferred effective status, no scope claim for other peer or arbitrary workers.'}}
+
  const afterWire={a:wa.frames.slice(),b:wb.frames.slice()}
  const count=async(api:ReturnType<typeof attach>,id:string,source:string,filter='')=>(await api.asyncCmd(['query',id,source+(filter?' | '+filter:'')+' | count'],[0,5])).rows[0].count
  const aud=(api:ReturnType<typeof attach>,id:string)=>count(api,id,'network.requests','where path == "/v2/rooms/'+room+'/admission"')
@@ -481,8 +493,8 @@ try{
   sourceRepairQualification={mode:repairMode,writer:repairMode==="qualify-fault"?faultWriter:"both",variant:variant?.receipt,live:stages,reload:{a:aReloadInk,b:reloadedInk,durableUnchanged:true},gatewayNoBlockedConnections:true,actualFaultIsSourceNotProxy:true,allPersistedVisibleAfterReload:true}
  }
  const committedHashes=new Set(persisted.cmds.map(c=>c.hash)),matchingWire=(s:typeof wa)=>s.frames.filter(f=>f.cmdHash&&committedHashes.has(f.cmdHash)).length
- const receipt={...mark(),nativeSHA256:nativeHash,backend:{head,sourceArchiveSHA256:sourceHash,binarySHA256:backendHash,offlineBuild:true,sourceVariant:variant?.receipt??null,bytes:readFileSync(backendExe).length,goReal:true,goVersion:provenance.goVersion,freshDB:true,signedTestCatalog:catalog,apgPackageHashes:apgHashes,trustPolicy:'require-signed (fixture-only public key)',initial:before,after:persisted,outputBytes:backendOutputBytes},frontend:{artifactManifest:manifest,served:[...served],provenance:'Bytes snapshotted from existing ignored dist; not claimed to match committed backend source',userCheckoutStatusUnchanged:sha(git(['status','--short','--untracked-files=no']))===statusHash,realDualUI:stages,reloadStripHashMatches:readBack,reloadInk:reloadedInk,faultEvidence,sourceRepairQualification},network:{sameOriginTransparentRealGoProxy:true,proxiedHttp,proxiedWs,servedHttpStatuses,unauthorized,deniedExternal,independentFrames:{a:frameCounts(wa.frames),b:frameCounts(wb.frames),duringStrokes:realFrames,socketQueryPresent:true,backendCommandIdMatches:{a:matchingWire(wa),b:matchingWire(wb)}},traceglint:{separateExactTargetDaemons:true,admission:{a:aAdmit,b:bAdmit},aRows,bRows,aSeal:aseal,bSeal:bseal,pendingRequests,parity,queryMetadataOptIn:allow,sourceCompleteness,noBinaryAppDecoderClaim:true}}}
- const file='output/m23-aevia-real-'+Date.now()+'.json';writeFileSync(file,JSON.stringify(receipt,null,2)+'\n',{flag:'wx'});console.log(file,JSON.stringify({stages,readBack,reloadedInk,faultEvidence,sourceRepairQualification,passivePending:pendingRequests,parity,realFrames,admissions:[aAdmit,bAdmit],streams:[aRows,bRows],sourceCompleteness,transport:[aseal.coverage.transport,bseal.coverage.transport],guestCount:persisted.guests,dbCount:persisted.count}))
+ const receipt={...mark(),nativeSHA256:nativeHash,backend:{head,sourceArchiveSHA256:sourceHash,binarySHA256:backendHash,offlineBuild:true,sourceVariant:variant?.receipt??null,bytes:readFileSync(backendExe).length,goReal:true,goVersion:provenance.goVersion,freshDB:true,signedTestCatalog:catalog,apgPackageHashes:apgHashes,trustPolicy:'require-signed (fixture-only public key)',initial:before,after:persisted,outputBytes:backendOutputBytes},frontend:{artifactManifest:manifest,served:[...served],provenance:'Bytes snapshotted from existing ignored dist; not claimed to match committed backend source',userCheckoutStatusUnchanged:sha(git(['status','--short','--untracked-files=no']))===statusHash,realDualUI:stages,reloadStripHashMatches:readBack,reloadInk:reloadedInk,faultEvidence,sourceRepairQualification},network:{sameOriginTransparentRealGoProxy:true,proxiedHttp,proxiedWs,servedHttpStatuses,unauthorized,deniedExternal,independentFrames:{a:frameCounts(wa.frames),b:frameCounts(wb.frames),duringStrokes:realFrames,socketQueryPresent:true,backendCommandIdMatches:{a:matchingWire(wa),b:matchingWire(wb)}},traceglint:{separateExactTargetDaemons:true,admission:{a:aAdmit,b:bAdmit},aRows,bRows,aSeal:aseal,bSeal:bseal,pendingRequests,parity,queryMetadataOptIn:allow,sourceCompleteness,workerEvidence,noBinaryAppDecoderClaim:true}}}
+ const file='output/m23-aevia-real-'+Date.now()+'.json';writeFileSync(file,JSON.stringify(receipt,null,2)+'\n',{flag:'wx'});console.log(file,JSON.stringify({stages,readBack,reloadedInk,faultEvidence,sourceRepairQualification,passivePending:pendingRequests,parity,realFrames,admissions:[aAdmit,bAdmit],streams:[aRows,bRows],sourceCompleteness,workerEvidence,transport:[aseal.coverage.transport,bseal.coverage.transport],guestCount:persisted.guests,dbCount:persisted.count}))
  }
 }catch(error){
  // Only synthetic fixture views, no storage/session values and no raw network payload.
@@ -496,7 +508,7 @@ try{
  }
  throw error
 }finally{
- try{if(a)await a.asyncCmd(['detach'])}finally{try{if(b)await b.asyncCmd(['detach'])}finally{
+ try{if(c)await c.asyncCmd(['detach'],[0,5])}finally{try{if(a)await a.asyncCmd(['detach'])}finally{try{if(b)await b.asyncCmd(['detach'])}finally{
   try{for(const c of contexts)await c.close().catch(()=>{});if(lab)await lab.close()}
   finally{
    try{if(proxyUp){for(const s of openSockets)s.destroy();await new Promise<void>(r=>proxy.close(()=>r()))}}
@@ -507,5 +519,5 @@ try{
     verify(runDir);rmSync(runDir,{recursive:true,force:false,maxRetries:4,retryDelay:150})
    }
   }
- }}
+ }}}
 }

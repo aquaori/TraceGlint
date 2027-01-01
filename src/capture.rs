@@ -60,7 +60,7 @@ pub fn local(raw: &str) -> Result<Url> {
     }
 }
 
-fn path(url: &Url) -> Option<&str> {
+pub(crate) fn path(url: &Url) -> Option<&str> {
     let p = url.path();
     let lower = p.to_ascii_lowercase();
     (p.len() <= 256
@@ -250,6 +250,8 @@ pub struct Run {
     pub topic: Option<crate::streams::Topic>,
     pub ledger: Option<crate::correlation::Ledger>,
     pub generations: Option<crate::generations::Generations>,
+    pub(crate) worker_http: Option<Box<crate::worker_http::Observation>>,
+    pub(crate) worker_network: bool,
     wire: HashMap<String, Wire>,
     early: HashMap<String, crate::preflight::Early>,
     pending: HashMap<String, (usize, f64)>,
@@ -306,6 +308,8 @@ impl Run {
             topic: None,
             ledger: None,
             generations: None,
+            worker_http: None,
+            worker_network: false,
             wire: HashMap::new(),
             early: HashMap::new(),
             pending: HashMap::new(),
@@ -398,6 +402,7 @@ impl Run {
                     .any(|r| r["responseProjection"].is_object())
                 || self.console_projection.is_some()
                     && !self.logs.iter().any(|r| r["consoleProjection"].is_object())))
+            || self.worker_http.as_ref().is_some_and(|w| w.incomplete())
             || self.ledger.as_ref().is_some_and(|l| l.damaged())
             || self
                 .generations
@@ -450,6 +455,7 @@ impl Run {
             || !self.context_stable
             || self.context.is_none()
             || self.generations.is_some()
+            || self.worker_http.is_some()
             || self.ledger.is_some()
             || self.code_path.is_some()
             || self.response_match.is_some()
@@ -484,7 +490,7 @@ impl Run {
         }
     }
     pub fn summary(&self) -> Value {
-        json!({"run":self.id,"target":self.target,"epoch":self.epoch,"state":self.state,
+        let mut v = json!({"run":self.id,"target":self.target,"epoch":self.epoch,"state":self.state,
         "status":if self.partial(){"partial"}else{"ok"},
         "coverage":{"elapsedMs":self.end.unwrap_or_else(||self.start.elapsed()).as_millis(),
             "ttlMs":self.ttl.as_millis(),"pending":self.pending.len(),"unresolvedPreflights":self.early.len(),"dropped":self.dropped+self.topic.as_ref().map_or(0,|t|t.drops),
@@ -493,10 +499,91 @@ impl Run {
             "sourceEnabled":{"network":self.sources.network(),"console":self.sources.console()},"defaultContextStable":self.sources.console().then_some(self.context_stable),"sourceDrops":{"console":self.sources.console().then_some(self.console_drops),"network":self.sources.network().then_some(self.network_drops),"transport":self.topic.as_ref().map_or(0,|t|t.drops)},"transport":self.topic.as_ref().map(|t|json!({"rows":t.rows.len(),"fenced":t.fenced,"gaps":t.gaps,"admittedChannels":t.admitted_channels(),"webSocketChannels":t.channel_rows.len(),"channelDrops":t.channel_drops,"channelGaps":t.channel_gaps,"urlScopeExcludedChannels":t.url_scope_excluded,"queryMetadataAllowed":t.query_metadata,"numericProjection":t.field.is_some(),"valueProjection":t.projection.is_some(),"projectionMatches":t.projection_seen,"projectionDrops":t.projection_drops,"projectionIncomplete":t.projection_incomplete})),"requests":self.sources.network().then_some(self.requests.len()),"console":self.sources.console().then_some(self.logs.len()),
             "codePath":self.code_path,"valueGrantCount":self.projection_count(),"responseMatchRequested":self.response_match.is_some(),"responseValueRequested":self.value_projection.is_some(),"consoleValueRequested":self.console_projection.is_some(),"consoleValueMatches":self.console_projection_seen,
             "scope":match self.sources{Sources::Both=>"main frame HTTP, default world console metadata",Sources::Network=>"main frame HTTP only; console not collected",Sources::Console=>"default world console metadata only; network not collected"},"origin":self.origin,"additionalOrigin":self.extra},
-        "cleanup":if self.end.is_some(){Some(self.cleanup)}else{None}})
+        "cleanup":if self.end.is_some(){Some(self.cleanup)}else{None}});
+        if let Some(w) = &self.worker_http {
+            v["coverage"]["workerHttp"] = w.brief();
+        }
+        v
     }
-
+    pub(crate) fn has_pending_id(&self, id: &str) -> bool {
+        self.pending.contains_key(id) || self.early.contains_key(id)
+    }
+    pub(crate) fn reserve_worker(&mut self) -> Result<()> {
+        let reserve = crate::worker_http::RESERVE;
+        if self.byte_limit.saturating_sub(self.charged) < reserve + 4096 {
+            return Err(crate::INPUT);
+        }
+        self.charged += reserve;
+        Ok(())
+    }
+    pub(crate) fn finish_worker(&mut self, normal: bool, cleanup: bool) {
+        let Some(mut w) = self.worker_http.take() else {
+            return;
+        };
+        w.finish(normal, cleanup);
+        if w.can_link_boot()
+            && let Some(id) = w.selected_id().map(str::to_owned)
+        {
+            if let Some(&(index, start)) = self.pending.get(&id) {
+                let row = &self.requests[index];
+                let exact = row["path"] == w.scope_path()
+                    && row["origin"] == self.origin
+                    && row["method"] == "GET"
+                    && row["epoch"] == 1
+                    && row["hop"] == 0
+                    && row["preflightFor"].is_null();
+                if exact {
+                    let same_response = w.boot_response.as_ref().is_none_or(|v| {
+                        row["status"].is_null() || v["response"]["status"] == row["status"]
+                    });
+                    let terminal_time = w
+                        .boot_terminal
+                        .as_ref()
+                        .and_then(|(_, v)| v["timestamp"].as_f64());
+                    let valid_time = terminal_time.is_some_and(|t| t >= start)
+                        && w.boot_response.as_ref().is_none_or(|v| {
+                            v["timestamp"].as_f64().is_some_and(|t| {
+                                t >= start && terminal_time.is_some_and(|end| t <= end)
+                            })
+                        });
+                    if same_response && valid_time {
+                        let wire = self
+                            .wire
+                            .get(&id)
+                            .filter(|v| v.count == 1)
+                            .and_then(|v| v.value);
+                        if row["status"].is_null()
+                            && let Some(v) = &w.boot_response
+                        {
+                            self.network(&id, "Network.responseReceived", v);
+                        }
+                        if let Some((method, v)) = &w.boot_terminal {
+                            self.network(&id, method, v);
+                        }
+                        let r = &self.requests[index];
+                        w.bootstrap_report = json!({"state":"terminal-linked","pageSeq":r["seq"],"terminalSource":"exact-owned-worker-session","outcome":r["outcome"],"effectiveStatus":r["status"],"effectiveStatusKnown":!r["status"].is_null(),"observedPageWireStatus":wire,"meaning":"Actual terminal on same target/request ID, never infer effective status from wire status."});
+                    } else {
+                        w.invalidate("worker-startup-response-or-time-conflict");
+                    }
+                } else {
+                    w.invalidate("worker-startup-row-scope");
+                }
+            } else if let Some(r) = self.requests.iter().find(|r| {
+                r["id"] == id
+                    && r["hop"] == 0
+                    && r["epoch"] == 1
+                    && r["path"] == w.scope_path()
+                    && r["outcome"] != "pending"
+            }) {
+                w.bootstrap_report = json!({"state":"already-page-terminal","pageSeq":r["seq"],"outcome":r["outcome"],"effectiveStatus":r["status"],"effectiveStatusKnown":!r["status"].is_null()});
+            }
+        }
+        self.worker_http = Some(w);
+    }
     pub fn event(&mut self, p: Packet) {
+        if let Some(w) = self.worker_http.as_mut() {
+            w.observe(&p, &self.sid);
+        }
         let method = p.method.as_deref().unwrap_or("");
         let v = &p.params;
         if method == "Target.detachedFromTarget" && v["sessionId"] == self.sid {
@@ -729,7 +816,7 @@ impl Run {
         }
     }
 
-    fn network(&mut self, id: &str, method: &str, v: &Value) {
+    pub(crate) fn network(&mut self, id: &str, method: &str, v: &Value) {
         let state_key = if self.value_projection.is_some() {
             "responseValueState"
         } else if self.response_match.is_some() {
@@ -854,6 +941,15 @@ impl Run {
                     return;
                 }
                 Some(parent)
+            } else if self.worker_network {
+                if v["loaderId"] != ""
+                    || v["frameId"].as_str().is_some_and(|s| !s.is_empty())
+                    || !self.same(&v["documentURL"])
+                {
+                    self.excluded += 1;
+                    return;
+                }
+                None
             } else {
                 if v["frameId"].as_str().is_none() || v["documentURL"].as_str().is_none() {
                     self.gaps += 1;

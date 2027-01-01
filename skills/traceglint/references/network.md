@@ -56,3 +56,19 @@ return {failures:failures.count,warnings:warnings.count}
 Run traceglint check failure.glint, then traceglint run RUN failure.glint (read-only). Query metadata and count are evidence, not a business verdict. Use ordinary queries for one simple condition; for bounded watch and investigation lifecycle, read the [Glint quickstart](https://github.com/aquaori/TraceGlint/blob/v0.1.0-alpha-2/docs/glint-quickstart.md).
 
 Current development builds also project the browser's exact supported CDP CORS/blocked-reason enums on a correlated `Network.loadingFailed` row. `traceglint inspect failed-requests RUN` shows them in transport failure previews, or query `requests | where outcome == "failed" | select method,path,failureKind,corsError,blockedReason | take 8`. The old `failureKind` stays compatible, even when a more precise enum is observed. Null means absent, unrecognized or not observed, never proof of no policy problem. Check actual server requests and UI/network behavior: a CORS-blocked browser response can follow a real server 200, while a failed preflight may never send the intended method. CSP can prevent a fetch before any correlatable Network request exists. Raw errors, failed parameters, headers and queries are not exported; never infer an absent request from another panel or guess the server outcome. An extra API origin still requires its own explicit capture scope.
+
+## Selected direct Worker HTTP (current development builds only)
+
+If a known, directly owned same-origin Worker will be created by your next
+isolated-page action, `traceglint start 30 --worker-http /worker.js` before
+that action; `traceglint worker-http RUN` checks its lifecycle and
+`traceglint stop RUN` seals before reading `worker-http RUN [offset]`.
+This is opt-in CLI only, not a permission granted by ordinary launch/MCP.
+It never pauses workers or auto-attaches all child targets. The selected
+post-enable HTTP evidence is separate from `requests`. An observed
+bootstrap terminal can close its exact root page request but not turn an
+observed wire status into effective status; global partial may persist.
+Missing/withheld totals are null. An earlier worker, duplicate, changed
+scope or incomplete identity cannot authorize observation. See the
+[current development guide](https://github.com/aquaori/TraceGlint/blob/main/docs/agent-entry.md)
+when using a build that exposes the topic `worker` in `capabilities`.

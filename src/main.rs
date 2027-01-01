@@ -25,6 +25,7 @@ doctor (read-only installation check) | demo (real isolated browser save diagnos
 Keep the returned session secret in TRACEGLINT_SESSION. Expires after 15 idle minutes.
 pages [offset] | bind <targetId> | start [seconds:1..300] | status
 start 60 --sources network|console (metadata only; subscribe to one CDP domain; unselected counts unknown)
+start 30 --worker-http /worker.js; worker-http RUN [offset] (explicit new direct main-frame worker, metadata only; help worker)
 capture-arm <new-ticket-UUID> <targetId> <origin> <seconds:1..60> both|network|console
 capture-status|capture-stop|capture-cancel <ticket> (one-use operator investigation; no bind mutation, no auto-replay)
 investigate <ticket-UUID> <exact-target> <loopback-origin> <max-seconds> <granted-sources> <plan.glint> (arm a metadata plan; external driver acts)
@@ -419,6 +420,9 @@ fn topic_help(topic: &str) -> Result<Value> {
         }
         "launch" => {
             "traceglint launch http://127.0.0.1:PORT/path [--ttl SECONDS] (2..600s, default120). Foreground process starts a unique headless profile, opens the local test page and binds its exact target. The first JSON line is a private ready handoff (session/browserPort/targetId); keep it out of shared logs. Use your existing test driver on that isolated port, start/stop and inspect with the returned session. No rebind, other origins, value projections or control grants; detach, TTL or owner interruption closes the disposable browser. Use attach for separately owned existing browser sessions."
+        }
+        "worker" => {
+            "traceglint start 30 --worker-http /worker.js (5..60s, full explicit isolated-page operator session only). Creates a bounded observation of one new directly owned same-origin worker at exactly this safe script path. Starts before the external action, no pause/autoattach of other targets. Wait for armed; perform actual action while selected worker stays alive; worker-http RUN shows active lifecycle receipt; stop RUN; traceglint worker-http RUN [offset] for separate metadata rows and bootstrap exact target/request ID terminal proof. Earlier history, missing identity/terminal/effective status, close, extra matching worker or document change stay unknown/refused. Main requests remain separate; observed wire status is not effective status. Compact export/compare and default launch/MCP do not grant this new scope."
         }
         "coverage" => {
             "traceglint launch http://127.0.0.1:PORT/path --js-coverage /script.js [--ttl 10..60] (default30)\nRun your authorized actions on the private returned browserPort; no other profiler. traceglint coverage (seal once) and traceglint detach. One exact same-origin script URL without query, one unchanged document and no extra application targets/frames from blank onward. Only V8 represented offset ranges, not full-file percentage or proof of dead code. Precise binary coverage may alter performance/memory; not a performance benchmark. No source text, function names, raw artifact or other URLs returned. Missing/ambiguous scripts or scope loss remain unknown/refused."

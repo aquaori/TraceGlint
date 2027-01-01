@@ -223,6 +223,14 @@ const TOPICS: &[CapabilityTopic] = &[
         sections: &["additional.targets.events", "scope", "limits"],
     },
     CapabilityTopic {
+        name: "worker",
+        purpose: "Observe one new explicitly selected direct main-frame worker's HTTP metadata and bootstrap terminal",
+        authority: "Exact full operator-bound local page and named worker path; metadata discovery, no arbitrary attach/pause or borrowed personal browser",
+        help: "worker",
+        sources: &[],
+        sections: &[],
+    },
+    CapabilityTopic {
         name: "dom",
         purpose: "CSS hidden-control diagnosis, hit test and node accessibility",
         authority: "Read-only, exact bound main document; no caller scripts",
@@ -357,6 +365,9 @@ pub fn capability_topic(name: &str) -> Result<Value> {
     }
     if name == "storage" {
         sections["jsonBoundary"] = json!({"source":"storage.json.boundary","fields":crate::storage::json_boundary_columns(),"form":"operator-authorized sealed program view ref + exact viewPath; Glint view REF path PATH; allow projected values required","maxRetained":8,"maxGapMs":5000,"maxSnapshotMs":2000,"scope":"same bound target/origin and observed first/final document; absent/unavailable distinguished; no event time or causal guarantee"});
+    }
+    if name == "worker" {
+        sections["workerHttp"] = json!({"arm":"start SECONDS --worker-http /script.js (5..60)","read":"worker-http RUN [offset], active lifecycle only or sealed separate safe row preview","owner":"observed new direct worker parentId=bound page, parentFrameId=main frame, browser context same, exact URL after creation and targetId=observed page bootstrap requestId","scope":"one worker lifecycle; no worker autoattach or pause; outside targets ignored; same selected path duplicate or lost identity fences","bounds":"512 KiB reserved from existing byte budget; up to 16 pending direct creation/bootstrap candidates, 12 rows per page","terminal":"exact selected worker terminal can close the page bootstrap pending row; missing effective status stays null/partial, wire not effective","forbidden":"broad worker observation, raw payloads/URLs/target IDs, default launch/MCP, compact case compare/export"});
     }
     if name == "coverage" {
         sections["jsCoverage"] = json!({"scope":"single explicit same-origin exact script path; fresh owner, sole unchanged document","window":"from initial navigation to one seal; 10..60s","bounds":{"scripts":1024,"functions":4096,"ranges":8192,"offsetLimit":16777216,"outputUncoveredRanges":16},"metric":"most-specific nested V8 source-offset use only; executed function-only detail unknown; not UTF-8 bytes, whole-file proportion, dead code or causal proof","performance":"precise collection may alter memory/performance; no performance measurement or default profiling","privacy":"no source or names/raw IDs/other URLs; missing/ambiguous or lost scope unknown/refused"});

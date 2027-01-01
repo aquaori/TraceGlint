@@ -925,6 +925,184 @@ impl Runtime {
         }
         result
     }
+    fn start_worker_http(&mut self, ttl: u64, path: &str) -> Result<Value> {
+        if !(5..=60).contains(&ttl) || !crate::worker_http::valid_path(path) {
+            return Err(INPUT);
+        }
+        self.start(ttl, None, None)?;
+        let armed = (|| -> Result<Value> {
+            let (target, sid, origin, frame, id, started, duration) = {
+                let r = self.active.as_ref().ok_or(MISSING)?;
+                (
+                    r.target.clone(),
+                    r.sid.clone(),
+                    r.origin.clone(),
+                    r.frame.clone(),
+                    r.id,
+                    r.start,
+                    r.ttl,
+                )
+            };
+            let info = self.call(None, "Target.getTargetInfo", json!({"targetId":target}))?;
+            let t = &info["targetInfo"];
+            let ctx = t["browserContextId"]
+                .as_str()
+                .filter(|s| !s.is_empty() && s.len() <= 128)
+                .ok_or(Error(
+                    "UNSUPPORTED",
+                    "Worker scope requires browser-provided context identity.",
+                ))?;
+            if t["type"] != "page" || t["targetId"] != target {
+                return Err(STALE);
+            }
+            let r = self.active.as_mut().ok_or(MISSING)?;
+            r.reserve_worker()?;
+            let mut w = crate::worker_http::Observation::new(
+                path,
+                &origin,
+                (&target, &frame, ctx),
+                id,
+                started,
+                duration,
+            )?;
+            // This independent browser CDP connection only discovers worker
+            // metadata. No auto-attach or pause, and no child domain yet.
+            w.discovery = true;
+            r.worker_http = Some(Box::new(w));
+            self.call(
+                None,
+                "Target.setDiscoverTargets",
+                json!({"discover":true,"filter":[{"type":"worker"},{"exclude":true}]}),
+            )?;
+            let tree = self.call(Some(&sid), "Page.getFrameTree", json!({}))?;
+            let r = self.active.as_mut().ok_or(MISSING)?;
+            let f = &tree["frameTree"]["frame"];
+            if r.state != "armed"
+                || r.epoch != 1
+                || f["id"] != frame
+                || f["loaderId"].as_str() != r.initial_loader.as_deref()
+                || f["url"]
+                    .as_str()
+                    .and_then(|s| local(s).ok())
+                    .is_none_or(|u| u.origin().ascii_serialization() != origin)
+            {
+                return Err(STALE);
+            }
+            r.worker_http.as_mut().ok_or(MISSING)?.ready = true;
+            Ok(r.summary())
+        })();
+        if armed.is_err() && self.finish("cancelled")?["cleanup"] != true {
+            return Err(Error("CLEANUP_INCOMPLETE", "Detach this runtime."));
+        }
+        armed
+    }
+    fn tick_selected_worker(&mut self) {
+        let Some(target) = self
+            .active
+            .as_mut()
+            .filter(|r| {
+                r.state == "armed"
+                    && r.epoch == 1
+                    && r.ttl.saturating_sub(r.start.elapsed()) > Duration::from_secs(1)
+            })
+            .and_then(|r| r.worker_http.as_mut())
+            .and_then(|w| w.take_candidate())
+        else {
+            return;
+        };
+        // An exact new lifecycle, original page request ID and target ID
+        // match before this one voluntary, non-pausing direct attachment.
+        let reply = self.call(
+            None,
+            "Target.attachToTarget",
+            json!({"targetId":target,"flatten":true}),
+        );
+        let sid = reply.ok().and_then(|v| {
+            v["sessionId"]
+                .as_str()
+                .filter(|s| !s.is_empty() && s.len() <= 128)
+                .map(str::to_owned)
+        });
+        let Some(sid) = sid else {
+            if let Some(w) = self.active.as_mut().and_then(|r| r.worker_http.as_mut()) {
+                w.invalidate("worker-attachment-failed");
+            }
+            return;
+        };
+        if let Some(w) = self.active.as_mut().and_then(|r| r.worker_http.as_mut()) {
+            w.attached(sid.clone());
+        }
+        let attached_proof = self
+            .active
+            .as_ref()
+            .and_then(|r| r.worker_http.as_ref())
+            .is_some_and(|w| w.attachment_confirmed());
+        if !attached_proof {
+            let info = self.call(None, "Target.getTargetInfo", json!({"targetId":target}));
+            if let Some(w) = self.active.as_mut().and_then(|r| r.worker_http.as_mut())
+                && !info
+                    .as_ref()
+                    .ok()
+                    .is_some_and(|v| w.exact_target(&v["targetInfo"]))
+            {
+                w.invalidate("worker-attachment-identity-unconfirmed");
+            }
+        }
+        let safe = self.active.as_ref().is_some_and(|r| {
+            r.state == "armed"
+                && r.epoch == 1
+                && r.start.elapsed() < r.ttl
+                && r.worker_http.as_ref().is_some_and(|w| w.can_enable())
+        });
+        if safe {
+            let enabled = self
+                .call(Some(&sid), "Network.enable", json!({"maxPostDataSize":0}))
+                .is_ok();
+            if let Some(w) = self.active.as_mut().and_then(|r| r.worker_http.as_mut()) {
+                if enabled {
+                    w.enabled();
+                } else {
+                    w.invalidate("worker-network-enable-failed");
+                }
+            }
+        } else if let Some(w) = self.active.as_mut().and_then(|r| r.worker_http.as_mut()) {
+            w.invalidate("worker-scope-changed-before-enable");
+        }
+    }
+    fn close_worker_subscription(&mut self) -> bool {
+        let Some(w) = self.active.as_mut().and_then(|r| r.worker_http.as_mut()) else {
+            return true;
+        };
+        w.closing = true;
+        let (sid, uncertain) = w.cleanup_session();
+        let discovery = w.discovery;
+        let mut detached = !uncertain && (w.detached || sid.is_none());
+        if let Some(sid) = sid
+            && !detached
+        {
+            // A previously attached CDP session is released even if enable
+            // failed. A witnessed exact detach is also proof of release.
+            let _ = self.call(Some(&sid), "Network.disable", json!({}));
+            detached = self
+                .active
+                .as_ref()
+                .and_then(|r| r.worker_http.as_ref())
+                .is_some_and(|w| w.detached)
+                || self
+                    .call(None, "Target.detachFromTarget", json!({"sessionId":sid}))
+                    .is_ok();
+            detached |= self
+                .active
+                .as_ref()
+                .and_then(|r| r.worker_http.as_ref())
+                .is_some_and(|w| w.detached);
+        }
+        let undiscovered = !discovery
+            || self
+                .call(None, "Target.setDiscoverTargets", json!({"discover":false}))
+                .is_ok();
+        !uncertain && detached && undiscovered
+    }
     fn start_targets(&mut self, ttl: u64, nested: bool) -> Result<Value> {
         self.start(ttl, None, None)?;
         let r = self.active.as_mut().ok_or(MISSING)?;
@@ -1109,6 +1287,7 @@ impl Runtime {
             None
         };
         let flushed = reason != "done" || final_tree.is_some();
+        let worker_cleanup = self.close_worker_subscription();
         let mut r = self.active.take().ok_or(MISSING)?;
         r.final_document = if r.state == "armed" {
             final_tree.as_ref().and_then(|t| {
@@ -1163,7 +1342,14 @@ impl Runtime {
         }
         r.cleanup = self
             .call(None, "Target.detachFromTarget", json!({"sessionId":sid}))
-            .is_ok();
+            .is_ok()
+            && worker_cleanup;
+        if r.worker_http.is_some() {
+            if !r.cleanup {
+                self.browser.close_transport();
+            }
+            r.finish_worker(r.state == "done" && r.same_document_stop, r.cleanup);
+        }
         if !r.cleanup
             && self
                 .tickets
@@ -1206,6 +1392,7 @@ impl Runtime {
             && let Some(g)=self.active.as_mut().and_then(|r|r.generations.as_mut()){
                 g.lost+=1;
             }
+        self.tick_selected_worker();
         self.expire();
     }
     fn expire(&mut self) {
@@ -1254,6 +1441,12 @@ impl Runtime {
     // query strings, function names, browser target IDs or content derivatives.
     fn export(&self, id: u64) -> Result<Value> {
         let r = self.run(id)?;
+        if r.worker_http.is_some() {
+            return Err(Error(
+                "UNSUPPORTED",
+                "This explicit worker scope uses worker-http RUN; compact case export does not yet cover it.",
+            ));
+        }
         if r.end.is_none() {
             return Err(BUSY);
         }
@@ -1333,6 +1526,12 @@ impl Runtime {
 
     fn compare(&self, old: u64, new: u64) -> Result<Value> {
         let (x, y) = (self.run(old)?, self.run(new)?);
+        if x.worker_http.is_some() || y.worker_http.is_some() {
+            return Err(Error(
+                "INCOMPARABLE_SCOPE",
+                "Explicit worker captures are not included in compact case comparison; inspect worker-http RUN.",
+            ));
+        }
         if x.target != y.target
             || x.origin != y.origin
             || x.sources != y.sources
@@ -1715,6 +1914,20 @@ impl Runtime {
                 Some(id.parse().map_err(|_| INPUT)?),
             ),
             ["correlate", id] => crate::correlation::report(self.run(number(id)?)?),
+            ["start", s, "--worker-http", path] => self.start_worker_http(number(s)?, path),
+            ["worker-http", run] | ["worker-http", run, _] => {
+                let id = number(run)?;
+                let r = self.run(id)?;
+                let offset = a
+                    .get(2)
+                    .map(|s| s.parse::<usize>().map_err(|_| INPUT))
+                    .transpose()?
+                    .unwrap_or(0);
+                r.worker_http
+                    .as_ref()
+                    .ok_or(MISSING)?
+                    .report(id, offset, r.partial())
+            }
             ["start", s, "--targets"] => self.start_targets(number(s)?, false),
             ["start", s, "--targets", "--nested"] => self.start_targets(number(s)?, true),
             ["sandbox-open", url, ttl] => self.open_control(url, number(ttl)?),
