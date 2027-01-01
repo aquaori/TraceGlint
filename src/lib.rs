@@ -7,6 +7,7 @@ pub mod casefile;
 mod cdp;
 mod console_values;
 mod correlation;
+mod coverage;
 mod debug_values;
 mod debugger;
 mod generations;

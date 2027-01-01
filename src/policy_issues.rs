@@ -7,11 +7,11 @@ use std::collections::BTreeMap;
 
 pub(crate) const SCOPE: Error = Error(
     "PERMISSION_DENIED",
-    "Policy issues require a fresh explicit --policy-issues launcher and a single unchanged main document with no other targets/frames throughout observation. No issue details are returned after scope loss.",
+    "CSP issues and JS coverage require their corresponding explicit fresh launcher and a single unchanged main document with no other targets/frames throughout observation. No observation result is returned after scope loss.",
 );
 pub(crate) const CLEANUP: Error = Error(
     "CLEANUP_INCOMPLETE",
-    "The policy issue observation could not confirm cleanup. Detach and close this disposable launcher; no issue result was released.",
+    "The isolated observation could not confirm cleanup. Detach and close this disposable launcher; no issue result was released.",
 );
 const MAX_NOTIFICATIONS: u32 = 128;
 const MAX_GROUPS: usize = 16;
@@ -116,6 +116,8 @@ fn inventory(targets: &Value, expected: &str) -> Option<BTreeMap<String, Browser
 
 pub(crate) struct PolicyAudit {
     pub sid: String,
+    pub coverage: Option<crate::coverage::Spec>,
+    pub coverage_result: Option<Result<Value>>,
     target: String,
     origin: String,
     initial_system: BTreeMap<String, BrowserInfrastructure>,
@@ -145,15 +147,15 @@ impl PolicyAudit {
     ) -> Result<Self> {
         let frame = frame_root(tree).ok_or(Error(
             "PERMISSION_DENIED",
-            "Policy issue scope refused: initial frame inventory not a sole main frame.",
+            "Isolated observation scope refused: initial frame inventory not a sole main frame.",
         ))?;
         if frame["url"] != "about:blank" {
             return Err(Error(
                 "PERMISSION_DENIED",
-                "Policy issue scope refused: initial document not blank.",
+                "Isolated observation scope refused: initial document not blank.",
             ));
         }
-        let initial_system=inventory(targets,&target).ok_or(Error("PERMISSION_DENIED","Policy issue scope refused: initial target inventory has an unrecognized extra target."))?;
+        let initial_system=inventory(targets,&target).ok_or(Error("PERMISSION_DENIED","Isolated observation scope refused: initial target inventory has an unrecognized extra target."))?;
         let frame = frame["id"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -161,6 +163,8 @@ impl PolicyAudit {
             .to_owned();
         Ok(Self {
             sid,
+            coverage: None,
+            coverage_result: None,
             target,
             origin,
             initial_system,
@@ -191,7 +195,7 @@ impl PolicyAudit {
         Error(
             "PERMISSION_DENIED",
             self.invalid_reason.unwrap_or(
-                "Policy issue scope refused: the exact fresh sole main frame could not be proven.",
+                "Isolated observation scope refused: the exact fresh sole main frame could not be proven.",
             ),
         )
     }
@@ -201,7 +205,7 @@ impl PolicyAudit {
             || self.seen_loader.as_deref().is_some_and(|v| v != loader)
         {
             self.invalidate(
-                "Policy issue scope refused: initial navigation identity did not match.",
+                "Isolated observation scope refused: initial navigation identity did not match.",
             );
         }
         self.loader = Some(loader.to_owned());
@@ -209,7 +213,7 @@ impl PolicyAudit {
     pub(crate) fn verify(&mut self, tree: &Value, targets: &Value) {
         if inventory(targets, &self.target).as_ref() != Some(&self.initial_system) {
             self.invalidate(
-                "Policy issue scope refused: target inventory is not a sole exact page.",
+                "Isolated observation scope refused: target inventory is not a sole exact page.",
             );
             return;
         }
@@ -219,7 +223,7 @@ impl PolicyAudit {
                 && self.loader.is_some()
                 && document_origin(&f["url"], &self.origin)
         }) {
-            self.invalidate("Policy issue scope refused: final main frame, loader, origin or child inventory changed.");
+            self.invalidate("Isolated observation scope refused: final main frame, loader, origin or child inventory changed.");
         }
     }
     pub(crate) fn ready(&mut self) {
@@ -249,20 +253,20 @@ impl PolicyAudit {
                             .and_then(|id| self.initial_system.get(id))
                             .is_some_and(|known| infrastructure(t) == Some(*known));
                         if !stable_system {
-                            self.invalidate("Policy issue scope refused: another target or target type was observed.");
+                            self.invalidate("Isolated observation scope refused: another target or target type was observed.");
                         }
                     } else if !t["openerId"].is_null() || !allowed_url {
-                        self.invalidate("Policy issue scope refused: observed target location escaped the initial blank or exact local origin.");
+                        self.invalidate("Isolated observation scope refused: observed target location escaped the initial blank or exact local origin.");
                     }
                 }
                 Some("Target.targetDestroyed" | "Target.targetCrashed") => {
-                    self.invalidate("Policy issue scope refused: target lifetime changed.");
+                    self.invalidate("Isolated observation scope refused: target lifetime changed.");
                 }
                 Some("Target.detachedFromTarget")
                     if a["sessionId"] == self.sid && !self.closing_session =>
                 {
                     self.invalidate(
-                        "Policy issue scope refused: observer target session detached.",
+                        "Isolated observation scope refused: observer target session detached.",
                     );
                 }
                 _ => {}
@@ -277,11 +281,11 @@ impl PolicyAudit {
             // permanently fences the summary, rather than examining today's DOM.
             Some("Page.frameAttached" | "Page.frameDetached" | "Inspector.targetCrashed") => {
                 self.invalidate(
-                    "Policy issue scope refused: frame attachment, detachment or crash observed.",
+                    "Isolated observation scope refused: frame attachment, detachment or crash observed.",
                 );
             }
             Some("Page.frameStartedLoading") if self.ready => {
-                self.invalidate("Policy issue scope refused: another frame load started after initial readiness.");
+                self.invalidate("Isolated observation scope refused: another frame load started after initial readiness.");
             }
             Some("Page.frameNavigated") => {
                 let f = &a["frame"];
@@ -289,24 +293,27 @@ impl PolicyAudit {
                     || f["id"] != self.frame
                     || !document_origin(&f["url"], &self.origin)
                 {
-                    self.invalidate("Policy issue scope refused: navigation outside exact sole main frame or origin.");
+                    self.invalidate("Isolated observation scope refused: navigation outside exact sole main frame or origin.");
                     return;
                 }
                 let Some(loader) = f["loaderId"].as_str().filter(|s| !s.is_empty()) else {
                     self.invalidate(
-                        "Policy issue scope refused: navigation loader identity was absent.",
+                        "Isolated observation scope refused: navigation loader identity was absent.",
                     );
                     return;
                 };
                 if self.loader.as_deref().is_some_and(|v| v != loader)
                     || self.seen_loader.as_deref().is_some_and(|v| v != loader)
                 {
-                    self.invalidate("Policy issue scope refused: second document loader observed.");
+                    self.invalidate(
+                        "Isolated observation scope refused: second document loader observed.",
+                    );
                     return;
                 }
                 self.seen_loader = Some(loader.to_owned());
             }
-            Some("Audits.issueAdded") => self.issue(&a["issue"]),
+            Some("Audits.issueAdded") if self.coverage.is_none() => self.issue(&a["issue"]),
+            Some("Profiler.preciseCoverageDeltaUpdate"|"Profiler.consoleProfileStarted"|"Profiler.consoleProfileFinished") if self.coverage.is_some()=> self.invalidate("Isolated observation scope refused: unexpected profiler activity during exclusive coverage."),
             _ => {}
         }
     }
@@ -344,9 +351,18 @@ impl PolicyAudit {
         if !self.finished || !self.cleanup {
             return Err(CLEANUP);
         };
-        if self.invalid {
+        if self.invalid || !self.ready || self.loader.is_none() {
             return Err(self.scope_error());
         };
+        if self.coverage.is_some() {
+            let mut v = self
+                .coverage_result
+                .as_ref()
+                .ok_or(crate::MISSING)?
+                .clone()?;
+            v["cleanup"] = json!(true);
+            return Ok(v);
+        }
         let rows:Vec<_>=self.groups.iter().map(|((v,report,directive),n)|json!({"code":"ContentSecurityPolicyIssue","violationType":v,"reportOnly":report,"directive":directive,"notifications":n})).collect();
         let retained = self.groups.values().sum::<u32>();
         Ok(

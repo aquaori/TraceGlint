@@ -19,6 +19,7 @@ const IPC: Error = Error(
 );
 const HELP: &str = "traceglint attach --port <isolated Chromium port>   (loopback only)
 traceglint launch http://127.0.0.1:PORT/path [--ttl SECONDS] (foreground owned headless browser + exact bound target, private ready JSON, 2..600s)
+traceglint launch URL --js-coverage /script.js [--ttl 10..60]; coverage; detach (isolated precise JS only, help coverage)
 traceglint mcp --investigation-manifest <absolute local grant.json> (native stdio; one investigation, host session required)
 doctor (read-only installation check) | demo (real isolated browser save diagnosis and retest)
 Keep the returned session secret in TRACEGLINT_SESSION. Expires after 15 idle minutes.
@@ -184,8 +185,10 @@ fn serve(port: u16) -> Result<()> {
     serve_runtime(Runtime::connect(port)?, None)?;
     Ok(())
 }
-fn launch(raw: &str, ttl: u64, policy_issues: bool) -> Result<Value> {
-    let (owner, runtime) = if policy_issues {
+fn launch(raw: &str, ttl: u64, policy_issues: bool, coverage_path: Option<&str>) -> Result<Value> {
+    let (owner, runtime) = if let Some(path) = coverage_path {
+        traceglint::artifacts::OwnedLaunch::open_coverage(raw, path, ttl)?
+    } else if policy_issues {
         traceglint::artifacts::OwnedLaunch::open_policy(raw, ttl)?
     } else {
         traceglint::artifacts::OwnedLaunch::open(raw, ttl)?
@@ -220,12 +223,16 @@ fn serve_runtime(
         ready["origin"] = json!(o.origin);
         ready["ttlSeconds"] = json!(o.ttl);
         ready["headless"] = json!(true);
-        ready["scope"] = json!(if o.policy_issues {
+        ready["scope"] = json!(if o.js_coverage {
+            "exact-owned-test-page-js-coverage"
+        } else if o.policy_issues {
             "exact-owned-test-page-policy-issues"
         } else {
             "exact-owned-test-page-metadata"
         });
-        ready["next"] = json!(if o.policy_issues {
+        ready["next"] = json!(if o.js_coverage {
+            "Keep session private. Use your authorized driver only for test actions on the disposable browserPort; do not start any other profiler. Run coverage once to seal the selected script, then detach. This precise coverage can affect performance. No additional application target/frame or second document; generic capture disabled."
+        } else if o.policy_issues {
             "Keep session private. Use your authorized test driver on this disposable browserPort. Run issues once to seal CSP notifications, then detach. No additional application targets, child frames or second document; only fixed initial Chrome infrastructure is excluded. No generic capture in this mode."
         } else {
             "Keep the session private. Connect your authorized test driver to the disposable browserPort, start observation (no bind needed), stop and inspect, then detach. The foreground launcher closes its own browser."
@@ -413,6 +420,9 @@ fn topic_help(topic: &str) -> Result<Value> {
         "launch" => {
             "traceglint launch http://127.0.0.1:PORT/path [--ttl SECONDS] (2..600s, default120). Foreground process starts a unique headless profile, opens the local test page and binds its exact target. The first JSON line is a private ready handoff (session/browserPort/targetId); keep it out of shared logs. Use your existing test driver on that isolated port, start/stop and inspect with the returned session. No rebind, other origins, value projections or control grants; detach, TTL or owner interruption closes the disposable browser. Use attach for separately owned existing browser sessions."
         }
+        "coverage" => {
+            "traceglint launch http://127.0.0.1:PORT/path --js-coverage /script.js [--ttl 10..60] (default30)\nRun your authorized actions on the private returned browserPort; no other profiler. traceglint coverage (seal once) and traceglint detach. One exact same-origin script URL without query, one unchanged document and no extra application targets/frames from blank onward. Only V8 represented offset ranges, not full-file percentage or proof of dead code. Precise binary coverage may alter performance/memory; not a performance benchmark. No source text, function names, raw artifact or other URLs returned. Missing/ambiguous scripts or scope loss remain unknown/refused."
+        }
         "issues" => {
             "traceglint launch http://127.0.0.1:PORT/path --policy-issues [--ttl 5..60] (default 30). Separate explicit fresh private browser from blank page; keep the ready session private. Use your actual driver, then traceglint issues to seal the bounded CSP notification summary and traceglint detach. Exact sole main frame and unchanged document for its lifetime; any added target/frame or second navigation fences results. No generic capture, raw details or borrowed pages. CDP notifications may replay and do not establish timing or unique issue count."
         }
@@ -554,12 +564,17 @@ fn cli() -> Result<Value> {
             sources.to_string(),
             file(path)?,
         ]),
-        ["launch", raw] => launch(raw, 120, false),
-        ["launch", raw, "--ttl", ttl] => launch(raw, ttl.parse().map_err(|_| INPUT)?, false),
-        ["launch", raw, "--policy-issues"] => launch(raw, 30, true),
+        ["launch", raw] => launch(raw, 120, false, None),
+        ["launch", raw, "--ttl", ttl] => launch(raw, ttl.parse().map_err(|_| INPUT)?, false, None),
+        ["launch", raw, "--policy-issues"] => launch(raw, 30, true, None),
         ["launch", raw, "--policy-issues", "--ttl", ttl]
         | ["launch", raw, "--ttl", ttl, "--policy-issues"] => {
-            launch(raw, ttl.parse().map_err(|_| INPUT)?, true)
+            launch(raw, ttl.parse().map_err(|_| INPUT)?, true, None)
+        }
+        ["launch", raw, "--js-coverage", path] => launch(raw, 30, false, Some(path)),
+        ["launch", raw, "--js-coverage", path, "--ttl", ttl]
+        | ["launch", raw, "--ttl", ttl, "--js-coverage", path] => {
+            launch(raw, ttl.parse().map_err(|_| INPUT)?, false, Some(path))
         }
         ["attach", "--port", n] => attach(n.parse().map_err(|_| INPUT)?),
         ["__serve", n] => {

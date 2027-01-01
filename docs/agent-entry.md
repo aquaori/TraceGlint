@@ -319,3 +319,85 @@ or arbitrary causality.
 Final optimized Windows binary SHA-256
 `961affcf0f6514e96541a827416905b2d8f844de81b9c2b64b1334dc787a12b2`
 (4,318,720 bytes); `lab/m51-json-boundary.ts` actual test.
+
+
+## Selected-script JavaScript coverage (development source)
+
+To inspect which ranges of a local JavaScript script were exercised during
+a specified test, use a separate explicitly authorized fresh browser:
+
+```text
+traceglint help coverage
+traceglint launch http://127.0.0.1:4173/ --js-coverage /assets/app.js --ttl 30
+# Keep the ready handoff private; reproduce using your existing test driver.
+traceglint coverage
+traceglint detach
+```
+
+This starts actual V8 precise binary coverage before navigation, requests
+block detail and seals the one observation, then disables the profiler. It
+may change memory/performance ([V8 explanation](https://v8.dev/blog/javascript-code-coverage));
+do not use it as a performance benchmark or run another profiler during this
+exclusive test. The `--ttl` range is 10-60 seconds. Only the explicit safe
+same-origin script path, without query or fragment, is selected from the
+protocol response. CSP/ordinary launch and borrowed pages do not grant this
+mode, and generic capture is disabled within it. It shares the exact
+fresh single-document lifetime guard with CSP review. Transient extra child
+frames, workers, app tabs or a new document fence the results, not merely
+the final DOM. Unrecognized browser-infrastructure targets also cause
+conservative refusal; this can happen even with a new Chrome profile.
+No browser sandbox/security flags are weakened to make it work.
+
+The native analyzer counts non-overlapping, most-specific reported V8
+source-offset intervals. It does not count an outer executed block over
+its unexecuted inner block, treat an invoked function without block
+detail as fully used, or assume missing intervals were not executed.
+`representedUnits` is only `usedUnits + uncoveredUnits + unknownUnits`
+of the reported intervals. The output includes the bounded observed
+envelope, unrepresented internal gaps, and at most 16 largest uncovered
+intervals (half-open start/end; explicit total and truncation). A missing
+selected script means unknown, and duplicate exact URL records or
+conflicting/crossing ranges fail rather than produce a percentage.
+A script's reported URL is not proof of a unique load, file bytes or
+source identity: dynamically assigned source labels can collide and
+identical repeated script loads may use one V8 script record. No script
+source, function names, raw script IDs, other URLs or full-file/dead-code
+conclusions. Bounds: 1,024 returned script records, 4,096 functions and
+8,192 intervals for the selected script, source offset limit 16 Mi units,
+plus the existing CDP transport limits. The mode is intentionally small,
+not CSS coverage, an unrestricted browser profiler or an audit engine.
+
+Actual Windows Chrome 159 fixture results (UTF-8 response with Chinese
+characters and emoji; the offsets matched UTF-16 code units, not UTF-8
+bytes): a 345-unit script (351 UTF-8 bytes) yielded 216 used and 129
+uncovered units, matching actual executed versus unexecuted branches.
+The unchanged pinned [DUEL TodoMVC distribution](https://github.com/tastejs/todomvc/tree/ff43b02e59dfa604386bb382034b2cd07c2bcd8a/examples/duel)
+completed add, complete and clear actions with independent model/UI truth;
+its 14,830 reported units contained 9,291 used and 5,539 uncovered, 99
+disjoint uncovered intervals. In both tests the native output matched an
+independent per-offset raw CDP oracle and the raw coverage captured by
+Playwright in a separate identical page (not concurrent profilers).
+The largest uncovered interval list matched exactly, including truncation.
+Actual absent script returned null counts; two deliberately different
+synthetic script records with the same source URL label returned an
+ambiguity error; an earlier identical-script double load had only one
+protocol script record. Actual borrower/profiler-mode crossover, transient
+child and second-document scopes failed closed. An actual 10s TTL closed
+its own browser/profile/ports; failed startup and results did not authorize
+other targets. Function-only positive coverage remains unknown, verified
+in a malformed/coarse interval unit fixture, not claimed as an observed
+real-browser coarse case.
+
+Final Windows binary SHA-256
+`00ffefee11b29af84ef2e3ace04d123579d24bb9733b1fd9d9600005ad02ac99`
+(4,424,192 bytes). `lab/m52-js-coverage.ts` completed the actual coverage
+suite; Rust (53+1), strict Clippy, TypeScript, ordinary launch including
+wrong-mode refusal, SDK/MCP, focused catalog and M48 CORS/CSP request
+metadata all passed on this binary. The initial final-candidate attempt
+was conservatively refused for unrecognized target inventory. On the
+successful retry, the subsequent shared CSP regression passed its actual
+enforced case but encountered another target-lifetime refusal during
+the report-only owner's startup. The prior full CSP qualification is
+therefore not a full same-binary regression, and reliable startup of
+these narrow special modes remains unproven. No broadened target exemption
+or unsupported whole-browser claim.

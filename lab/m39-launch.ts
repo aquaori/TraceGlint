@@ -106,7 +106,7 @@ try{
  const b=await chromium.connectOverCDP('http://127.0.0.1:'+r.browserPort);clients.add(b)
  const ctx=b.contexts()[0],page=ctx.pages().find(p=>p.url()===appOrigin+'/app')!
  assert.ok(page);assert.equal((await target(page)).targetId,r.targetId);assert.equal(await page.locator('output').innerText(),'0')
- assert.deepEqual((await call(s,['status'])).binding,[r.targetId,appOrigin]);const visible=await call(s,['visibility','button']);assert.equal(visible.result,'no-supported-blocker-observed');assert.equal(visible.cleanup,true);assert.equal(visible.target,r.targetId);assert.equal((await call(s,['issues'],2)).error.code,'LAUNCH_SCOPE')
+ assert.deepEqual((await call(s,['status'])).binding,[r.targetId,appOrigin]);const visible=await call(s,['visibility','button']);assert.equal(visible.result,'no-supported-blocker-observed');assert.equal(visible.cleanup,true);assert.equal(visible.target,r.targetId);assert.equal((await call(s,['issues'],2)).error.code,'LAUNCH_SCOPE');assert.equal((await call(s,['coverage'],2)).error.code,'LAUNCH_SCOPE')
  const sibling=await ctx.newPage();await sibling.goto(appOrigin+'/app')
  const siblingTarget=(await target(sibling)).targetId
  const inv=await call(s,['pages']);assert.equal(inv.matched,1);assert.equal(inv.returned,1);assert.equal(inv.pages[0].targetId,r.targetId);assert.ok(!JSON.stringify(inv).includes(siblingTarget))

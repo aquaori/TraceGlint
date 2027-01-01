@@ -35,6 +35,7 @@ pub struct OwnedLaunch {
     pub origin: String,
     pub ttl: u64,
     pub policy_issues: bool,
+    pub js_coverage: bool,
 }
 
 fn local_url(raw: &str) -> Result<Url> {
@@ -74,7 +75,7 @@ fn owner_call(
 }
 impl OwnedLaunch {
     pub fn open(raw: &str, ttl: u64) -> Result<(Self, Runtime)> {
-        Self::open_mode(raw, ttl, false)
+        Self::open_mode(raw, ttl, false, None)
     }
     pub fn open_policy(raw: &str, ttl: u64) -> Result<(Self, Runtime)> {
         if !(5..=60).contains(&ttl) {
@@ -83,14 +84,32 @@ impl OwnedLaunch {
                 "Policy issues requires an explicit foreground --ttl 5..60 seconds (default 30).",
             ));
         }
-        Self::open_mode(raw, ttl, true)
+        Self::open_mode(raw, ttl, true, None)
     }
-    fn open_mode(raw: &str, ttl: u64, policy_issues: bool) -> Result<(Self, Runtime)> {
+    pub fn open_coverage(raw: &str, path: &str, ttl: u64) -> Result<(Self, Runtime)> {
+        if !(10..=60).contains(&ttl) {
+            return Err(Error(
+                "LAUNCH_TTL",
+                "JS coverage requires an explicit foreground --ttl 10..60 seconds (default 30).",
+            ));
+        }
+        Self::open_mode(raw, ttl, false, Some(path))
+    }
+    fn open_mode(
+        raw: &str,
+        ttl: u64,
+        policy_issues: bool,
+        coverage_path: Option<&str>,
+    ) -> Result<(Self, Runtime)> {
         let url = local_url(raw)?;
         if !(2..=600).contains(&ttl) {
             return Err(TTL);
         }
         let expected = url.origin().ascii_serialization();
+        let coverage = coverage_path
+            .map(|p| crate::coverage::Spec::new(&expected, p))
+            .transpose()?;
+        let isolated = policy_issues || coverage.is_some();
         let guard = Recorder::timed_browser(ttl).map_err(|_| STARTUP)?;
         let port = guard.port;
         let id = guard.browser_id.ok_or(STARTUP)?;
@@ -118,7 +137,7 @@ impl OwnedLaunch {
             // Explicit policy-only mode starts from this verified fresh blank
             // page, retains the same connection, and never relies on today's
             // DOM to infer the absence of earlier child/other target lifetimes.
-            let mut policy = if policy_issues {
+            let mut policy = if isolated {
                 let tree = driver.call(Some(&sid), "Page.getFrameTree", json!({}), |_| {})?;
                 let initial_targets = driver.call(None, "Target.getTargets", json!({}), |_| {})?;
                 let mut audit = PolicyAudit::begin(
@@ -128,13 +147,26 @@ impl OwnedLaunch {
                     &tree,
                     &initial_targets,
                 )?;
+                audit.coverage = coverage.clone();
                 driver.call(
                     None,
                     "Target.setDiscoverTargets",
                     json!({"discover":true}),
                     |p| audit.event(&p),
                 )?;
-                driver.call(Some(&sid), "Audits.enable", json!({}), |p| audit.event(&p))?;
+                if audit.coverage.is_some() {
+                    driver.call(Some(&sid), "Profiler.enable", json!({}), |p| {
+                        audit.event(&p)
+                    })?;
+                    driver.call(
+                        Some(&sid),
+                        "Profiler.startPreciseCoverage",
+                        json!({"callCount":false,"detailed":true,"allowTriggeredUpdates":false}),
+                        |p| audit.event(&p),
+                    )?;
+                } else {
+                    driver.call(Some(&sid), "Audits.enable", json!({}), |p| audit.event(&p))?;
+                }
                 Some(audit)
             } else {
                 None
@@ -241,7 +273,7 @@ impl OwnedLaunch {
                 drop(driver);
                 Runtime::connect_owned(port, id)?
             };
-            if policy_issues {
+            if isolated {
                 runtime.bind_policy_initial(&target, &expected)?;
             } else {
                 let binding = runtime.execute(&["bind".into(), target.clone()])?;
@@ -260,12 +292,13 @@ impl OwnedLaunch {
                     origin: expected,
                     ttl,
                     policy_issues,
+                    js_coverage: coverage.is_some(),
                 },
                 runtime,
             )),
             Err(e) => {
                 guard.close_browser()?;
-                if policy_issues && e.0 == "PERMISSION_DENIED" {
+                if isolated && e.0 == "PERMISSION_DENIED" {
                     Err(e)
                 } else {
                     Err(NAV)
@@ -286,9 +319,10 @@ impl OwnedLaunch {
                 Ok(())
             }
         };
-        if self.policy_issues {
+        if self.policy_issues || self.js_coverage {
             return match a.as_slice() {
-                ["issues"] => fits("5"),
+                ["issues"] if self.policy_issues => fits("5"),
+                ["coverage"] if self.js_coverage => fits("5"),
                 ["status" | "pages" | "detach"] | ["pages", "0"] => Ok(()),
                 _ => Err(crate::policy_issues::SCOPE),
             };

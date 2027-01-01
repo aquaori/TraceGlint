@@ -1528,9 +1528,22 @@ impl Runtime {
         Ok(output)
     }
 
-    // Audits is a one-shot explicit policy-only launch session. There is
+    // CSP Audits or V8 coverage is an explicit one-shot isolated launch. There is
     // never a second independent browser connection between navigation and
     // sealing, so all frame/target lifecycle packets stay in this guard.
+    fn verify_isolated_observation(&mut self, sid: &str) -> Result<()> {
+        let tree = self.call(Some(sid), "Page.getFrameTree", json!({}));
+        let targets = self.call(None, "Target.getTargets", json!({}));
+        let a = self
+            .policy_issues
+            .as_mut()
+            .ok_or(crate::policy_issues::SCOPE)?;
+        match (tree, targets) {
+            (Ok(tree), Ok(targets)) => a.verify(&tree, &targets),
+            _ => a.invalidate("Isolated observation scope refused: final identity query failed."),
+        }
+        Ok(())
+    }
     fn finish_policy_issues(&mut self, report: bool) -> Result<Option<Value>> {
         let Some(policy) = self.policy_issues.as_ref() else {
             if report {
@@ -1553,18 +1566,32 @@ impl Runtime {
             };
         }
         let sid = policy.sid.clone();
-        let audits = self.call(Some(&sid), "Audits.disable", json!({})).is_ok();
-        if report {
-            let tree = self.call(Some(&sid), "Page.getFrameTree", json!({}));
-            let targets = self.call(None, "Target.getTargets", json!({}));
-            let a = self
-                .policy_issues
-                .as_mut()
-                .ok_or(crate::policy_issues::SCOPE)?;
-            match (tree, targets) {
-                (Ok(tree), Ok(targets)) => a.verify(&tree, &targets),
-                _ => a.invalidate("Policy issue scope refused: final identity query failed."),
+        let spec = policy.coverage.clone();
+        if let Some(spec) = &spec
+            && report
+        {
+            // Refuse a known scope loss before requesting any profiler reply.
+            self.verify_isolated_observation(&sid)?;
+            if self.policy_issues.as_ref().is_some_and(|a| !a.invalid) {
+                let raw = self.call(Some(&sid), "Profiler.takePreciseCoverage", json!({}));
+                let reduced = raw.and_then(|v| spec.reduce(&v));
+                self.policy_issues
+                    .as_mut()
+                    .ok_or(crate::policy_issues::SCOPE)?
+                    .coverage_result = Some(reduced);
             }
+        }
+        let domains = if spec.is_some() {
+            let stopped = self
+                .call(Some(&sid), "Profiler.stopPreciseCoverage", json!({}))
+                .is_ok();
+            let disabled = self.call(Some(&sid), "Profiler.disable", json!({})).is_ok();
+            stopped && disabled
+        } else {
+            self.call(Some(&sid), "Audits.disable", json!({})).is_ok()
+        };
+        if report {
+            self.verify_isolated_observation(&sid)?;
         }
         // Keep discovery through the final checks, then remove only our
         // target session and browser-level subscription on this private CDP.
@@ -1585,7 +1612,7 @@ impl Runtime {
             .as_mut()
             .ok_or(crate::policy_issues::SCOPE)?;
         a.finished = true;
-        a.cleanup = audits && detached && undiscovered;
+        a.cleanup = domains && detached && undiscovered;
         if !a.cleanup {
             return Err(crate::policy_issues::CLEANUP);
         }
@@ -1599,16 +1626,19 @@ impl Runtime {
     pub fn execute(&mut self, args: &[String]) -> Result<Value> {
         self.expire();
         let a = args.iter().map(String::as_str).collect::<Vec<_>>();
-        if self.policy_issues.is_some()
-            && !matches!(
-                a.as_slice(),
-                ["issues" | "status" | "detach" | "pages"] | ["pages", "0"]
-            )
-        {
-            return Err(crate::policy_issues::SCOPE);
+        if let Some(observation) = &self.policy_issues {
+            let allowed = match a.as_slice() {
+                ["issues"] => observation.coverage.is_none(),
+                ["coverage"] => observation.coverage.is_some(),
+                ["status" | "detach" | "pages"] | ["pages", "0"] => true,
+                _ => false,
+            };
+            if !allowed {
+                return Err(crate::policy_issues::SCOPE);
+            }
         }
         match a.as_slice() {
-            ["issues"] => self
+            ["issues" | "coverage"] => self
                 .finish_policy_issues(true)?
                 .ok_or(crate::policy_issues::SCOPE),
             ["pages"] | ["pages", _] => {

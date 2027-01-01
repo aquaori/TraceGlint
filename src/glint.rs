@@ -245,6 +245,14 @@ const TOPICS: &[CapabilityTopic] = &[
         sections: &[],
     },
     CapabilityTopic {
+        name: "coverage",
+        purpose: "One selected script's precise V8 source-offset use during a short isolated test",
+        authority: "Explicit fresh --js-coverage owner, no additional application targets/frames or second document; no other profiler",
+        help: "coverage",
+        sources: &[],
+        sections: &[],
+    },
+    CapabilityTopic {
         name: "storage",
         purpose: "Named storage and record state, compare scoped snapshots",
         authority: "Explicit key/field and separate JSON value grant; no arbitrary dump/write or default launch/MCP authority",
@@ -349,6 +357,9 @@ pub fn capability_topic(name: &str) -> Result<Value> {
     }
     if name == "storage" {
         sections["jsonBoundary"] = json!({"source":"storage.json.boundary","fields":crate::storage::json_boundary_columns(),"form":"operator-authorized sealed program view ref + exact viewPath; Glint view REF path PATH; allow projected values required","maxRetained":8,"maxGapMs":5000,"maxSnapshotMs":2000,"scope":"same bound target/origin and observed first/final document; absent/unavailable distinguished; no event time or causal guarantee"});
+    }
+    if name == "coverage" {
+        sections["jsCoverage"] = json!({"scope":"single explicit same-origin exact script path; fresh owner, sole unchanged document","window":"from initial navigation to one seal; 10..60s","bounds":{"scripts":1024,"functions":4096,"ranges":8192,"offsetLimit":16777216,"outputUncoveredRanges":16},"metric":"most-specific nested V8 source-offset use only; executed function-only detail unknown; not UTF-8 bytes, whole-file proportion, dead code or causal proof","performance":"precise collection may alter memory/performance; no performance measurement or default profiling","privacy":"no source or names/raw IDs/other URLs; missing/ambiguous or lost scope unknown/refused"});
     }
     if name == "issues" {
         sections["policyObservation"] = json!({"scope":"one fresh owned document, policy mode only","supported":"ContentSecurityPolicyIssue fixed violation enum/report-only and exact safe directive keyword (otherwise null)","maxNotifications":128,"maxGroups":16,"timing":"may replay; no exact event time, action correlation, unique issue count or missing-issue proof","forbidden":"borrowed page, additional target/frame, second document, raw URL/source/details, arbitrary audit"});

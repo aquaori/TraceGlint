@@ -53,7 +53,7 @@ try{
    // A new arbitrary attach cannot inherit the launcher proof even when
    // it points to the same physical private browser and exact target.
    const borrowed=attach(x.ready.browserPort);try{await borrowed.asyncCmd(['bind',x.ready.targetId]);assert.equal((await borrowed.asyncCmd(['issues'],3)).error.code,'PERMISSION_DENIED')}finally{await borrowed.asyncCmd(['detach'])}
-   assert.equal((await call(x.ready.session,['start','15'],3)).error.code,'PERMISSION_DENIED')
+   assert.equal((await call(x.ready.session,['start','15'],3)).error.code,'PERMISSION_DENIED');assert.equal((await call(x.ready.session,['coverage'],3)).error.code,'PERMISSION_DENIED')
    await click(x.p,'fetch','rejected');await click(x.p,'image','rejected');await click(x.p,'cors','rejected');await raw.c.send('Page.getFrameTree');await delay(30)
    assert.equal(serverLedger.length,0);assert.equal(apiLedger.length,1);assert.ok(raw.cors()>=1);assert.ok([...raw.counts.values()].reduce((a,b)=>a+b,0)>=2)
    const audit=await call(x.ready.session,['issues']);assert.equal(audit.schema,'traceglint.policy-issues.v1');assert.equal(audit.cleanup,true);assert.equal(audit.historicalReplayPossible,true);assert.equal(audit.uniqueIssues,null);assert.ok(audit.rows.every((r:any)=>r.code==='ContentSecurityPolicyIssue'&&r.reportOnly===false));assert.deepEqual(rows(audit),Object.fromEntries(raw.counts));assert.doesNotMatch(JSON.stringify(audit),/FAKE_SECRET|blockedURL|sourceCodeLocation|violatedDirective|failedParameter|issueId/)
