@@ -11,9 +11,15 @@ import {fixture,target} from './browser.ts'
 import {attach,bin} from './client.ts'
 assert.equal(process.platform,'win32')
 const exec=promisify(execFile)
-type Arm='off'|'attached'|'cdp-sink'|'traceglint'
+type Arm='off'|'attached'|'cdp-sink'|'traceglint'|'network-only'|'console-only'
 type Load='ordinary'|'high'
-const schedules:Arm[][]=[
+const selective=process.env.TRACEGLINT_M20_SELECTIVE==='1'
+const schedules:Arm[][]=selective?[
+ ['off','network-only','traceglint','console-only'],
+ ['network-only','console-only','off','traceglint'],
+ ['console-only','traceglint','network-only','off'],
+ ['traceglint','off','console-only','network-only']
+]:[
  ['off','attached','traceglint','cdp-sink'],
  ['attached','cdp-sink','off','traceglint'],
  ['cdp-sink','traceglint','attached','off'],
@@ -91,9 +97,9 @@ for(let block=0;block<schedules.length;block++){
      const id=(await target(lab.page)).targetId,config=loads[load]
      let api:ReturnType<typeof attach>|undefined,child:ChildProcess|undefined,run:string|undefined,coverage:any=null,sealMs=0
      try{
-      if(arm==='attached'||arm==='traceglint'){
+      if(arm==='attached'||arm==='traceglint'||arm==='network-only'||arm==='console-only'){
        api=attach(lab.port);await api.asyncCmd(['bind',id])
-       if(arm==='traceglint')run=String((await api.asyncCmd(['start','30'])).run)
+       if(arm!=='attached')run=String((await api.asyncCmd(['start','30',...(arm==='network-only'?['--sources','network']:arm==='console-only'?['--sources','console']:[])])).run)
       }else if(arm==='cdp-sink'){
        child=fork('lab/m16-cdp-sink.ts',[String(lab.port),id],{env:{...process.env,TRACEGLINT_SESSION:undefined},stdio:['ignore','ignore','ignore','ipc'],windowsHide:true})
        await next(child,'ready')
@@ -111,9 +117,11 @@ for(let block=0;block<schedules.length;block++){
        const st=performance.now(),end=await api.asyncCmd(['stop',run], [0,5]);sealMs=performance.now()-st;run=undefined
        coverage={state:end.state,status:end.status,cleanup:end.cleanup,...end.coverage}
        assert.equal(end.state,'done');assert.equal(end.cleanup,true)
-       assert.equal(end.coverage.requests+end.coverage.sourceDrops.network,expected)
-       assert.equal(end.coverage.console+end.coverage.sourceDrops.console,result.logs)
-       if(load==='ordinary'){assert.equal(end.status,'ok');assert.equal(end.coverage.dropped,0)}
+       if(arm==='console-only'){assert.equal(end.coverage.requests,null);assert.equal(end.coverage.sourceDrops.network,null)}
+       else assert.equal(end.coverage.requests+end.coverage.sourceDrops.network,expected)
+       if(arm==='network-only'){assert.equal(end.coverage.console,null);assert.equal(end.coverage.sourceDrops.console,null)}
+       else assert.equal(end.coverage.console+end.coverage.sourceDrops.console,result.logs)
+       if(load==='ordinary'||arm==='network-only'){assert.equal(end.status,'ok');assert.equal(end.coverage.dropped,0)}
        else{assert.ok(end.status==='partial'&&end.coverage.sourceDrops.console>0,'over-limit burst must report drops')}
       }else if(child){
        const started=performance.now(),sealed=next(child,'sealed');child.send({kind:'seal'});coverage=await sealed;sealMs=performance.now()-started
@@ -139,8 +147,8 @@ const paired=(load:Load,arm:Arm,field:(r:any)=>number|null)=>{
  const diffs=rows.filter(r=>r.load===load&&r.arm===arm).map(r=>{const a=field(r),b=field(rows.find(x=>x.block===r.block&&x.load===load&&x.arm==='off'));return a===null||b===null?null:a-b}).filter((v):v is number=>v!==null)
  return {n:diffs.length,median:diffs.length?median(diffs):null,min:diffs.length?Math.min(...diffs):null,max:diffs.length?Math.max(...diffs):null}
 }
-const summary=(['ordinary','high'] as Load[]).flatMap(load=>(['off','attached','cdp-sink','traceglint'] as Arm[]).map(arm=>{
+const summary=(['ordinary','high'] as Load[]).flatMap(load=>(selective?(['off','traceglint','network-only','console-only'] as Arm[]):(['off','attached','cdp-sink','traceglint'] as Arm[])).map(arm=>{
  const a=rows.filter(r=>r.load===load&&r.arm===arm),med=(f:(r:any)=>number)=>median(a.map(f))
  return {load,arm,n:a.length,pageMs:med(r=>r.work.totalMs),frameP95:med(r=>r.work.frameIntervals.p95),frameWorkP95:med(r=>r.work.frameWork.p95),responseP95:med(r=>r.work.responseLatency.p95),over25:med(r=>r.work.over25),over50:med(r=>r.work.over50),pairedPageDelta:paired(load,arm,r=>r.work.totalMs),pairedFrameP95Delta:paired(load,arm,r=>r.work.frameIntervals.p95),pairedRequestP95Delta:paired(load,arm,r=>r.work.responseLatency.p95),pairedBrowserCpuDelta:paired(load,arm,r=>r.browserCpuDelta),observerCpu:a[0].observerCpuDelta===null?null:med(r=>r.observerCpuDelta),observerWS:a[0].after.observer===null?null:med(r=>r.after.observer.workingSetBytes),observerPrivate:a[0].after.observer===null?null:med(r=>r.after.observer.privateBytes),browserPrivateDelta:paired(load,arm,r=>r.browserPrivateDelta)}
 }))
-const file='output/m16-interference-'+Date.now()+'.json';mkdirSync('output',{recursive:true});writeFileSync(file,JSON.stringify({utc:new Date().toISOString(),chrome,sha256:hash,bytes:readFileSync(bin).length,profile,schedules,loads,rows,summary,limitations:['Four balanced arm positions, four fresh profiles; paired within block; alternating ordinary/high order. Page workload is fixed frame count, not fixed elapsed throughput.','All arms use Playwright and a common measurement CDP connection. Only the sink opens Page/Network/Runtime domains on a separate Node child; it parses messages and counts events. CDP browser work cannot be separated perfectly from transport/client scheduling.','Actual page timings exclude arm/seal and OS sampling; CPU counters include sample window and 100ms settle; browser process-set discontinuities are unknown. Working-set sums double-count shared pages. No native DevTools comparison, rendering on headless test only.','High load is short and exceeds 4096 console rows; loss must be explicit. No long-duration/continuous overhead guarantee, battery or thermal estimate.']},null,2)+'\n',{flag:'wx'});console.log(file,JSON.stringify(summary))
+const file=(selective?'output/m20-interference-':'output/m16-interference-')+Date.now()+'.json';mkdirSync('output',{recursive:true});writeFileSync(file,JSON.stringify({utc:new Date().toISOString(),chrome,sha256:hash,bytes:readFileSync(bin).length,profile,selective,schedules,loads,rows,summary,limitations:['Four balanced arm positions, four fresh profiles; paired within block; alternating ordinary/high order. Page workload is fixed frame count, not fixed elapsed throughput.',selective?'All arms use the same Playwright and measurement connection. The selective arms open Page and only one of Network/Runtime in TraceGlint; unselected events are not recorded, and no conclusions are drawn from missing sources.':'All arms use Playwright and a common measurement CDP connection. The sink independently opens Page/Network/Runtime domains on a separate Node child; it parses messages and counts events. CDP browser work cannot be separated perfectly from transport/client scheduling.','Actual page timings exclude arm/seal and OS sampling; CPU counters include sample window and 100ms settle; browser process-set discontinuities are unknown. Working-set sums double-count shared pages. No native DevTools comparison, rendering on headless test only.','High load is short and exceeds 4096 console rows when console is enabled; loss must be explicit. No long-duration/continuous overhead guarantee, battery or thermal estimate.']},null,2)+'\n',{flag:'wx'});console.log(file,JSON.stringify(summary))

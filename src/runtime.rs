@@ -1,6 +1,6 @@
 use crate::{
     BUSY, DENIED, Error, INPUT, MISSING, Result, STALE,
-    capture::{MAX_RUN_BYTES, MAX_VIEW_BYTES, Run, local},
+    capture::{MAX_RUN_BYTES, MAX_VIEW_BYTES, Run, Sources, local},
     cdp::Browser,
     glint::{self, Output, Plan},
 };
@@ -52,7 +52,7 @@ fn arm_boundary(first: &Value, last: &Value, origin: &str, r: &Run) -> Result<()
         || first["loaderId"] != last["loaderId"]
         || r.epoch != 1
         || r.state != "preparing"
-        || r.context.is_none()
+        || (r.sources.console() && r.context.is_none())
         || last["url"]
             .as_str()
             .and_then(|s| local(s).ok())
@@ -124,6 +124,7 @@ struct StorageView {
     report: Value,
 }
 struct CaptureSetup {
+    sources: Sources,
     route: Option<String>,
     extra: Option<String>,
     grants: crate::projected_capture::Grants,
@@ -479,6 +480,7 @@ impl Runtime {
             ttl,
             binding,
             CaptureSetup {
+                sources: Sources::Both,
                 route: code_path.map(str::to_owned),
                 extra: extra.map(str::to_owned),
                 grants: Default::default(),
@@ -496,9 +498,23 @@ impl Runtime {
             ttl,
             binding,
             CaptureSetup {
+                sources: Sources::Both,
                 route,
                 extra: None,
                 grants,
+            },
+        )
+    }
+    fn start_selective(&mut self, ttl: u64, sources: Sources) -> Result<Value> {
+        let target = self.binding.clone().ok_or(TARGET)?;
+        self.start_config(
+            ttl,
+            target,
+            CaptureSetup {
+                sources,
+                route: None,
+                extra: None,
+                grants: Default::default(),
             },
         )
     }
@@ -683,8 +699,13 @@ impl Runtime {
         } else {
             json!({"maxPostDataSize":0})
         };
-        self.call(Some(sid), "Network.enable", network)?;
-        self.call(Some(sid), "Runtime.enable", json!({}))?;
+        self.active.as_mut().ok_or(MISSING)?.sources = setup.sources;
+        if setup.sources.network() {
+            self.call(Some(sid), "Network.enable", network)?;
+        }
+        if setup.sources.console() {
+            self.call(Some(sid), "Runtime.enable", json!({}))?;
+        }
         let final_tree = self.call(Some(sid), "Page.getFrameTree", json!({}))?;
         let r = self.active.as_mut().ok_or(MISSING)?;
         arm_boundary(frame, &final_tree["frameTree"]["frame"], &origin, r)?;
@@ -752,6 +773,14 @@ impl Runtime {
             None
         };
         r.same_document_stop = r.epoch == 1 && r.final_document.is_some();
+        if reason == "done"
+            && flushed
+            && r.sources.selective()
+            && r.final_document.is_none()
+            && r.state == "armed"
+        {
+            r.state = "scope_changed";
+        }
         r.end = Some(r.start.elapsed());
         if r.state == "armed" {
             r.state = if !flushed {
@@ -846,15 +875,28 @@ impl Runtime {
                 .filter(|row| row["outcome"] == name)
                 .count()
         };
-        Ok(
-            json!({"schema":"traceglint.summary.v1","status":if r.partial(){"partial"}else{"ok"},
+        let mut summary = json!({"schema":"traceglint.summary.v1","status":if r.partial(){"partial"}else{"ok"},
             "run":id,"state":r.state,"cleanup":r.cleanup,"epochs":r.epoch,
             "scope":{"contract":r.scope_contract(),"mainFrame":true,"additionalOrigin":r.extra.is_some(),"integerCodeRequested":r.code_path.is_some()&&r.response_match.is_none()&&r.value_projection.is_none(),"responseMatchRequested":r.response_match.is_some(),"responseValueRequested":r.value_projection.is_some(),"consoleValueRequested":r.console_projection.is_some(),"streamValueRequested":r.topic.as_ref().is_some_and(|t|t.projection.is_some()),"targets":r.generations.is_some(),"nestedTargets":r.generations.as_ref().is_some_and(|g|g.nested),"stream":r.topic.is_some(),"scalarStreamProjection":r.topic.as_ref().is_some_and(|t|t.field.is_some()),"correlationLedger":r.ledger.is_some()},
             "coverage":{"dropped":coverage["dropped"],"gaps":coverage["gaps"],"pending":coverage["pending"],"excluded":coverage["excluded"]},
             "counts":{"requests":r.requests.len(),"console":r.logs.len(),"httpErrors":r.requests.iter().filter(|x|x["status"].as_u64().is_some_and(|n| n>=400)).count(),
             "finished":outcomes("finished"),"redirects":outcomes("redirect"),"cancelled":outcomes("cancelled"),"failed":outcomes("failed")},
-            "meaning":"Observed aggregate counts only. No application success verdict."}),
-        )
+            "meaning":"Observed aggregate counts only. No application success verdict."});
+        if r.sources.selective() {
+            summary["scope"]["networkEnabled"] = json!(r.sources.network());
+            summary["scope"]["consoleEnabled"] = json!(r.sources.console());
+            for metric in crate::casefile::METRICS {
+                if (metric == "console" && !r.sources.console())
+                    || (metric != "console" && !r.sources.network())
+                {
+                    summary["counts"][metric] = Value::Null;
+                }
+            }
+            summary["meaning"] = json!(
+                "Null counts are unobserved (not zero). Other counts cover selected sources only, not application success."
+            );
+        }
+        Ok(summary)
     }
 
     fn projected_console(&self, id: u64) -> Result<Value> {
@@ -898,6 +940,7 @@ impl Runtime {
         let (x, y) = (self.run(old)?, self.run(new)?);
         if x.target != y.target
             || x.origin != y.origin
+            || x.sources != y.sources
             || x.generations.as_ref().map(|g| g.nested) != y.generations.as_ref().map(|g| g.nested)
             || x.ledger.as_ref().map(|l| l.scope_operation())
                 != y.ledger.as_ref().map(|l| l.scope_operation())
@@ -929,13 +972,17 @@ impl Runtime {
             "cancelled",
             "failed",
         ] {
-            delta[key] = json!(
-                b["counts"][key].as_i64().ok_or(SCHEMA)?
-                    - a["counts"][key].as_i64().ok_or(SCHEMA)?
-            );
+            delta[key] = if a["counts"][key].is_null() && b["counts"][key].is_null() {
+                Value::Null
+            } else {
+                json!(
+                    b["counts"][key].as_i64().ok_or(SCHEMA)?
+                        - a["counts"][key].as_i64().ok_or(SCHEMA)?
+                )
+            };
         }
         Ok(
-            json!({"schema":"traceglint.compare.v1","comparisonContract":match x.scope_contract(){6=>"traceglint.bound-scope.v6",5=>"traceglint.bound-scope.v5",4=>"traceglint.bound-scope.v4",3=>"traceglint.bound-scope.v3",_=>"traceglint.bound-scope.v2"},"status":if x.partial() || y.partial(){"partial"}else{"ok"},
+            json!({"schema":"traceglint.compare.v1","comparisonContract":match x.scope_contract(){7=>"traceglint.bound-scope.v7",6=>"traceglint.bound-scope.v6",5=>"traceglint.bound-scope.v5",4=>"traceglint.bound-scope.v4",3=>"traceglint.bound-scope.v3",_=>"traceglint.bound-scope.v2"},"status":if x.partial() || y.partial(){"partial"}else{"ok"},
             "before":a,"after":b,"delta":delta,"businessVerdict":"unknown","next":"Check expected action and independently persisted application state."}),
         )
     }
@@ -952,12 +999,18 @@ impl Runtime {
             coverage_rows = crate::program::coverage(&r.summary());
             &coverage_rows
         } else if plan.source == "network.requests" {
+            if !r.sources.network() {
+                return Err(MISSING);
+            }
             &r.requests
         } else if plan.source == "targets.events" {
             &r.generations.as_ref().ok_or(MISSING)?.rows
         } else if plan.source == "transport.messages" {
             &r.topic.as_ref().ok_or(MISSING)?.rows
         } else {
+            if !r.sources.console() {
+                return Err(MISSING);
+            }
             &r.logs
         };
         let Output {
@@ -1133,6 +1186,9 @@ impl Runtime {
             }
             ["start"] => self.start(60, None, None),
             ["start", s] => self.start(number(s)?, None, None),
+            ["start", s, "--sources", source] => {
+                self.start_selective(number(s)?, Sources::parse(source)?)
+            }
             ["start", s, "--read-code", path] => self.start(number(s)?, Some(path), None),
             ["start", s, "--response-match", route, field, expected] => {
                 let check = crate::response_match::ResponseMatch::new(field, expected)?;
@@ -1300,6 +1356,25 @@ fn number<T: std::str::FromStr>(s: &str) -> Result<T> {
 #[cfg(test)]
 mod arm_tests {
     use super::*;
+    #[test]
+    fn network_only_needs_stable_document_not_runtime_context() {
+        let origin = "http://localhost:3000";
+        let a = json!({"id":"f","loaderId":"a","url":"http://localhost:3000/"});
+        let mut r = Run::new(
+            1,
+            "target".into(),
+            "session".into(),
+            origin.into(),
+            "f".into(),
+            Duration::from_secs(1),
+        );
+        r.sources = Sources::Network;
+        assert!(arm_boundary(&a, &a, origin, &r).is_ok());
+        let b = json!({"id":"f","loaderId":"b","url":"http://localhost:3000/"});
+        assert!(arm_boundary(&a, &b, origin, &r).is_err());
+        r.sources = Sources::Console;
+        assert!(arm_boundary(&a, &a, origin, &r).is_err());
+    }
     #[test]
     fn refuses_changed_or_missing_document_and_context() {
         let origin = "http://localhost:3000";

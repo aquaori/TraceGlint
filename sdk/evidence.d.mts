@@ -1,11 +1,12 @@
 export type EvidenceStatus = 'ok'|'partial';
 export type SealedState = 'done'|'cancelled'|'expired'|'target_closed'|'scope_changed'|'disconnected';
-export type Counts = Readonly<Record<'requests'|'console'|'httpErrors'|'finished'|'redirects'|'cancelled'|'failed',number>>;
+/** Null means this source was not collected, never an observed zero. */
+export type Counts = Readonly<Record<'requests'|'console'|'httpErrors'|'finished'|'redirects'|'cancelled'|'failed',number|null>>;
 export type Coverage = Readonly<Record<'dropped'|'gaps'|'pending'|'excluded',number>>;
 export interface Summary {
  readonly schema:'traceglint.summary.v1'; readonly run:number; readonly epochs:number; readonly state:SealedState; readonly status:EvidenceStatus; readonly cleanup:boolean;
  readonly counts:Counts; readonly coverage:Coverage; readonly businessVerdict:'unknown';
- readonly scope:{readonly mainFrame:true;readonly additionalOrigin:boolean;readonly integerCodeRequested:boolean;readonly extended:Readonly<Record<'targets'|'nestedTargets'|'stream'|'scalarStreamProjection'|'correlationLedger'|'responseMatchRequested'|'responseValueRequested'|'consoleValueRequested'|'streamValueRequested',boolean>>|null};
+ readonly scope:{readonly mainFrame:true;readonly additionalOrigin:boolean;readonly integerCodeRequested:boolean;readonly networkEnabled:boolean;readonly consoleEnabled:boolean;readonly extended:Readonly<Record<'targets'|'nestedTargets'|'stream'|'scalarStreamProjection'|'correlationLedger'|'responseMatchRequested'|'responseValueRequested'|'consoleValueRequested'|'streamValueRequested',boolean>>|null};
 }
 type NumberFilter<F extends string>={field:F;op:'=='|'!='|'<'|'>'|'<='|'>=';value:number};
 type TextFilter<F extends string,V extends string>={field:F;op:'=='|'!=';value:V};

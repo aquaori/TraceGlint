@@ -18,10 +18,14 @@ const map=(v,keys,fn)=>{if(!obj(v))stop('INVALID_EVIDENCE');return frozen(Object
 const json=raw=>{if(typeof raw!=='string'||Buffer.byteLength(raw)>8192)stop('INVALID_EVIDENCE');try{return JSON.parse(raw)}catch{stop('INVALID_EVIDENCE')}}
 function summary(x){
  if(!obj(x)||x.schema!=='traceglint.summary.v1'||!['ok','partial'].includes(x.status)||!states.has(x.state)||!obj(x.scope))stop('INVALID_EVIDENCE')
- const run=int(x.run,true),epochs=int(x.epochs),cleanup=flag(x.cleanup),coverage=map(x.coverage,cov,int),c=map(x.counts,counts,int)
- if(x.scope.mainFrame!==true||c.httpErrors>c.requests||c.finished+c.redirects+c.cancelled+c.failed>c.requests)stop('INVALID_EVIDENCE')
+ const run=int(x.run,true),epochs=int(x.epochs),cleanup=flag(x.cleanup),coverage=map(x.coverage,cov,int),selective=x.scope.contract===7
+ const networkEnabled=selective?flag(x.scope.networkEnabled):true,consoleEnabled=selective?flag(x.scope.consoleEnabled):true
+ if(selective?networkEnabled===consoleEnabled:Object.hasOwn(x.scope,'networkEnabled')||Object.hasOwn(x.scope,'consoleEnabled'))stop('INCONSISTENT_EVIDENCE')
+ if(!obj(x.counts))stop('INVALID_EVIDENCE')
+ const c=frozen(Object.fromEntries(counts.map(k=>{const enabled=k==='console'?consoleEnabled:networkEnabled,v=x.counts[k];if(enabled)return[k,int(v)];if(v!==null)stop('INCONSISTENT_EVIDENCE');return[k,null]})))
+ if(x.scope.mainFrame!==true||(networkEnabled?(c.httpErrors>c.requests||c.finished+c.redirects+c.cancelled+c.failed>c.requests):coverage.pending!==0))stop('INVALID_EVIDENCE')
  if(x.status==='ok'&&(!cleanup||x.state!=='done'||coverage.dropped||coverage.gaps||coverage.pending))stop('INCONSISTENT_EVIDENCE')
- let extended=null;if([2,3,4,5,6].includes(x.scope.contract)){
+ let extended=null;if([2,3,4,5,6,7].includes(x.scope.contract)){
   const contract=x.scope.contract,hasMatch=contract===3,byHttp=x.scope.responseValueRequested??false,byConsole=x.scope.consoleValueRequested??false,byStream=x.scope.streamValueRequested??false
   const values=Number(byHttp)+Number(byConsole)+Number(byStream)
   if(typeof byHttp!=='boolean'||typeof byConsole!=='boolean'||typeof byStream!=='boolean'||(x.scope.responseMatchRequested??false)!==hasMatch
@@ -29,10 +33,11 @@ function summary(x){
     ||((hasMatch||values>0)&&x.scope.integerCodeRequested!==false))stop('INCONSISTENT_EVIDENCE')
   extended=frozen({...map(x.scope,scope2,flag),responseMatchRequested:hasMatch,responseValueRequested:byHttp,consoleValueRequested:byConsole,streamValueRequested:byStream})
   if((extended.nestedTargets&&!extended.targets)||((extended.scalarStreamProjection||extended.correlationLedger)&&!extended.stream)||(byStream&&(!extended.stream||extended.scalarStreamProjection||extended.correlationLedger))
-    ||contract===6&&(extended.stream!==byStream||extended.targets||extended.scalarStreamProjection||extended.correlationLedger||x.scope.additionalOrigin!==false||!['responseValueRequested','consoleValueRequested','streamValueRequested'].every(k=>typeof x.scope[k]==='boolean')))stop('INCONSISTENT_EVIDENCE')
+    ||contract===6&&(extended.stream!==byStream||extended.targets||extended.scalarStreamProjection||extended.correlationLedger||x.scope.additionalOrigin!==false||!['responseValueRequested','consoleValueRequested','streamValueRequested'].every(k=>typeof x.scope[k]==='boolean'))
+    ||contract===7&&(Object.values(extended).some(Boolean)||x.scope.additionalOrigin!==false||x.scope.integerCodeRequested!==false||!['responseMatchRequested','responseValueRequested','consoleValueRequested','streamValueRequested'].every(k=>x.scope[k]===false)))stop('INCONSISTENT_EVIDENCE')
  }
  else if(x.scope.contract!==undefined)stop('UNSUPPORTED_CONTRACT')
- return frozen({schema:x.schema,run,epochs,state:x.state,status:x.status,cleanup,counts:c,coverage,scope:frozen({mainFrame:true,additionalOrigin:flag(x.scope.additionalOrigin),integerCodeRequested:flag(x.scope.integerCodeRequested),extended}),businessVerdict:'unknown'})
+ return frozen({schema:x.schema,run,epochs,state:x.state,status:x.status,cleanup,counts:c,coverage,scope:frozen({mainFrame:true,additionalOrigin:flag(x.scope.additionalOrigin),integerCodeRequested:flag(x.scope.integerCodeRequested),networkEnabled,consoleEnabled,extended}),businessVerdict:'unknown'})
 }
 /** Pure scalar projection. Unknown keys are never copied; no file reads. */
 export const parseSealedSummary=raw=>summary(json(raw))
@@ -148,11 +153,11 @@ export async function openEvidenceReader(options){
   count:(id,q)=>guard([id],async()=>{const plan=countPlan(q),sealed=await snapshot(id);const data=await call(['plan',String(id),JSON.stringify(plan)]);if(data.run!==id||data.source!==plan.source||data.state!==sealed.state||!Array.isArray(data.rows)||data.rows.length!==1)stop('INVALID_EVIDENCE')
    const observed=int(data.rows[0].count),unknown=int(data.unknown);return frozen({run:id,source:plan.source,observed,unknownPredicateRows:unknown,status:sealed.status==='ok'&&data.status==='ok'&&!unknown?'ok':'partial',coverage:sealed.coverage,businessVerdict:'unknown'})}),
   aggregate:(id,q)=>guard([id],async()=>{const plan=aggregatePlan(q),sealed=await snapshot(id);if(!sealed.scope.extended)stop('UNSUPPORTED_AGGREGATES');return aggregateResult({source:plan.source,...plan.steps.at(-1)},await call(['plan',String(id),JSON.stringify(plan)]),sealed)}),
-  compare:(before,after)=>guard([before,after],async()=>{const x=await call(['compare',String(before),String(after)]);if(!['traceglint.bound-scope.v2','traceglint.bound-scope.v3','traceglint.bound-scope.v4','traceglint.bound-scope.v5','traceglint.bound-scope.v6'].includes(x.comparisonContract))stop('UNSUPPORTED_COMPARISON_CONTRACT')
+  compare:(before,after)=>guard([before,after],async()=>{const x=await call(['compare',String(before),String(after)]);if(!['traceglint.bound-scope.v2','traceglint.bound-scope.v3','traceglint.bound-scope.v4','traceglint.bound-scope.v5','traceglint.bound-scope.v6','traceglint.bound-scope.v7'].includes(x.comparisonContract))stop('UNSUPPORTED_COMPARISON_CONTRACT')
    if(x.schema!=='traceglint.compare.v1')stop('INVALID_EVIDENCE');const a=summary(x.before),b=summary(x.after);if(a.run!==before||b.run!==after||!a.scope.extended||!b.scope.extended||x.status!==(a.status==='ok'&&b.status==='ok'?'ok':'partial'))stop('INVALID_EVIDENCE')
-   const sa=a.scope.extended,sb=b.scope.extended,grants=Number(sa.responseValueRequested)+Number(sa.consoleValueRequested)+Number(sa.streamValueRequested),version=grants>=2?6:sa.streamValueRequested?5:grants===1?4:sa.responseMatchRequested?3:2
-   if(sa.responseMatchRequested!==sb.responseMatchRequested||sa.responseValueRequested!==sb.responseValueRequested||sa.consoleValueRequested!==sb.consoleValueRequested||sa.streamValueRequested!==sb.streamValueRequested||x.comparisonContract!==('traceglint.bound-scope.v'+version))stop('INVALID_EVIDENCE')
-   const delta=Object.fromEntries(counts.map(k=>{const d=b.counts[k]-a.counts[k];if(x.delta?.[k]!==d)stop('INVALID_EVIDENCE');return[k,d]}));return frozen({before:a,after:b,delta:frozen(delta),status:x.status,businessVerdict:'unknown'})}),
+   const sa=a.scope.extended,sb=b.scope.extended,grants=Number(sa.responseValueRequested)+Number(sa.consoleValueRequested)+Number(sa.streamValueRequested),version=!(a.scope.networkEnabled&&a.scope.consoleEnabled)?7:grants>=2?6:sa.streamValueRequested?5:grants===1?4:sa.responseMatchRequested?3:2
+   if(a.scope.networkEnabled!==b.scope.networkEnabled||a.scope.consoleEnabled!==b.scope.consoleEnabled||sa.responseMatchRequested!==sb.responseMatchRequested||sa.responseValueRequested!==sb.responseValueRequested||sa.consoleValueRequested!==sb.consoleValueRequested||sa.streamValueRequested!==sb.streamValueRequested||x.comparisonContract!==('traceglint.bound-scope.v'+version))stop('INVALID_EVIDENCE')
+   const delta=Object.fromEntries(counts.map(k=>{const d=a.counts[k]===null&&b.counts[k]===null?null:b.counts[k]-a.counts[k];if(x.delta?.[k]!==d)stop('INVALID_EVIDENCE');return[k,d]}));return frozen({before:a,after:b,delta:frozen(delta),status:x.status,businessVerdict:'unknown'})}),
   close:()=>{closed=true;token=''}
  })
 }

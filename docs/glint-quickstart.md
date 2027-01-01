@@ -13,7 +13,7 @@ PowerShell example (select your built executable; replace port and target with y
     & $tg bind REPLACE_WITH_TEST_TARGET
     $run = (& $tg start 30 | ConvertFrom-Json).run
 
-Keep the session credential private. Wait for readiness before your own browser driver performs the action. Prior events, other pages, and information outside the selected scope are not reconstructed.
+Keep the session credential private. Wait for readiness before your own browser driver performs the action. Prior events, other pages, and information outside the selected scope are not reconstructed. If only metadata from one domain is needed, choose `start 30 --sources network` (Page and Network only) or `start 30 --sources console` (Page and Runtime only); decide before the action. In selective mode other metadata sources are not subscribed and cannot be recovered later. Query `run.coverage` for enabled and observedRows; missing sources return null counts, while a selected source with no rows returns an observed 0. A direct query/watch on an unselected source is NOT_CAPTURED; the frozen program reports that binding as not-captured and related values/assertions are unknown. Existing full capture and explicit value/stream/target grants keep their original syntax. Do not combine --sources with those options.
 
 To wait for a *future* event, save failure-watch.glint:
 

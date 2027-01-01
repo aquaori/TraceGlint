@@ -6,7 +6,7 @@ const BAD: Error = Error(
     "INVALID_EVIDENCE",
     "Expected a consistent, bounded sealed TraceGlint summary. No case was evaluated.",
 );
-const METRICS: [&str; 7] = [
+pub(crate) const METRICS: [&str; 7] = [
     "requests",
     "console",
     "httpErrors",
@@ -101,9 +101,41 @@ fn sanitize(s: &Value) -> Result<Value> {
     let run = s["run"].as_u64().filter(|r| *r > 0).ok_or(BAD)?;
     let epochs = s["epochs"].as_u64().ok_or(BAD)?;
     let cleanup = s["cleanup"].as_bool().ok_or(BAD)?;
-    let counts = numbers(&s["counts"], &METRICS)?;
     let coverage = numbers(&s["coverage"], &COVER)?;
     let scope = &s["scope"];
+    let selective = scope["contract"] == 7;
+    let (network, console) = if selective {
+        let pair = (
+            scope["networkEnabled"].as_bool().ok_or(BAD)?,
+            scope["consoleEnabled"].as_bool().ok_or(BAD)?,
+        );
+        if pair.0 == pair.1 {
+            return Err(BAD);
+        }
+        pair
+    } else {
+        if scope.get("networkEnabled").is_some() || scope.get("consoleEnabled").is_some() {
+            return Err(BAD);
+        }
+        (true, true)
+    };
+    let mut counts = json!({});
+    for metric in METRICS {
+        let enabled = if metric == "console" {
+            console
+        } else {
+            network
+        };
+        let value = s["counts"].get(metric).ok_or(BAD)?;
+        counts[metric] = if enabled {
+            json!(value.as_u64().ok_or(BAD)?)
+        } else {
+            if !value.is_null() {
+                return Err(BAD);
+            }
+            Value::Null
+        };
+    }
     let mut scopes = bools(
         scope,
         &["mainFrame", "additionalOrigin", "integerCodeRequested"],
@@ -114,12 +146,16 @@ fn sanitize(s: &Value) -> Result<Value> {
     {
         return Err(BAD);
     }
-    let rq = counts["requests"].as_u64().ok_or(BAD)?;
-    let outcomes = METRICS[3..]
-        .iter()
-        .try_fold(0u64, |n, k| n.checked_add(counts[*k].as_u64()?))
-        .ok_or(BAD)?;
-    if outcomes > rq || counts["httpErrors"].as_u64() > Some(rq) {
+    if network {
+        let rq = counts["requests"].as_u64().ok_or(BAD)?;
+        let outcomes = METRICS[3..]
+            .iter()
+            .try_fold(0u64, |n, k| n.checked_add(counts[*k].as_u64()?))
+            .ok_or(BAD)?;
+        if outcomes > rq || counts["httpErrors"].as_u64() > Some(rq) {
+            return Err(BAD);
+        }
+    } else if coverage["pending"] != 0 {
         return Err(BAD);
     }
     if s["status"] == "ok"
@@ -128,7 +164,7 @@ fn sanitize(s: &Value) -> Result<Value> {
         return Err(BAD);
     }
     if let Some(c) = scope.get("contract") {
-        if c != 2 && c != 3 && c != 4 && c != 5 && c != 6 {
+        if c != 2 && c != 3 && c != 4 && c != 5 && c != 6 && c != 7 {
             return Err(BAD);
         };
         let ext = bools(scope, &FLAGS)?;
@@ -147,6 +183,32 @@ fn sanitize(s: &Value) -> Result<Value> {
             || (c != 5 && c != 6 && scope["streamValueRequested"] == true)
         {
             return Err(BAD);
+        }
+        if c == 7 {
+            if scopes["integerCodeRequested"] != false
+                || scopes["additionalOrigin"] != false
+                || FLAGS.iter().any(|k| ext[*k] != false)
+                || [
+                    "responseMatchRequested",
+                    "responseValueRequested",
+                    "consoleValueRequested",
+                    "streamValueRequested",
+                ]
+                .iter()
+                .any(|k| scope[*k] != false)
+            {
+                return Err(BAD);
+            }
+            scopes["networkEnabled"] = json!(network);
+            scopes["consoleEnabled"] = json!(console);
+            for key in [
+                "responseMatchRequested",
+                "responseValueRequested",
+                "consoleValueRequested",
+                "streamValueRequested",
+            ] {
+                scopes[key] = json!(false);
+            }
         }
         if c == 4 {
             let h = scope["responseValueRequested"] == true;
@@ -231,7 +293,8 @@ pub fn replay(raw: &str) -> Result<Value> {
     let mut any_fail = false;
     let mut any_unknown = false;
     let evaluated=c.iter().map(|check|{
- let n=s["counts"][&check.metric].as_u64().unwrap_or_default();let satisfied=match check.op.as_str(){"eq"=>n==check.value,"le"=>n<=check.value,_=>n>=check.value};
+ let Some(n)=s["counts"][&check.metric].as_u64() else {any_unknown=true;return json!({"metric":check.metric,"op":check.op,"expected":check.value,"observed":null,"observedSatisfies":null,"verdict":"unknown"});};
+ let satisfied=match check.op.as_str(){"eq"=>n==check.value,"le"=>n<=check.value,_=>n>=check.value};
  // Observed counts are lower bounds on partial records. An exceeded maximum/equality threshold
  // is a real violation. No partial case can return pass, even when an observed minimum is met.
  let result=if complete{if satisfied{"pass"}else{"fail"}}else if n>check.value && check.op!="ge"{"fail"}else{"unknown"};
@@ -239,7 +302,7 @@ pub fn replay(raw: &str) -> Result<Value> {
  json!({"metric":check.metric,"op":check.op,"expected":check.value,"observed":n,"observedSatisfies":satisfied,"verdict":result})
  }).collect::<Vec<_>>();
     Ok(
-        json!({"schema":"traceglint.case-result.v1","status":s["status"],"run":s["run"],"coverage":s["coverage"],"scope":s["scope"],"checks":evaluated,"verdict":if any_fail{"fail"}else if any_unknown{"unknown"}else{"pass"},"businessVerdict":"unknown","replayed":"sealed aggregate assertions only; no application actions or network requests","provenance":"operator-supplied, not authenticated"}),
+        json!({"schema":"traceglint.case-result.v1","status":if any_unknown{"partial"}else{s["status"].as_str().ok_or(BAD)?},"run":s["run"],"coverage":s["coverage"],"scope":s["scope"],"checks":evaluated,"verdict":if any_fail{"fail"}else if any_unknown{"unknown"}else{"pass"},"businessVerdict":"unknown","replayed":"sealed aggregate assertions only; no application actions or network requests","provenance":"operator-supplied, not authenticated"}),
     )
 }
 #[cfg(test)]
@@ -247,6 +310,38 @@ mod tests {
     use super::*;
     fn summary() -> Value {
         json!({"schema":"traceglint.summary.v1","status":"ok","state":"done","run":1,"epochs":1,"cleanup":true,"scope":{"mainFrame":true,"additionalOrigin":false,"integerCodeRequested":false},"counts":{"requests":2,"console":0,"httpErrors":1,"finished":2,"redirects":0,"cancelled":0,"failed":0},"coverage":{"pending":0,"gaps":0,"dropped":0,"excluded":1},"label":"UNTRUSTED_PRIVATE"})
+    }
+    #[test]
+    fn selective_counts_remain_unobserved() {
+        let mut s = summary();
+        s["scope"]["contract"] = json!(7);
+        s["scope"]["networkEnabled"] = json!(false);
+        s["scope"]["consoleEnabled"] = json!(true);
+        for k in FLAGS {
+            s["scope"][k] = json!(false);
+        }
+        for k in [
+            "responseMatchRequested",
+            "responseValueRequested",
+            "consoleValueRequested",
+            "streamValueRequested",
+        ] {
+            s["scope"][k] = json!(false);
+        }
+        for k in METRICS {
+            if k != "console" {
+                s["counts"][k] = Value::Null;
+            }
+        }
+        let criteria = r#"[{"metric":"requests","op":"eq","value":0},{"metric":"console","op":"eq","value":0}]"#;
+        let case = bundle(&s, criteria).unwrap();
+        let output = replay(&case.to_string()).unwrap();
+        assert_eq!(output["verdict"], "unknown");
+        assert_eq!(output["status"], "partial");
+        assert_eq!(output["checks"][0]["observed"], Value::Null);
+        assert_eq!(output["checks"][1]["verdict"], "pass");
+        s["counts"]["requests"] = json!(0);
+        assert!(bundle(&s, criteria).is_err());
     }
     #[test]
     fn counts_and_coverage() {

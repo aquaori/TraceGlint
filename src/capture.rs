@@ -131,7 +131,34 @@ struct Wire {
     count: u8,
     expected: bool,
 }
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sources {
+    #[default]
+    Both,
+    Network,
+    Console,
+}
+impl Sources {
+    pub fn parse(s: &str) -> Result<Self> {
+        match s {
+            "network" => Ok(Self::Network),
+            "console" => Ok(Self::Console),
+            _ => Err(crate::INPUT),
+        }
+    }
+    pub fn network(self) -> bool {
+        self != Self::Console
+    }
+    pub fn console(self) -> bool {
+        self != Self::Network
+    }
+    pub fn selective(self) -> bool {
+        self != Self::Both
+    }
+}
+
 pub struct Run {
+    pub(crate) sources: Sources,
     pub id: u64,
     pub target: String,
     pub sid: String,
@@ -185,6 +212,7 @@ impl Run {
         ttl: Duration,
     ) -> Self {
         Self {
+            sources: Sources::Both,
             id,
             target,
             sid,
@@ -271,7 +299,9 @@ impl Run {
             + usize::from(self.topic.as_ref().is_some_and(|t| t.projection.is_some()))
     }
     pub fn scope_contract(&self) -> u8 {
-        if self.projection_count() >= 2 {
+        if self.sources.selective() {
+            7
+        } else if self.projection_count() >= 2 {
             6
         } else if self.topic.as_ref().is_some_and(|t| t.projection.is_some()) {
             5
@@ -321,9 +351,9 @@ impl Run {
             "ttlMs":self.ttl.as_millis(),"pending":self.pending.len(),"unresolvedPreflights":self.early.len(),"dropped":self.dropped+self.topic.as_ref().map_or(0,|t|t.drops),
             "generations":self.generations.as_ref().map(|g|json!({"rows":g.rows.len(),"gaps":g.lost,"excluded":g.excluded,"earlierHistory":"unknown","targetScope":"bound page and explicitly selected same-origin lifecycle scope; optional related worker depth documented separately","nestedWorkerCoverage":if g.nested{"same-origin dedicated workers through depth 2; pre-subscription history unknown"}else{"not guaranteed"},"depth2Subscriptions":g.subscriptions,"foreignFrameContents":"excluded"})),"gaps":self.gaps+if self.end.is_some(){self.early.len() as u64}else{0}+self.generations.as_ref().map_or(0,|g|g.lost)+self.topic.as_ref().map_or(0,|t|t.gaps+u64::from(t.fenced)),"excluded":self.excluded,
             "chargedBytes":self.charged,"byteLimit":self.byte_limit,"byteDrops":self.byte_drops,
-            "sourceDrops":{"console":self.console_drops,"network":self.network_drops,"transport":self.topic.as_ref().map_or(0,|t|t.drops)},"transport":self.topic.as_ref().map(|t|json!({"rows":t.rows.len(),"fenced":t.fenced,"gaps":t.gaps,"numericProjection":t.field.is_some(),"valueProjection":t.projection.is_some(),"projectionMatches":t.projection_seen,"projectionDrops":t.projection_drops,"projectionIncomplete":t.projection_incomplete})),"requests":self.requests.len(),"console":self.logs.len(),
+            "sourceEnabled":{"network":self.sources.network(),"console":self.sources.console()},"sourceDrops":{"console":self.sources.console().then_some(self.console_drops),"network":self.sources.network().then_some(self.network_drops),"transport":self.topic.as_ref().map_or(0,|t|t.drops)},"transport":self.topic.as_ref().map(|t|json!({"rows":t.rows.len(),"fenced":t.fenced,"gaps":t.gaps,"numericProjection":t.field.is_some(),"valueProjection":t.projection.is_some(),"projectionMatches":t.projection_seen,"projectionDrops":t.projection_drops,"projectionIncomplete":t.projection_incomplete})),"requests":self.sources.network().then_some(self.requests.len()),"console":self.sources.console().then_some(self.logs.len()),
             "codePath":self.code_path,"valueGrantCount":self.projection_count(),"responseMatchRequested":self.response_match.is_some(),"responseValueRequested":self.value_projection.is_some(),"consoleValueRequested":self.console_projection.is_some(),"consoleValueMatches":self.console_projection_seen,
-            "scope":"main frame HTTP, default world console metadata","origin":self.origin,"additionalOrigin":self.extra},
+            "scope":match self.sources{Sources::Both=>"main frame HTTP, default world console metadata",Sources::Network=>"main frame HTTP only; console not collected",Sources::Console=>"default world console metadata only; network not collected"},"origin":self.origin,"additionalOrigin":self.extra},
         "cleanup":if self.end.is_some(){Some(self.cleanup)}else{None}})
     }
 
@@ -402,7 +432,7 @@ impl Run {
                 }
             }
             _ if self.state != "armed" => {}
-            "Runtime.consoleAPICalled" | "Runtime.exceptionThrown" => {
+            "Runtime.consoleAPICalled" | "Runtime.exceptionThrown" if self.sources.console() => {
                 self.log(v, method == "Runtime.exceptionThrown")
             }
             "Network.requestWillBeSent"
@@ -410,7 +440,9 @@ impl Run {
             | "Network.responseReceivedExtraInfo"
             | "Network.requestServedFromCache"
             | "Network.loadingFinished"
-            | "Network.loadingFailed" => {
+            | "Network.loadingFailed"
+                if self.sources.network() =>
+            {
                 if let Some(id) = v["requestId"]
                     .as_str()
                     .filter(|id| !id.is_empty() && id.len() <= 128)

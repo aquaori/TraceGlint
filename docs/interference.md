@@ -44,4 +44,19 @@ Every ordinary run retained all 240 console and 20 network observations with zer
 
 ## Practical policy
 
-A connected but inactive daemon is preferable for most of an investigation; active scopes should be bounded in time, events and memory. Turn on only the capabilities needed for a question (e.g. a short network/console metadata run rather than compound projections or profiling by habit). Start before the action and seal promptly. Do not infer absence from a disabled domain, retention loss or unarmed interval. Broad continuous collection, autonomous start/stop, domain-specific admission and live spike response require further explicit scope and interference validation. A page may already have little performance headroom even when the event rate is much lower than this fixture.
+A connected but inactive daemon is preferable for most of an investigation; active scopes should be bounded in time, events and memory. Turn on only the capabilities needed for a question (e.g. a short network/console metadata run rather than compound projections or profiling by habit). Start before the action and seal promptly. Do not infer absence from a disabled domain, retention loss or unarmed interval. Broad continuous collection, autonomous start/stop and live spike response require further explicit scope and interference validation. A page may already have little performance headroom even when the event rate is much lower than this fixture.
+
+## Follow-up: explicit single-domain capture
+
+The January 1 selective-domain fixture reuses the burst workload above, with four fresh profiles and balanced arm orders (off, both domains, Network only, Console only) rather than a separate CDP sink. Reproduce with TRACEGLINT_M20_SELECTIVE=1 and lab/m16-interference.ts using the exact native release. Pixel, completed frame, actual HTTP server hits and page output oracles are unchanged. Page.enable maintains the document fence; only the chosen Network or Runtime domain is enabled. Ordinary load (20 fetches/240 logs) had four valid paired completion deltas of median +0.15 ms for both, +0.10 ms for Network only, -0.45 ms for Console only (ranges near the baseline variation). High burst (120 fetches/4800 logs):
+
+| Scope | Median page ms | Median paired delta vs off, ms | Frame P95 ms | Request P95 ms | Paired browser CPU s | Native WS/private MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| off | 252.65 | baseline | 4.30 | 5.05 | baseline | not running |
+| both | 336.65 | +83.20 | 8.40 | 18.80 | +0.680 | 12.38 / 7.79 |
+| Network only | 256.50 | +3.05 | 4.30 | 14.20 | +0.328 | 6.15 / 1.40 |
+| Console only | 306.50 | +54.05 | 8.40 | 16.55 | +0.469 | 11.89 / 7.38 |
+
+Network-only completed all 120 selected requests with no collection gaps/drops, did not subscribe to console, and explicitly returned null for unobserved console counts. Both and Console-only deliberately reported 704 dropped logs; both retained all requests, while Console-only has no observed network counts. Across four high-burst pairs, Network-only page completion deltas were -1.7 to +10.1 ms; both +59.4 to +155.4 ms; Console-only +51.7 to +70.9 ms. Native CPU medians were 0.016 s, 0.195 s and 0.125 s respectively (Network-only, both, Console-only). Browser CPU and HTTP latency are still appreciable in Network-only; it is not a zero-overhead guarantee. This is a single synthetic headless real-browser workload with console-heavy bursts, not a general benchmark or all-day monitoring experiment. Memory and CPU collection methods have the same limitations as the first experiment.
+
+Choose this mode only when the question does not require the other domain; it preserves accuracy on what is selected rather than silently reducing the evidence. CLI, SDK, MCP and portable case assertions intentionally distinguish unobserved from observed zero. No new automatic background subscription is enabled.

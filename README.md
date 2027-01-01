@@ -52,7 +52,7 @@ $capture = & $tg start 60 | ConvertFrom-Json
 $capture
 ```
 
-Replace `REPLACE_WITH_TARGET_ID` before running. Wait for `armed`. Drive the action once in Playwright and wait for its completion signal. Then continue in the same session.
+Replace `REPLACE_WITH_TARGET_ID` before running. Wait for `armed`. Drive the action once in Playwright and wait for its completion signal. For a metadata-only task needing just HTTP or console, use `start 60 --sources network` or `start 60 --sources console` to subscribe only to that domain; choose before the action. Unselected source counts are null, not zero, and queries/watches are refused. A frozen Glint program makes an assertion on a missing source unknown. Then continue in the same session.
 
 ```powershell
 & $tg stop $capture.run

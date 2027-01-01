@@ -18,6 +18,7 @@ const IPC: Error = Error(
 const HELP: &str = "traceglint attach --port <isolated Chromium port>   (loopback only)
 Keep the returned session secret in TRACEGLINT_SESSION. Expires after 15 idle minutes.
 pages [offset] | bind <targetId> | start [seconds:1..300] | status
+start 60 --sources network|console (metadata only; subscribe to one CDP domain; unselected counts unknown)
 start 60 --targets [--nested] (local same-origin frame/direct worker lifetimes; optional 2nd worker level, never pauses)\nstart 60 --stream /endpoint [--json-id field] (isolated single-frame page; numeric JSON operation keys only)
 stream-project <own-lease> <seconds:1..30> </endpoint> <sent|received> <operator-shape.json> (first three selected JSON messages, no raw payload)
 project-capture <own-lease> <seconds:1..30> <operator-grants.json> (two or three existing value grants, one atomic capture)\nstart 60 --read-code /path   (opt in to read one JSON response, retain integer code only)

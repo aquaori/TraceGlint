@@ -68,8 +68,9 @@ pub(crate) fn check_spec(ttl: u64, text: &str) -> Result<()> {
 }
 fn data<'a>(r: &'a Run, source: &str) -> Result<&'a [Value]> {
     match source {
-        "network.requests" => Ok(&r.requests),
-        "console.events" => Ok(&r.logs),
+        "network.requests" if r.sources.network() => Ok(&r.requests),
+        "console.events" if r.sources.console() => Ok(&r.logs),
+        "network.requests" | "console.events" => Err(MISSING),
         "targets.events" => Ok(&r.generations.as_ref().ok_or(MISSING)?.rows),
         "transport.messages" => Ok(&r.topic.as_ref().ok_or(MISSING)?.rows),
         _ => Err(INPUT),
