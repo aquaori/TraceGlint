@@ -66,6 +66,8 @@ struct Model {
     attempts: AtomicU32,
     stored: AtomicU32,
     loads: AtomicU32,
+    accepted: AtomicU32,
+    io_errors: AtomicU32,
 }
 impl Model {
     fn current(&self) -> (u32, u32) {
@@ -93,7 +95,10 @@ impl Fixture {
             while !end.load(Ordering::Acquire) {
                 match listener.accept() {
                     Ok((socket, _)) => {
-                        let _ = serve_fixture(socket, &db);
+                        db.accepted.fetch_add(1, Ordering::Relaxed);
+                        if serve_fixture(socket, &db).is_err() {
+                            db.io_errors.fetch_add(1, Ordering::Relaxed);
+                        }
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(3))
@@ -134,6 +139,10 @@ button.onclick=async()=>{
 };
 </script></body></html>"#;
 fn serve_fixture(mut stream: TcpStream, model: &Model) -> io::Result<()> {
+    // BSD accept can inherit O_NONBLOCK from our polling listener. Explicitly
+    // normalize accepted connections so the bounded read timeout works even
+    // when the HTTP bytes do not arrive at the instant of acceptance.
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_millis(200)))?;
     stream.set_write_timeout(Some(Duration::from_millis(200)))?;
     let mut data = Vec::new();
@@ -408,6 +417,11 @@ fn exercise(fx: &Fixture, guardian: &Recorder) -> Result<Value> {
             "TraceGlint demo readiness document loads: {}",
             fx.model.loads.load(Ordering::SeqCst)
         );
+        eprintln!(
+            "TraceGlint demo fixture accepted connections: {}; I/O errors: {}",
+            fx.model.accepted.load(Ordering::Relaxed),
+            fx.model.io_errors.load(Ordering::Relaxed)
+        );
     }
     stage("ready-document", ready)?;
     if fx.model.loads.load(Ordering::SeqCst) != 1 {
@@ -529,4 +543,41 @@ pub fn run_demo() -> Result<Value> {
         json!({"schema":"traceglint.demo.v1","status":"ok","scope":"synthetic localhost app; fresh private Chromium, external driver and TraceGlint observer; no user browser or raw recording",
         "result":result,"cleanup":{"privateBrowserClosed":true,"temporaryProfileRemoved":true,"fixtureStopped":true},"next":"For your own isolated test page, use attach, pages, bind, start, stop and query, or a bounded Glint investigation."}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixture_accepts_delayed_http_on_inherited_nonblocking_socket() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let model = Arc::new(Model::default());
+        let db = model.clone();
+        let (accepted, notice) = std::sync::mpsc::channel();
+        let worker = thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            // Reproduce a BSD-style accepted socket on every OS, including
+            // platforms whose accept deliberately clears nonblocking mode.
+            socket.set_nonblocking(true).unwrap();
+            accepted.send(()).unwrap();
+            serve_fixture(socket, &db).unwrap();
+        });
+        let mut client = TcpStream::connect(address).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        notice.recv_timeout(Duration::from_secs(1)).unwrap();
+        thread::sleep(Duration::from_millis(40));
+        client
+            .write_all(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut response = String::new();
+        client.read_to_string(&mut response).unwrap();
+        worker.join().unwrap();
+        assert!(response.starts_with("HTTP/1.1 200 OK"));
+        assert!(response.contains("<output id=\"result\">Ready</output>"));
+        assert_eq!(model.loads.load(Ordering::SeqCst), 1);
+    }
 }

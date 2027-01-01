@@ -62,7 +62,7 @@ Further documentation: [DOM, storage, transport](m2-guide.md),
 application/UI/server truth in every new genuine investigation. Do not
 interpret synthetic fixtures as a universal performance or quality guarantee.
 
-## Additional live browser CI (development source, not yet qualified)
+## Additional hosted live browser smoke (development source)
 
 An independent prospective live workflow selects actual hosted Ubuntu x64
 and macOS ARM64 runners, checks the exact native Rust host and lockfile,
@@ -96,3 +96,18 @@ coverage cases, and verified allowlisted diagnostic formatting. Do not
 interpret this local fix as a passed Unix live job; only a subsequent actual
 green hosted gate qualifies the respective demo. Even a green live demo is
 not full platform, profiling, packaging or release qualification.
+
+The follow-up hosted live run 53174943435 passed the complete Linux x64
+smoke on commit 68385ec (Chrome 158.0.8127.88, including cleanup and
+startup refusal). The macOS job reached the actual driver connection and
+page target but timed out waiting for the first document, reporting zero
+fixture document loads. A specific portability hazard was found: BSD
+accept may inherit the listener's nonblocking state, unlike Linux. The
+fixture now explicitly normalizes each accepted socket to blocking mode
+so its existing bounded I/O timeout can work. The fixed timeouts, browser
+flags, navigation and independent application/cleanup checks are unchanged.
+A delayed real loopback request on an explicitly nonblocking accepted
+socket is covered by a regression test on all native targets. Additional
+failure-only counts distinguish accepted synthetic connections from I/O
+errors without exposing input. This is a hypothesis for the actual macOS
+failure; the next hosted run is needed to establish its outcome.
