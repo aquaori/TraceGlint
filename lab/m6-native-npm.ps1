@@ -112,3 +112,7 @@ $removed+=[int64](($nodes|Where-Object {!$_.PSIsContainer}|Measure-Object Length
 $report.removedLogicalBytes=$removed
 [IO.File]::WriteAllText((Join-Path $root "output/m6-native-npm-$id.json"),($report|ConvertTo-Json -Depth 4),[Text.UTF8Encoding]::new($false))
 $report|ConvertTo-Json -Depth 3
+# The last tested native process intentionally returns 2 for a tampered
+# installed copy. All expected negatives and cleanup have now been verified;
+# report the wrapper's successful outcome to callers chaining this script.
+exit 0

@@ -42,7 +42,7 @@ not every historical workload has been repeated against the latest binary.
 | S11 Probes | Native one-shot bounded local probes/cancellation and conservative pause ownership/recovery; scoped event watch and sealed evidence. | Continuous broad debugger instrumentation, arbitrary DOM/XHR/event breaks, general sampling and unambiguous coordination with every external debugger are not established. |
 | S12 Performance | Adapter explicit owned recording (including an existing Playwright page); derived trace windows, threads/frames, profile focus and named opt-in hotspots, repeated-window workbench and selected streaming large traces. Actual TodoMVC independent trace/repair workflows. | No complete Trace Engine, arbitrary cross-process attribution/profiling or general large-file algorithm guarantee. Fine detail / live raw limits differ from streaming; raw source and symbols are only as good as captured evidence. |
 | S13 Memory | Adapter explicit owned V8 snapshots (including existing Playwright page) and independent action/retained state; derived class census/growth, selected heap graph domination/retention and bounded large class analysis. Actual repeated growth and repair workflows. | Larger structural inputs do not imply every graph analysis supports them. No automatic leak verdict, full allocation profiler or guaranteed low overhead during snapshots. |
-| S14 Additional panels | Native scoped CSP issue-notification summary even without a request row and exact selected-script V8 precise coverage; real DOM visibility and accessibility slices. | Both special owner modes can conservatively refuse unexpected browser target inventories even on a fresh profile; current CSP same-binary regression incomplete for that reason. No complete Issues/Coverage panel, CSS coverage, Security/Animations/Media/Lighthouse or general audit. |
+| S14 Additional panels | Native scoped CSP issue-notification summary even without a request row and exact selected-script V8 precise coverage; real DOM visibility and accessibility slices. | Both special owner modes can conservatively refuse unexpected browser target inventories even on a fresh profile; the later unified candidate passed both complete actual suites without weakening the guard. No complete Issues/Coverage panel, CSS coverage, Security/Animations/Media/Lighthouse or general audit. |
 
 Use `traceglint capabilities topics`, `traceglint capabilities TOPIC`, and
 `traceglint capabilities sources` on this development binary to discover
@@ -61,8 +61,9 @@ TypeScript SDK; use the tagged artifact for its actual commands. This
 later source adds one-command owned-page launch, guarded SDK-host manifest
 preparation, the [Agent skill](../skills/traceglint/SKILL.md), scoped
 shortcuts and focused schema discovery, owned trace focus and more useful
-memory/visibility/network/storage observations. There is no new downloadable
-binary corresponding to this assessment. The SDK and native MCP are not
+memory/visibility/network/storage observations. There is no new **published** downloadable
+binary corresponding to this assessment; a separate locally qualified
+unpublished development candidate is described in [development qualification](development-qualification.md). The SDK and native MCP are not
 three duplicate analysis engines: they use the same native runtime with
 explicit host-granted authority. Unrestricted autonomous browser actions,
 external model access or automatic source modification are not included.

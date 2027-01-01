@@ -40,8 +40,11 @@ work. See the demo's returned status, not just the command exit code.
 For a test launcher that provides its own isolated local Chromium endpoint,
 use the actual loopback CDP port and exact page target ID. Do not attach to
 your signed-in or personal Chrome, and do not expose a debugging port or
-session bearer. TraceGlint is an observer; your normal test driver performs
-the authorized action. No screenshots, app source or external browser
+session bearer. `pages` intentionally returns an origin, context and target
+ID, not title or full path. If the authorized target is not uniquely
+identified, stop and ask the operator or use the driver's known exact ID;
+never guess between two pages with the same origin. TraceGlint is an observer;
+your normal test driver performs the authorized action. No screenshots, app source or external browser
 service is required for this metadata example.
 
 ~~~powershell
@@ -59,12 +62,20 @@ try {
     Read-Host 'Perform one action with your test driver, then press Enter'
     & $tg stop $run.run
     & $tg inspect errors $run.run
+    & $tg query $run.run 'logs | group level' # includes warnings
     & $tg query $run.run 'requests | where status >= 400 | select method,path,status,outcome'
 } finally {
     & $tg detach
     Remove-Item Env:TRACEGLINT_SESSION -ErrorAction SilentlyContinue
 }
 ~~~
+
+`inspect errors` counts HTTP/transport errors, console errors and exceptions;
+use the Console grouped query for warnings (not all warnings are errors).
+For an automated agent, replace the two Read-Host prompts with the exact
+operator/driver-provided target ID and the driver action; do not wait for
+manual input in an unattended shell. When viewing UTF-8 Markdown in
+PowerShell, use `Get-Content -Encoding UTF8`.
 
 `start 30` selects main-frame HTTP and Console metadata. Choose
 `start 30 --sources network` if Console is unnecessary. Start before the

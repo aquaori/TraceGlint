@@ -13,7 +13,7 @@ Use the installed or explicitly provided executable. In a Windows portable folde
 - For existing recordings, work offline: choose Performance or Memory below. Do not launch a browser merely to analyze an existing file.
 - For an already sealed run, query that run. Run traceglint help query or traceglint capabilities sources for the compact exact field/type catalog. Older alpha-2 builds: traceglint capabilities. A single direct query is often sufficient; traceglint inspect errors RUN gives separate HTTP/transport/console counts on current builds. Compose a Glint file only when repeated or cross-source questions benefit; traceglint help glint explains syntax.
 - For a new explicitly authorized local test app on a current source build, traceglint launch http://127.0.0.1:PORT/path opens and binds its own headless page. Run it as a foreground child, read the first private ready JSON line without logging it, connect the existing test driver to browserPort and use the private session for observation. No bind is needed. Detach or let the TTL close only this owned browser. See traceglint help launch. Alpha-2 uses attach instead.
-- For a real live action, use an explicitly authorized isolated local Chromium test endpoint, not a signed-in/daily browser. Attach to its loopback port, retain the session privately, list pages, and bind the exact intended targetId. Do not choose an arbitrary same-URL page.
+- For a real live action, use an explicitly authorized isolated local Chromium test endpoint, not a signed-in/daily browser. Attach to its loopback port, retain the session privately, list pages, and bind the exact intended targetId. `pages` returns origin/context/targetId, not title/full URL; if the authorized exact target is ambiguous, obtain the driver/operator-known ID rather than choosing an arbitrary same-origin page.
 
 PowerShell example when the operator supplies a dedicated test port:
 
@@ -36,6 +36,8 @@ try {
     Remove-Item Env:TRACEGLINT_SESSION
 }
 ~~~
+
+`inspect errors` is an error/exception summary, not a warning count. For warnings use `traceglint query RUN 'logs | group level'`. In unattended scripts, use the operator/driver-supplied exact ID and existing action instead of interactive prompts.
 
 Current-build examples: traceglint query RUN 'requests | where status >= 400 | count'; traceglint inspect failed-requests RUN; traceglint inspect slow-requests RUN 100. Run traceglint help inspect for exact meaning. Use both domains only when needed; default capture includes Network and Console. Seal before separate reload/retest. The capture cannot reconstruct events that preceded arming.
 

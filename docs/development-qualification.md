@@ -1,0 +1,140 @@
+# Consolidated unpublished development qualification
+
+This document describes a **local Windows x64 development candidate**, not a
+new GitHub artifact, npm publication, version bump or universal support claim.
+The published alpha-2 tag and download are unchanged. Public source after
+that release includes the earlier Linux live CI success; Windows/Linux/macOS
+native CI previously passed, while macOS real live test timed out before
+fixture readiness. These current candidate tests do not qualify Unix live
+support or retroactively alter any previous release.
+
+## Tested executable identity
+
+- Exact Windows native SHA-256:
+  `94d78e21652b897337b9f64bb824ab2ad35ca883761514ee9c6edbedba7a7a98`.
+- 4,551,168 bytes (4.551 MB / 4.340 MiB); unsigned MSVC, locked Rust graph,
+  remapped source paths and reproducible PE link. Engine source digest
+  `d25efcf25ae0f895d13a508e3689aaacc6c4b0a3fe676b69cf9846c6b2099a1c`.
+- First audited candidate commit `6735704f5fee77d045c8c7a8788040269b958226`.
+  Its source ZIP 1,002,649 bytes SHA-256
+  `ecada240831fb62d2ce8a73aaf2eb6a0dbf8d5911f685718357140b4e2231529`;
+  its Windows ZIP 1,867,553 bytes SHA-256
+  `50ba0ec2b16f95992c1f5f6e008f717366e995be140f382f4bb1694e8ac26901`.
+  These identify the package used for the fresh environment and independent
+  first-use trial, not a description of any later documentation-only repack.
+  Use the accompanying SHA256SUMS.json for the exact archive and source
+  commit of whichever local candidate is being used. Release tag must be null.
+
+Actual clean path-with-spaces extraction, no Rust/Node on CLI PATH, version
+and help, read-only doctor, real browser demo 409 rejected (zero stored)
+then 204 retest (one persisted and visible after reload), independent real
+204 save in separate borrowed isolated page, correctly detached without
+closing that page. Offline educational timeline wall union 80µs and
+RunTask self 45µs. The extracted source independently built using locked
+offline dependencies, all 55+1 Rust tests passed; remapped release rebuilt
+byte-for-byte identical. Staged source ZIP exactly matched all 265 tracked
+files, with no omitted, unexpected or differing member; 65 dependency
+license/notice sets. A bounded pattern audit checked 11 unreleased commits,
+105 distinct file versions for common credential and private-path signatures,
+no findings. This is not a comprehensive security/privacy review. Temporary
+reconstruction was removed, and no publish or system installation occurred.
+
+## Same executable integrated tests
+
+15 serial validation entry points on this exact remapped binary completed:
+
+- Agent discovery/presets (M38), 18 focused capability topics and canonical
+  type registry (M47). Selected worker HTTP real requests/terminal/negative
+  scopes (M53), independent pending HTTP and otherwise complete selected
+  WS/Console logic (M24). Explicit CORS/CSP request metadata (M48).
+- Actual named JSON storage/reload (M50), sealed Glint typed leaf boundary
+  and stale/fixed/wrong-type postconditions (M51), real DOM visibility (M46),
+  bounded unknown-constructor growth overview and refusal fixtures (M45).
+- Actual already-owned Playwright capture plus focus and independent
+  renderer window analysis (M41); same-page real owned heap capture and
+  independent retained fixture counts (M32) 0→16→32→0 and observed deltas
+  +16,+16,−32, no automatic leak verdict. Small streaming/import malformed
+  and edge checks (M7). Earlier separate 100–500 MB dataset qualifications
+  not rerun and not represented as this candidate's new measurements.
+- Actual official MCP clients on protocols 2025-11-25 and 2026-07-28,
+  native/Node contracts and default deny/negative bounds (M33). Native
+  daemon baseline working set 5,865,472 and private bytes 962,560; sealed
+  two native daemon+adapter sums 3,108,864 / 3,858,432 private bytes,
+  corresponding Node adapter+daemon 111,517,696 / 112,594,944 private
+  bytes. These exclude Chrome and external client; not a comparison of
+  browser/page impact or arbitrary matched competitor workflows.
+- Actual isolated CSP issue mode (M49) both enforced and report-only with
+  independent browser/server oracle, observed empty, four scope refusals,
+  complete TTL cleanup. Actual JS coverage mode (M52) Unicode 216 used /
+  129 uncovered of 345 reported source-offset units; pinned DUEL TodoMVC
+  9,291 / 5,539 of 14,830 units, native matches independent range oracle;
+  real ambiguity, missing/child/reload refusals and TTL cleanup. Prior
+  intermittent conservative startup refusals in both modes remain known;
+  this full same-binary pass does not prove universal startup reliability.
+
+The previous exact Worker/real Aevia integration and all other earlier
+functional proofs remain scoped to their own identified binaries and
+receipts. The candidate is not a guarantee of every feature under all apps
+or concurrent debugger agents. See [current product scope](current-product-scope.md).
+
+## Independent documentation/Skill-only first use
+
+A separate agent without development context/source/evaluator received only
+the first audited candidate ZIP/manifest, README, Skill, and one authorized
+isolated test action. It verified package hash, ran actual doctor/demo and
+successfully diagnosed a randomly generated service task. Independent
+server oracle observed exactly one click and three POSTs (204,503,204);
+its count=1 and returned erroneous status503 with exact path matched those
+actual records. Independent Playwright Console listener saw two warnings;
+the returned actual CLI Console query held two `warning` rows,
+sourceComplete=true, zero gaps/drops/pending. Independent UI read exactly
+`Check complete (3 service calls)`, matching the agent. It detached its own
+observer and left the test page intact; fixture owner then closed it.
+
+Friction mattered: first target-title/full-URL check failed because page
+metadata is deliberately origin/context/ID only. The agent safely detached
+before any action, found the unique authorized origin/ID, and clicked once.
+`inspect errors` does not count warning; the agent discovered the documented
+`logs | group level`. PowerShell UTF-8 viewing and manual Read-Host prompts
+required ordinary shell adjustment. The next documentation revision
+explicitly explains these details without broadening browser data access.
+That revision is not a second independent blind run. This is a one-task
+product-usability check, not general Agent success rate, elapsed-model-time
+or token benchmark, and no competitor speed/quality advantage is implied.
+
+## Offline Windows npm rehearsal (not published)
+
+The same candidate executable was packed under a local development version,
+using exact `traceglint.native-targets.v2` commit/platform/bytes/hash and
+optional native dependency. Actual clean consumer in a path with spaces,
+`npm install --offline --ignore-scripts`, local CLI invocation, actual
+isolated browser save, real SDK typed consumer and owned-page lifecycle,
+missing native package, unsupported platform metadata, and tampered copy
+refusals passed. No registry publication, no postinstall network fetch or
+new packages for other platforms. Native tar 1,832,285 bytes, wrapper 6,974
+bytes and SDK 29,428 bytes for the first audited candidate. The native
+engine and installed contracts remained unchanged by the documentation-only
+revision; wrapper exit-code handling is also corrected to report verified
+success after the expected tamper negative.
+
+## Reproduce and choose scope
+
+Follow the normal [development guide](build-and-test.md) and the standalone
+candidate quickstart included in the local ZIP. On Windows from committed
+source, `pwsh -File lab/release-build.ps1 -Offline` then
+`pwsh -File lab/bundle-release.ps1 -DevelopmentCandidate` produce checked
+local archives, matching build provenance and local manifest with no
+release tag. `node lab/portable-smoke.ts output/release/<actual-id>`
+exercises the fresh portable and independent reconstruction. The existing
+npm private rehearsal script accepts the same actual candidate directory.
+Tests require existing authorized offline lab dependencies and optional
+pinned local upstream fixtures, not package downloads. No paid model or
+production website is needed.
+
+Next high-value capability: map captured safe exception positions back to
+actual pinned TypeScript/compiled source-map segments, with exact loaded
+script identity and unknown for missing or ambiguous evidence, without
+arbitrary debugger control or raw source disclosure. Broader historical
+worker/frame scope, debugger functions and macOS live require separate
+real qualification. User-facing diagnosis and independent retesting are a
+better priority than panel count or a speculative product completion percent.
