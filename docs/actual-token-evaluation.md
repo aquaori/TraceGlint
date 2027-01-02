@@ -185,7 +185,7 @@ positions; page/daemon arbitrary strings do not become instructions.
 Partial/count previews remain lower-bound observations; not-captured
 counts remain null. Actual official MCP clients negotiated both existing
 protocol versions. See the real browser oracle in
-[lab/m57-report-oracle.ts](../../lab/m57-report-oracle.ts).
+[lab/m57-report-oracle.ts](../lab/m57-report-oracle.ts).
 
 A clear total-model-token saving is possible on the larger local
 metadata investigation, and the engine's evidence volume is far
@@ -259,7 +259,9 @@ increase in browser access) were actually qualified for a whole selected
 observed total model tokens by **52.89%**, elapsed by **30.83%**; measured
 observer preparation was 12.951/12.714 s, combined 44.550/58.405 s
 (23.72% lower). Both had one UI call. TraceGlint still guessed an unsupported
-`closed` field rather than `closedAtMs` and used raw fallback once; official
+`closed` field rather than `closedAtMs`, and supplied strings rather than
+arrays for `fields` and `sort` in the same rejected request. It used raw
+fallback once; official
 used the common fallback twice, and both answered correctly. Three of the
 four official repeat raster hashes were exact while all four independent
 regions were visibly present; this is not a byte-identical rendering claim.
@@ -317,9 +319,12 @@ common actual recording 3.074 s and separate readiness, elapsed was
 completed without tool errors or leftover owned observers. There is normal
 model/cache variability and no direct pure-model inference measurement.
 
-Real standard-Chrome compatibility was a prerequisite: two genuine
-qualification attempts initially failed because two source-rundown records
-contained 348 KB source strings, exceeding the old 256 KiB token limit.
+Real standard-Chrome compatibility was a prerequisite. The first
+qualification reported a closed native connection; the second reproduced
+an explicit ARTIFACT_LIMIT. The preserved second recording contained two
+source-rundown records with 348 KB source strings exceeding the old 256 KiB
+token limit. The initial attempt's raw recording was not retained, so its
+precise reason cannot be established independently.
 The timeline-only reader now accepts opaque tokens within the existing
 512 KiB record cap. It does not retain/export those source strings; CPU
 and other readers keep their previous limit. Exact original 14,031,561 B
