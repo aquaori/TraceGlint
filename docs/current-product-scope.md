@@ -3,10 +3,10 @@
 This is an **unreleased development snapshot**, not the capabilities of the
 published `v0.1.0-alpha-2` Windows download. The tag remains the original
 alpha-2. The public source main checkpoint is now `4f686ee` (the earlier CI checkpoint
-was `87f19b6`); this local assessment is anchored to implementation snapshot M63,
+was `87f19b6`); this local assessment is anchored to implementation snapshot M67,
 Windows executable SHA-256
-`b5410aba2aba771979cf73c9d5b576a2c502ec389af0e64ceec339b38d21afeb`,
-5,011,456 bytes (5.011 MB / 4.779 MiB). It is not a new release artifact,
+`4678322f1196fa2d7fd0132d55ae014ff7c47e795e17b45c52e8a126fb649203`,
+4,936,192 bytes (4.936 MB / 4.707 MiB). It is not a new release artifact,
 platform qualification, or npm package. See the [installed alpha-2 guide](portable-windows.md)
 for the published version and [development workflows](agent-entry.md) for
 later command additions.
@@ -103,6 +103,7 @@ external model access or automatic source modification are not included.
   ready 4.381s, peak observed WS 88.55MiB, sampled private 83.45MiB.
   Not a competitor comparison or pure query/model latency; no token
   count ([pilot](agent-trace-multiround.md)).
+- A separate [single matched 500 MB pair](agent-trace-paired.md) compared the independently chosen reusable native index with a real agent-authored streaming Python/SQLite cache; both 6/6, materially lower native index/workspace overhead but only about 10% shorter whole workflow, slower later submissions and larger stdout. The native teardown error was subsequently corrected by an explicit bounded close frame, with actual PTY and pipe/SDK checks. No model token or official MCP competitor conclusion.
 
 ## Real investigation/repair evidence and what it does not establish
 

@@ -348,3 +348,28 @@ reconstructible SQLite cache cleaned, exact script/answers/summary/
 compact score retained. See [the paired workflow](agent-trace-paired.md).
 This new evidence motivates a separately qualified explicit native
 workbench close frame, not retroactive reinterpretation of the old result.
+
+
+## M67 explicit interactive workbench closure
+
+Narrow correction to actual M66 Windows PTY Ctrl-Z failure. Exactly
+`{"op":"close"}` closes the same foreground workbench with
+reason=requested; cumulative partial status and exit5 are retained.
+No additional authority/arguments; EOF, 64-query limit and existing SDK
+automatic close unchanged. Actual release raw Windows binary SHA
+4678322F1196FA2D7FD0132D55AE014FF7C47E795E17B45C52E8A126FB649203,
+4,936,192 bytes (under soft 5MB, no separate compression optimization).
+Actual 13 noninteractive exit/frame tests including zero queries,
+normal/partial explicit close, old EOF/partial EOF, old limit, ignoring
+trailing queries after close, denial of extra path/browser/query fields,
+unknown/duplicate close, no forbidden file creation and original source
+unchanged. Actual Windows direct PTY observed valid 80us window then
+requested/ok/exit0. Actual Windows PTY Node stdin proxy, same mode of
+interaction as prior measured bug, empty partial (null union and largest
+task), requested/partial, actual native child exit5 and propagated outer
+exit5. A previous shell trial mapped nonzero to generic outer status1;
+the repeated explicit child receipt distinguished them. Actual same
+binary old M25 CLI/SDK session (EOF, typed windows) and M47 capability
+regression passed, Rust56+5/strict Clippy/fmt/TS. No retroactive change to
+M66 original teardown failure or paired performance claim; no build or
+publication beyond local validation.

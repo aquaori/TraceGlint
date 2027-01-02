@@ -789,6 +789,25 @@ struct WindowQuery {
     from_us: u64,
     to_us: u64,
 }
+/// A foreground workbench on a pseudo-terminal may not receive an ordinary
+/// pipe EOF. Operational close is the only non-window frame; it adds no file,
+/// browser or command authority and accepts no other fields.
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum WorkbenchOp {
+    Close,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CloseFrame {
+    op: WorkbenchOp,
+}
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum WorkbenchFrame {
+    Query(WindowQuery),
+    Close(CloseFrame),
+}
 const SESSION_IO: crate::Error = crate::Error(
     "ARTIFACT_SESSION_IO",
     "Use one local stdin/stdout session. Start a new session after an invalid or interrupted request.",
@@ -962,9 +981,19 @@ pub fn workbench(
         if n as u64 > SESSION_LINE || line.last() != Some(&b'\n') {
             return Err(INPUT);
         }
-        let q: WindowQuery = serde_json::from_slice(&line).map_err(|_| INPUT)?;
-        let report = workbench.query(q.pid, q.tid, q.from_us, q.to_us)?;
-        write_frame(&mut output, &report)?;
+        let frame: WorkbenchFrame = serde_json::from_slice(&line).map_err(|_| INPUT)?;
+        match frame {
+            WorkbenchFrame::Query(q) => {
+                let report = workbench.query(q.pid, q.tid, q.from_us, q.to_us)?;
+                write_frame(&mut output, &report)?;
+            }
+            WorkbenchFrame::Close(CloseFrame {
+                op: WorkbenchOp::Close,
+            }) => {
+                closed = "requested";
+                break;
+            }
+        }
         if seq == SESSION_QUERIES {
             closed = "query-limit"
         }

@@ -110,6 +110,7 @@ These are scoped capabilities, not a claim to reproduce every Chrome DevTools pa
   this is a functional example, not a claim of comparative efficiency.
 
 - In an [independent six-round 500 MB trace investigation](docs/agent-trace-multiround.md), a fresh agent chose one reusable workbench and answered all six synthetic timeline questions against a hidden interval oracle, including an unknown empty window. This is a development-source experiment, not a matched tool or token benchmark.
+- **Why use an existing timeline workbench instead of writing analysis code?** On [one independent matched 500 MB workflow](docs/agent-trace-paired.md), both agents answered all six questions exactly. The generic agent wrote a Python/SQLite index that took 53.3s to build; the TraceGlint agent used the ready workbench after 4.6s, with about 89 MB rather than 769 MB observed peak private memory and no new analysis script. Whole-agent wall time differed much less (169 versus 187s); subsequent submissions were slower with TraceGlint and stdout slightly larger. Synthetic input, one pair, no generic or competitor-product superiority claim.
 
 ## Three ways to use it
 
@@ -134,7 +135,7 @@ The grant defines the exact page, origin, allowed observation domains and time. 
 
 ## Designed to stay lightweight
 
-The current Windows development executable is about 5.01 MB (5,011,456 bytes); the historical alpha-2 download is a different build. In the current Windows protocol test, an ordinary native daemon used 5.91 MB working set / 0.97 MB private memory while idle. After observing 20 HTTP requests and 240 console warnings, native MCP plus its daemon used 3.13–3.80 MB private memory and 14.77–15.43 MB summed working sets. The corresponding optional Node MCP stack used 112.87–112.92 MB private memory in that matched local sequence.
+The current Windows development executable is about 4.94 MB (4,936,192 bytes); the historical alpha-2 download is a different build. In the recent Windows development protocol test, an ordinary native daemon used 5.91 MB working set / 0.97 MB private memory while idle. After observing 20 HTTP requests and 240 console warnings, native MCP plus its daemon used 3.13–3.80 MB private memory and 14.77–15.43 MB summed working sets. The corresponding optional Node MCP stack used 112.87–112.92 MB private memory in that matched local sequence.
 
 These figures exclude Chrome and the external test client; summed working sets can count shared pages more than once. They are workload-specific, not a general speed comparison. Live instrumentation itself can affect page performance during event bursts, so prefer short, selective observations over continuous full-domain monitoring. [MCP measurements](docs/native-mcp.md) · [Page interference measurements](docs/interference.md).
 

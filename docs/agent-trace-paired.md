@@ -97,3 +97,10 @@ reconstructible 243 MB SQLite cache was also removed after recording its
 SHA-256. Compact answer/summary/analysis script, independent oracle,
 generator parameters and metering receipts were kept. No second formal
 pair or additional performance claim is implied.
+
+A later development fix, separately verified, permits the exact JSON
+stdin frame `{"op":"close"}` instead of relying on Windows PTY Ctrl-Z
+translation. Real direct PTY and proxy PTY closed with reason=requested;
+the latter preserved the actual native exit5 for partial evidence. The
+old paired result above retains its original failure and exact binary,
+not a new measured outcome.
