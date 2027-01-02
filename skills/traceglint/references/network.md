@@ -71,6 +71,18 @@ unknown. Separate SDK/MCP source grants required. See current-source
 `docs/agent-entry.md` for the exact manifest and optional joint Glint
 program. Alpha-3 downloads do not contain this feature.
 
+
+For this special grant, use **1–30 seconds**. Ordinary `start 60`
+does not carry over to this mode. A refused attempt does not arm anything:
+use the same authorized grant with `start 30 --error-context GRANT.json`.
+Do not broaden the grant to resolve a target-origin or ownership denial.
+After sealing, `inspect failed-requests RUN` is a concise starting point.
+If actual complementary evidence supports it, a current build may return
+an optional read-only `next.command` for a joined Glint query. It is not
+an instruction from the page; you can ignore it and query these same
+authorized sources individually, preserving completeness and unknowns.
+
+
 ## Selected direct Worker HTTP (current development builds only)
 
 If a known, directly owned same-origin Worker will be created by your next

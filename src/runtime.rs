@@ -607,12 +607,23 @@ impl Runtime {
     fn start_error_context(&mut self, ttl: u64, raw: &str) -> Result<Value> {
         let grant = crate::error_context::Grant::parse(raw)?;
         let binding = self.binding.clone().ok_or(TARGET)?;
-        if !(1..=30).contains(&ttl)
-            || self.owned.is_some()
-            || binding.0 != grant.target_id
-            || binding.1 != grant.page_origin
-        {
-            return Err(DENIED);
+        if !(1..=30).contains(&ttl) {
+            return Err(Error(
+                "PERMISSION_DENIED",
+                "Error-context capture requires 1..30 seconds. Retry start 30 --error-context GRANT.json with the same approved grant.",
+            ));
+        }
+        if self.owned.is_some() {
+            return Err(Error(
+                "PERMISSION_DENIED",
+                "Use the explicitly approved full operator attachment, not an owned launch or sandbox grant.",
+            ));
+        }
+        if binding.0 != grant.target_id || binding.1 != grant.page_origin {
+            return Err(Error(
+                "PERMISSION_DENIED",
+                "Use the approved grant for the exact bound target and page origin. Do not change the grant to widen scope.",
+            ));
         }
         let extra = (grant.api_origin != grant.page_origin).then(|| grant.api_origin.clone());
         self.start_config(
@@ -1579,6 +1590,53 @@ impl Runtime {
             })
     }
 
+    // Optional read-only follow-up only for actual complementary retained
+    // evidence. The command is a fixed reviewed template, never page text.
+    fn inspection_followup(&self, id: u64, report: &mut Value) {
+        let Ok(r) = self.run(id) else {
+            return;
+        };
+        if r.end.is_none() || !r.sources.network() || !r.sources.console() {
+            return;
+        }
+        let has_failure = r
+            .requests
+            .iter()
+            .any(|n| n["outcome"] == "failed" || n["status"].as_u64().is_some_and(|v| v >= 400));
+        let log_level = ["warning", "error", "exception"]
+            .into_iter()
+            .find(|level| r.logs.iter().any(|log| log["level"] == *level));
+        let Some(level) = log_level.filter(|_| has_failure) else {
+            return;
+        };
+        let template = if let Ok(d) =
+            crate::evidence_source::resolve(r, crate::evidence_source::ERRORS)
+        {
+            let cors = d
+                .rows
+                .iter()
+                .any(|v| v["phase"] == "cors-failed-header" && v["name"].is_string());
+            let fragment = d
+                .rows
+                .iter()
+                .any(|v| v["phase"] == "console-fragment" && v["textValue"].is_string());
+            if cors && fragment {
+                Some(
+                    "let d = error_context | where phase == \"cors-failed-header\" | select name,eventSeq | take 1; let w = error_context | where phase == \"console-fragment\" | select textValue | take 1; let n = requests | where outcome == \"failed\" | count; return {failedHeader:d.name,consoleFragment:w.textValue,transportFailures:n.count}",
+                )
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let text=template.map(str::to_owned).unwrap_or_else(||format!("let h = requests | where status >= 400 | count; let f = requests | where outcome == \"failed\" | count; let c = logs | where level == \"{level}\" | count; return {{httpErrors:h.count,transportFailures:f.count,consoleEvidence:c.count}}"));
+        let next = json!({"kind":"read-only-glint","command":format!("traceglint query {id} '{text}'"),"meaning":"Optional scoped joint query. Inspect binding states; not causal or business proof, unknown stays unknown."});
+        if report.to_string().len() + next.to_string().len() + 32 < 8192 {
+            report["next"] = next;
+        }
+    }
+
     fn sealed_inspection(&self, id: &str) -> Result<u64> {
         let id = number(id)?;
         if self.run(id)?.end.is_none() {
@@ -2364,6 +2422,7 @@ impl Runtime {
                     text.into(),
                 ])?;
                 report["preset"] = json!("errors");
+                self.inspection_followup(number(id)?, &mut report);
                 Ok(report)
             }
             ["inspect", kind @ ("failed-requests" | "console-errors"), id] => {
@@ -2384,6 +2443,7 @@ impl Runtime {
                     }
                 }
                 report["preset"] = json!(kind);
+                self.inspection_followup(number(id)?, &mut report);
                 Ok(report)
             }
             ["inspect", "http-errors", id] => {

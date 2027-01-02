@@ -51,6 +51,16 @@ actual tests and command-specific limits. Coverage, debugger values and
 heavy trace/heap operations require additional explicit test authority;
 they are not automatically or permanently enabled by the default MCP host.
 
+## Newer source-only work after Alpha-3
+
+The current development source adds narrow operator-granted error-header
+facts and approved Console fragments, compact batches of one to six
+known windows in the immutable trace workbench, and optional context-aware
+Glint follow-up guidance from complementary actual captured evidence.
+These are not in the Alpha-3 ZIP. The scope/unknown and manifest boundaries
+are unchanged; see [Agent entry](agent-entry.md) and [large-file limits](large-imports.md).
+No new published artifact is implied.
+
 ## Product experience since alpha-2
 
 The published alpha-2 already has a native CLI, verified portable Windows
@@ -59,9 +69,9 @@ TypeScript SDK; use the tagged artifact for its actual commands. This
 later source adds one-command owned-page launch, guarded SDK-host manifest
 preparation, the [Agent skill](../skills/traceglint/SKILL.md), scoped
 shortcuts and focused schema discovery, owned trace focus and more useful
-memory/visibility/network/storage observations. There is no new **published** downloadable
-binary corresponding to this assessment; a preceding M54 locally qualified
-unpublished development candidate is described in [development qualification](development-qualification.md); it does not contain the later M55/M56 stack and combined investigation modes. The SDK and native MCP are not
+memory/visibility/network/storage observations. Alpha-3 is now the published
+Windows x64 target; the earlier M54 and M56 candidates remain historical
+checkpoints (see [development qualification](development-qualification.md)). The SDK and native MCP are not
 three duplicate analysis engines: they use the same native runtime with
 explicit host-granted authority. A separately pinned read-only native MCP
 mode exposes explicitly granted sealed error, source-stack and selected
@@ -196,7 +206,7 @@ assertion that other tools cannot perform the same diagnoses.
    should have real use cases and individual safety/functional gates rather
    than be claimed from an available CDP endpoint.
 5. **Finish distribution/compatibility progressively.** Windows is the
-   actual released environment; Linux has a real narrow live CI baseline.
+   actual released environment; The exact Alpha-3 source passed the narrow Linux live CI smoke.
    macOS live remains open, and official npm publication/signing/platform
    packaging require their own explicit verified steps. Occasional safe
    refusal in the fresh CSP/coverage modes is an acknowledged reliability

@@ -1088,10 +1088,20 @@ impl ScopedSources {
             scoped[name] = Value::Object(cols);
         }
         result["sources"] = scoped;
-        result["example"] = json!(format!(
-            "let observed = {} | count\nreturn {{observed:observed.count}}",
-            self.names[0]
-        ));
+        // Examples only use independently granted names; never add source
+        // authority or insert untrusted page contents into Glint.
+        let has = |name: &str| self.names.iter().any(|s| s == name);
+        let example = if has(crate::evidence_source::ERRORS) && has("network.requests") {
+            "let d = error_context | where phase == \"cors-failed-header\" | select name,eventSeq | take 1\nlet w = error_context | where phase == \"console-fragment\" | select textValue | take 1\nlet n = requests | where outcome == \"failed\" | count\nreturn {header:d.name,warning:w.textValue,transportFailures:n.count}".to_owned()
+        } else if has("network.requests") && has("console.events") {
+            "let n = requests | where outcome == \"failed\" | count\nlet c = logs | where level == \"warning\" | count\nreturn {transportFailures:n.count,warnings:c.count}".to_owned()
+        } else {
+            format!(
+                "let observed = {} | count\nreturn {{observed:observed.count}}",
+                self.names[0]
+            )
+        };
+        result["example"] = json!(example);
         result["scopedSources"] = json!(self.names);
         result["syntax"] = json!(
             "let name = source | where field op literalOrEarlierRef | first field1,field2; or select fields | take N; or count/group/summarize. Use binding.field or binding[2].field, assert name: ref op literalOrRef, return {key: ref}. Only listed scalar sources; no values, view imports, action or capture. Partial bindings are observed lower bounds, not assertions of absence."
@@ -1123,7 +1133,7 @@ pub(crate) fn ad_hoc_catalog(allow_values: bool) -> Value {
     }
     json!({"schema":"traceglint.glint-catalog.v1","status":"ok","allowProjectedValues":allow_values,"viewImports":false,
     "sources":fields,"limits":{"lets":4,"assertions":4,"rowsPerBinding":32,"columns":8,"textBytes":4096},
-    "example":"let errors = network.requests | where status >= 500 | count\nassert once: errors.count == 1\nreturn {failures: errors.count}",
+    "example":"let n = requests | where status >= 400 | count\nlet c = logs | where level == \"warning\" | count\nreturn {httpErrors:n.count,warnings:c.count}",
     "syntax":"let name = source | where field op literalOrEarlierRef | first field1,field2; or select fields | take N; or count/group/summarize. Use binding.field or binding[2].field, assert name: ref op literalOrRef, return {key: ref}. Opt-in 'allow projected values' only when granted. No capture/watch/project, view imports or arbitrary expressions. A disabled source is unknown, not empty."})
 }
 #[cfg(test)]

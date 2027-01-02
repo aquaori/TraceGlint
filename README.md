@@ -1,150 +1,81 @@
 # TraceGlint
 
-**Programmable browser DevTools for AI agents.** A lightweight, local Rust runtime for inspecting, debugging, profiling and verifying web applications.
+**Programmable browser DevTools for AI agents.** Investigate a broken save, a slow interaction or a growing heap without dumping the entire browser session into your agent's context.
 
-An agent should not have to scroll through DevTools or ingest a huge log dump to figure out why a save failed. TraceGlint observes a specified browser action, lets the agent query the relevant evidence, and makes missing or incomplete evidence visible instead of inventing a conclusion.
+TraceGlint is a small local Rust runtime. It observes a specific web-app action, returns queryable evidence and helps the agent verify a repair. Missing evidence remains unknown rather than being treated as success.
 
-[Download v0.1.0-alpha-3 for Windows x64](https://github.com/aquaori/TraceGlint/releases/download/v0.1.0-alpha-3/traceglint-windows-x64.zip) · [Quick start](docs/portable-windows.md) · [Glint](docs/glint-quickstart.md) · [MCP](docs/native-mcp.md)
+[Download Alpha-3 for Windows x64](https://github.com/aquaori/TraceGlint/releases/download/v0.1.0-alpha-3/traceglint-windows-x64.zip) | [Quick start](docs/portable-windows.md) | [Agent skill](skills/traceglint/SKILL.md) | [MCP](docs/native-mcp.md)
 
-> v0.1.0-alpha-3 is an unsigned experimental Windows x64/Chromium release. Earlier Linux x64 native/offline and isolated live-browser CI passed on older source; this release has no independently verified Linux package. macOS live-browser qualification remains open. [What changed](docs/release-alpha-3.md).
+## Try it in minutes
 
-## Try it in two commands
-
-1. Download the [Windows ZIP](https://github.com/aquaori/TraceGlint/releases/download/v0.1.0-alpha-3/traceglint-windows-x64.zip) and [SHA256SUMS.json](https://github.com/aquaori/TraceGlint/releases/download/v0.1.0-alpha-3/SHA256SUMS.json). Compare with Get-FileHash .\traceglint-windows-x64.zip, then extract it into an ordinary folder.
-2. Open a PowerShell terminal in that folder:
+Download the ZIP and compare its SHA-256 with the [release checksums](https://github.com/aquaori/TraceGlint/releases/download/v0.1.0-alpha-3/SHA256SUMS.json). Extract to an ordinary folder and open PowerShell there:
 
 ~~~powershell
 .\traceglint.exe doctor
 .\traceglint.exe demo
 ~~~
 
-No TraceGlint installer, Rust, Node or npm is needed. The live demo uses the system-installed Chrome/Chromium and creates its own disposable profile. It does not attach to your daily browser. On Windows you may need Microsoft's official x64 Visual C++ runtime if it is not already installed. [Installation details](docs/portable-windows.md).
+No installer, Rust, Node or npm needed. The demo uses an installed Chrome/Chromium and a fresh disposable profile. It never connects to your daily browser. A clean Windows machine may need Microsoft's official x64 Visual C++ runtime.
 
-The demo is a real local web app, not prerecorded output. It clicks Save, observes the request and warning, then performs a controlled successful retest. This is the expected result:
+The demo executes a real local save twice. The first request returns **409**, with the data unchanged; the second returns **204**, and an independent application check finds one saved record, including after reload. It closes its own browser and profile. [Expected output and setup](docs/portable-windows.md).
 
-| What happened | HTTP | Warnings | Records independently verified |
-| --- | ---: | ---: | ---: |
-| First save was rejected | 409 | 1 | 0 |
-| Retest succeeded | 204 | 0 | 1, still visible after reload |
+## Investigate your app
 
-Each action has an actual observation and a separate check of the application's state. The second row is not inferred from HTTP 204 alone. The demo automatically closes its own browser and temporary profile.
-
-**Want to investigate a real stale-save workflow using your test runner?** The [same two-editor note example](docs/save-investigation.md) runs a local app, compares the failed save with an independently persisted reload/retry, and works through CLI, ordinary SDK, optional Glint or a trusted MCP host. No forced DSL, manual ticket creation or daily browser.
-
-## Inspect your own application
-
-Start a dedicated Chromium test instance with a fresh profile and a loopback debugging port (for example, 9222). Have Playwright or your normal test driver perform browser actions. TraceGlint is the independent observer.
+**A local test site**
 
 ~~~powershell
-$tg = (Resolve-Path .\traceglint.exe).Path
-$conn = & $tg attach --port 9222 | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { throw 'Check the isolated browser and port.' }
-$env:TRACEGLINT_SESSION = $conn.session
-try {
-    & $tg pages
-    $target = Read-Host "Exact intended test page targetId"
-    & $tg bind $target
-    if ($LASTEXITCODE -ne 0) { throw 'Check the selected test page.' }
-    $run = & $tg start 30 --sources network | ConvertFrom-Json
-    if ($LASTEXITCODE -ne 0 -or $run.state -ne 'armed') { throw 'Capture not ready.' }
-    Read-Host "Perform one test action, then press Enter"
-    & $tg stop $run.run
-    & $tg query $run.run 'network.requests | where status >= 400 | count'
-} finally {
-    & $tg detach
-    Remove-Item Env:TRACEGLINT_SESSION
-}
+.\traceglint.exe launch http://127.0.0.1:5173/ --ttl 120
 ~~~
 
-**No existing browser session?** With your test app
-already running locally, `traceglint launch http://127.0.0.1:5173/ --ttl 120`
-starts a fresh sandboxed test page. Connect your normal test driver to its
-private ready endpoint; the native owner expires or closes on detach. The
-SDK has the equivalent `launchTestPage` helper, so you need not allocate a
-CDP port manually. [One-command launch guide](docs/launch.md). This is included
-in alpha-3, unlike the historical alpha-2 download.
+Use your running local app's actual URL. Connect your existing test driver to the privately supplied ready endpoint, observe an action, then query the sealed result. The owned test browser is closed on detach or expiration. [Launch workflow](docs/launch.md) | [Existing isolated browser setup](docs/portable-windows.md#your-own-test-page)
 
-Wait for the capture to be ready before performing the action. Seal it with stop before an independent reload: a navigation during capture can invalidate the document boundary. Partial/unknown is not zero or success. Use a short capture, avoid your signed-in browser, and keep the session credential private. The program leaves your test browser open when detached. Alpha-3 attachments also retain frozen evidence for a configurable short idle period after terminal CDP loss (default 120 seconds); see [attachment lifetime](docs/launch.md#existing-isolated-browser-attachment-lifetime). Explicitly reconnect with a new attachment, not an old session.
+**A Chrome performance recording**
 
-Discover the actual schema with traceglint capabilities and traceglint help glint (syntax). In alpha-3, `traceglint capabilities topics` lists focused offline guides; `traceglint capabilities network`, `dom`, `memory`, or `performance` provides the relevant commands and permission boundaries; `traceglint capabilities sources` supplies the shared exact typed-field registry. The main sources are network.requests, console.events and run.coverage; the names are not bare "network" or "console". Try a small query such as network.requests | where status >= 400 | count. Do not guess a field or treat inaccessible data as empty.
+~~~powershell
+.\traceglint.exe trace-focus recording.trace.json --hotspots
+~~~
 
-For a more involved investigation, write a few lines of Glint:
+Find the longest observed renderer-main task and its matching sampled CPU hotspots without manually searching process/thread IDs. Use the reusable, bounded [timeline workbench](docs/large-imports.md) for multiple questions on one large trace. Raw recordings can contain private data; authorize them separately.
+
+**A failed save, bad UI state or mixed symptoms**
+
+TraceGlint can capture selected Network/Console events, inspect DOM and named storage, map selected exception frames, and observe authorized WebSocket, SSE or directly owned Worker metadata. It also reads V8 heap snapshots and estimates class growth/retention without declaring a leak automatically.
+
+Use the [complete save-and-reload example](docs/save-investigation.md). Do not infer a successful save from HTTP alone.
+
+## What it looks like in a real investigation
+
+- **Aevia collaborative whiteboard:** real isolated Go backend, SQLite and two browser clients. An injected copied-source fault left the peer canvas blank even though the command was durably stored and visible after reload. An independent agent repaired it; actual two-way drawing, durable storage and reload passed the independent oracle. This was not a production bug, and the original project was untouched. [Experiment](docs/real-aevia.md#isolated-real-aevia-source-fault-blind-repair-post-alpha-2)
+- **Repeated questions about a 500 MB trace:** in one matched synthetic investigation, both independent agents answered all six questions correctly. The native workbench became ready in 4.6s versus 53.3s to construct the agent-authored Python/SQLite index, with roughly 89 MB versus 769 MB sampled private-memory peaks and no new analysis script. Total ready-to-score workflow time was much closer (169s vs 187s); later interactions were slower with TraceGlint and stdout was slightly larger. One matched pair, not universal superiority or a model-token benchmark. [Independent comparison](docs/agent-trace-paired.md)
+
+These examples validate particular workflows. Other tests compare [real browser request diagnosis](docs/agent-report-paired.md), [performance repairs](docs/agent-performance-pilot.md) and [memory repairs](docs/agent-memory-pilot.md) without claiming a general advantage over DevTools.
+
+## Choose the interface that fits
+
+- **CLI:** the standalone executable. Try [the short commands](docs/agent-entry.md), or discover the exact fields with capabilities sources and focused syntax with help glint.
+- **TypeScript SDK:** a thin typed API to the same engine, including launchTestPage, openEvidenceReader and openInvestigation. [SDK](sdk/README.md). The npm package has an offline local installation rehearsal, but is not published.
+- **MCP:** run the native executable with the host's explicit, narrow investigation grant. Configure your MCP host using the [copyable setup](docs/native-mcp.md). The separately authorized offline timeline MCP can query one pinned trace, without a browser.
+
+Simple questions can use ordinary queries; combine them only when it helps. Glint is optional:
 
 ~~~glint
-investigate within 20s observe network,console
-watch network.requests within 5000ms | where status >= 400 | min 1
-then
 let failures = network.requests | where status >= 400 | count
 let warnings = console.events | where level == "warning" | count
 return {failures:failures.count,warnings:warnings.count}
 ~~~
 
-With an explicitly authorized investigation, these instructions arm the observation, optionally wait for a new witness and return the final structured analysis after sealing. They cannot perform the UI action. [Glint quickstart](docs/glint-quickstart.md).
+This is a single read-only query of one sealed, authorized capture, not a browser action or a causal verdict. [Glint quickstart](docs/glint-quickstart.md).
 
-## What can it investigate?
+Agents can load the included [TraceGlint skill](skills/traceglint/SKILL.md) instead of guessing commands. The [current development guide](docs/agent-entry.md) distinguishes source-only additions from the downloaded version.
 
-- **Network and Console:** request outcomes, redirects, failures, selected value projections and logs; find which observations are missing rather than treating missing data as zero.
-- **DOM and application state:** bounded hit testing, selected style and accessibility facts, named storage observations and isolated test controls.
-- **Performance:** import a Chrome trace, automatically locate an observed renderer-main task and its recorded CPU profile, or set a precise action window. For example, `traceglint trace-focus recording.trace.json --hotspots` finds bounded named sampled hotspots without manual PID/TID lookup. [Real performance investigation](docs/real-performance.md).
-- **Memory:** capture a V8 heap in an explicitly owned test page, inspect a class, compare snapshots and investigate reachable retained objects. [Real memory investigation](docs/real-memory.md).
-- **Sources, transport and evidence:** scoped source mapping and one-shot probes, selected WebSocket/SSE observations, and repeatable metadata queries across captured boundaries.
+## Lightweight, not zero-overhead
 
-[Alpha-3](docs/current-product-scope.md) also lets one authorized Glint program link request metadata to the exact Console exception and its mapped source frames, or separately query a selected worker. This is not included in the historical alpha-2 download.
+The published Alpha-3 Windows executable is 4,935,680 bytes (4.94 MB). In one Windows candidate test an idle native daemon measured 5.90 MB working set / 0.96 MB private memory. After 20 HTTP requests and 240 logs the native MCP + daemon used 3.10-3.84 MB private memory; the optional Node MCP stack used 111.32-113.46 MB in that matched local sequence. These figures exclude Chrome and the external client. This is not a Chrome DevTools memory comparison. Capture itself can still affect browser performance, especially during bursts. Use short, selective observations. [Measurements](docs/interference.md) | [MCP resource tests](docs/native-mcp.md)
 
-These are scoped capabilities, not a claim to reproduce every Chrome DevTools panel. [Historical M5 audit](docs/m5-capabilities.md) · [Current capability matrix and release gaps](docs/current-product-scope.md) (alpha-3 scope; evidence remains tied to the tested builds).
+## Scope and release status
 
-## Real investigation examples
+**Downloadable Alpha-3:** Windows x64, unsigned experimental software, Chrome/Chromium. Exact Alpha-3 hosted native Linux x64 and macOS ARM64 builds/offline checks passed, along with an isolated Linux live-browser smoke. This release has no independently verified Linux package; macOS live-browser qualification remains open. [Release details](docs/release-alpha-3.md) | [Platform tests](docs/build-and-test.md).
 
-- In the real [Aevia collaborative whiteboard](docs/real-aevia.md) experiment,
-  two isolated clients used the actual Go backend and SQLite. An intentionally
-  injected live-delivery defect left a peer's canvas blank while the drawing
-  was durably stored and appeared after reload. An independent agent repaired
-  the copied backend; both clients' actual strokes, persistence and reload
-  passed the separate test oracle. This was an injected source fault, not a
-  reported production bug, and the original project was untouched.
-- In a [new browser Worker investigation](docs/agent-joint-pilot.md), a real
-  synthetic inventory transfer had already committed, but the UI still showed
-  failure. Selected worker requests, page metadata and independent SQLite/UI
-  evidence exposed the disagreement; an independent repair passed five
-  response/persistence cases. The agent used ordinary CLI reports, not Glint;
-  this is a functional example, not a claim of comparative efficiency.
+**Newer development source (not in the Alpha-3 ZIP):** opt-in scoped error-header facts and approved Console fragments, batched known-window trace queries, and contextual optional Glint query suggestions. Exact authorization and completeness boundaries remain in the [Agent guide](docs/agent-entry.md) and [large-file guide](docs/large-imports.md). No Alpha-4 artifact is implied.
 
-- In an [independent six-round 500 MB trace investigation](docs/agent-trace-multiround.md), a fresh agent chose one reusable workbench and answered all six synthetic timeline questions against a hidden interval oracle, including an unknown empty window. This is a development-source experiment, not a matched tool or token benchmark.
-- **Why use an existing timeline workbench instead of writing analysis code?** On [one independent matched 500 MB workflow](docs/agent-trace-paired.md), both agents answered all six questions exactly. The generic agent wrote a Python/SQLite index that took 53.3s to build; the TraceGlint agent used the ready workbench after 4.6s, with about 89 MB rather than 769 MB observed peak private memory and no new analysis script. Whole-agent wall time differed much less (169 versus 187s); subsequent submissions were slower with TraceGlint and stdout slightly larger. Synthetic input, one pair, no generic or competitor-product superiority claim.
-
-## Three ways to use it
-
-**CLI:** the native executable above. Use CLI commands for simple queries and local trace/heap files, or Glint for a bounded composition. It works without Node.
-
-**MCP:** point your MCP host at the native executable using a host-provided grant for one specific test page. For example:
-
-~~~json
-{
-  "command": "C:\\Tools\\TraceGlint\\traceglint.exe",
-  "args": ["mcp", "--investigation-manifest", "C:\\Tools\\TraceGlint\\grant.json"]
-}
-~~~
-
-The grant defines the exact page, origin, allowed observation domains and time. The host supplies the private session environment. [Copyable configuration and permissions](docs/native-mcp.md). The optional [Node adapter](adapters/mcp/README.md) also reads explicitly authorized sealed runs and offline summaries. Alpha-3 includes a separate [native offline timeline MCP](docs/native-mcp.md#offline-timeline-workbench-development) for one host-pinned trace and repeated queries without a browser or session.
-
-**TypeScript SDK:** the source archive includes a thin typed client of the same local runtime. Import `openEvidenceReader` or `openInvestigation` from `sdk/evidence.mjs`. For an operator-created reader, `await reader.summary(run)` reads a specific sealed run without browser access. [Complete minimal SDK setup](sdk/README.md). The [local npm rehearsal](packaging/npm/README.md) already verifies the Windows native package and installed SDK; it is not published on npm.
-
-**New local test page:** launch an isolated headless page with traceglint launch http://127.0.0.1:PORT/path. It automatically binds the exact target, gives a private ready handoff to your existing test runner, and closes its own browser on detach or timeout. No manual browser profile, port selection or binding is needed. [Launch workflow and limits](docs/launch.md). For TypeScript, the included SDK also provides [launchTestPage](sdk/README.md#launch-your-local-test-page-current-development-sdk), which creates the scoped investigation grant or an explicit private MCP host configuration. Released alpha-2 retains the existing attach workflow.
-
-**Agent skill (included in the source archive):** [TraceGlint skill](skills/traceglint/SKILL.md) with short Network, Performance, Memory and debugging recipes. Alpha-3 adds offline help topics, a compact typed source catalog, text query aliases, sealed-run inspections and an [optional verified native analysis with the existing owned-page trace capture](adapters/playwright/README.md); alpha-2 downloads retain the canonical commands above. [What's new and verified](docs/agent-entry.md).
-
-## Designed to stay lightweight
-
-The Windows pre-release candidate was about 4.94 MB; the released executable and archive sizes and SHA-256 are in the release checksum manifest. In a recent Windows candidate protocol test, an ordinary native daemon used 5.90 MB working set / 0.96 MB private memory while idle. After observing 20 HTTP requests and 240 console warnings, native MCP plus its daemon used 3.10–3.84 MB private memory. The corresponding optional Node MCP stack used 111.32–113.46 MB private memory in that matched local sequence.
-
-These figures exclude Chrome and the external test client. They are workload-specific, not a general speed comparison. Live instrumentation itself can affect page performance during event bursts, so prefer short, selective observations over continuous full-domain monitoring. [MCP measurements](docs/native-mcp.md) · [Page interference measurements](docs/interference.md).
-
-## How to interpret an alpha
-
-- Use a disposable, locally authorized Chromium instance. A debugging endpoint can provide broad browser access; TraceGlint is not a substitute for isolating your test setup.
-- Missing evidence, dropped events, expired observations and ambiguous targets stay partial or unknown. Transport success is not proof of persistence, rendering or correctness.
-- Actual selected values, control and raw profiling artifacts have separate explicit permissions. The default workflow is metadata-first.
-- The downloadable alpha is Windows x64. Earlier hosted CI passed Windows/Linux/macOS native builds and offline checks, plus the isolated live Chrome demonstration on Linux x64. macOS ARM64 live navigation remains unqualified; the Linux smoke is not full product or package qualification. See [actual platform checks](docs/build-and-test.md). The native MCP entry supports one live metadata investigation and, with separate explicit grants, sealed reports or one pinned offline timeline; other supported modes have the optional Node adapter.
-- The product is experimental, unsigned and not a full DevTools replacement.
-
-[Independent repair](docs/agent-tool-pilot.md), [cross-origin report investigation (matched pair)](docs/agent-report-paired.md), [natural performance](docs/agent-performance-pilot.md) and [memory investigation](docs/agent-memory-pilot.md) pilots (small exploratory comparisons, no superiority claim). [Build and test from source](docs/build-and-test.md) · [Release verification](docs/release-validation.md) · [License](LICENSE)
+TraceGlint is not all of Chrome DevTools or a browser automation engine. Use a dedicated isolated test page, not your signed-in browser. Actual values and raw profiles need separate permission; don't share credentials. A partial or expired observation is not proof of absence; stop before an independent reload and verify application behavior. [Capability matrix](docs/current-product-scope.md) | [Build from source](docs/build-and-test.md) | [Release verification](docs/release-validation.md) | [MIT license](LICENSE).

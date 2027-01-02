@@ -170,3 +170,9 @@ was read-only. No new Linux archive, build, offline package smoke or live
 browser result was produced; the recipe above remains unqualified until a
 writable Linux environment is available. Earlier narrow Linux live CI applies
 to its earlier source snapshots, not the later package or engine.
+
+## Exact published Alpha-3 hosted CI (2027-01-02 UTC)
+
+The automatic workflows for published commit a13d42f63e0421e4e7944e1a094217a83c8e0132 completed. [Native/offline run 53249609629](https://github.com/aquaori/TraceGlint/actions/runs/53249609629) passed Windows x64, Linux x64 and macOS ARM64 (format/lint/tests, locked native build and independent offline timeline). [Live run 53249609630](https://github.com/aquaori/TraceGlint/actions/runs/53249609630) passed the Linux x64 real disposable-browser demo using Chrome 158.0.8127.88. Job [164903601472](https://github.com/aquaori/TraceGlint/actions/runs/53249609630/job/164903601472) reported ELF 4,443,936 bytes, SHA-256 8db7c23677c346ff19b372160076453bd30fda8ff8eadefe716c00c97eaff9b8, real 409 then 204 with independent persisted/reloaded record, startup refusal and abrupt cleanup.
+
+macOS ARM64 native/offline passed, but its real live job [164903601317](https://github.com/aquaori/TraceGlint/actions/runs/53249609630/job/164903601317) again failed at native TIMEOUT phase=navigate; readinessLoads=0, fixtureAccepts=3, fixtureIoErrors=3, fixtureReceived=0, fixtureReadTimeouts=3, fixtureEof=0, fixtureMalformed=0, fixtureOtherRequest=0, navigation=not-reported. This reproduces the prior read-timeout/no-request condition without establishing cause; no security flags were weakened, no new retry or CI modification was made. Linux CI demonstrates a bounded live smoke on exact Alpha-3 source, not an independently verified Linux portable package or all live capabilities. macOS remains native/offline only for the actual qualification.

@@ -101,6 +101,21 @@ try{
  ]){
   const r=await a.asyncCmd(['start','15','--error-context',manifest(bad)],[2,3]);assert.equal(r.status,'error')
  }
+ // A fresh independent Agent tried ordinary start 60 twice against the
+ // explicit error context; this must remain refused but explain correct usage.
+ const retryGrant=manifest(grant)
+ const tooLong=await a.asyncCmd(['start','60','--error-context',retryGrant],3)
+ assert.equal(tooLong.error.code,'PERMISSION_DENIED')
+ assert.match(tooLong.error.next,/1\.\.30 seconds.*start 30 --error-context GRANT\.json/)
+ assert.equal((await a.asyncCmd(['status'])).runs.length,0)
+ await reset('blocked')
+ const retry=await a.asyncCmd(['start','30','--error-context',retryGrant])
+ assert.equal(retry.state,'armed')
+ await act()
+ await a.asyncCmd(['stop',String(retry.run)],[0,5])
+ const retryEvidence=await a.asyncCmd(['query',String(retry.run),'error_context | select phase,name,textValue | take 12'],[0,5])
+ assert.ok(retryEvidence.rows.some((r:any)=>r.phase==='cors-failed-header'&&r.name==='x-report-legacy'))
+ result.ttlCorrection={wrong60Refused:true,correct30Armed:true,actualEvidence:true}
  const blocked=await capture('blocked',grant,true,true)
  result.blocked=blocked;console.log('blocked',JSON.stringify(blocked))
  assert.equal(blocked.ui,'Cached 12');assert.equal(blocked.cache.total,12)
@@ -118,7 +133,25 @@ try{
  // never implies permission to this new source.
  const program='let d = error_context | where phase == "cors-failed-header" | select name,eventSeq | take 1\nlet w = error_context | where phase == "console-fragment" | select textValue | take 1\nlet n = requests | where outcome == "failed" | count\nreturn {header:d.name,warning:w.textValue,failed:n.count}'
  const direct=await a.asyncCmd(['query',String(blocked.run),program],[0,5]);noSecrets(direct)
- assert.equal(direct.result?.header??direct.result?.header?.value,'x-report-legacy')
+ assert.equal(direct.result?.header,'x-report-legacy')
+ const inspect=await a.asyncCmd(['inspect','failed-requests',String(blocked.run)],[0,5]);noSecrets(inspect)
+ assert.equal(inspect.next.kind,'read-only-glint')
+ const prefix="traceglint query "+blocked.run+" '"
+ assert.ok(inspect.next.command.startsWith(prefix)&&inspect.next.command.endsWith("'"))
+ // No shell evaluation: use the exact literal suggested Glint body as the
+ // existing CLI query parameter, not a string-built shell command.
+ const advised=await a.asyncCmd(['query',String(blocked.run),inspect.next.command.slice(prefix.length,-1)],[0,5])
+ assert.equal(advised.result.failedHeader,'x-report-legacy');assert.equal(advised.result.consoleFragment,'report-refresh-unavailable');assert.equal(advised.result.transportFailures,1)
+ result.advice={actualExecute:true,sameEvidence:direct.result.header===advised.result.failedHeader&&direct.result.warning===advised.result.consoleFragment&&direct.result.failed===advised.result.transportFailures,sourceCount:advised.bindings.length,kind:inspect.next.kind}
+ assert.equal(result.advice.sameEvidence,true)
+ // Fresh independent trial naturally chose the general inspect errors.
+ // Same optional read-only suggestion now appears here as well; the
+ // unknown HTTP status still makes the original metadata binding partial.
+ const basicInspect=await a.asyncCmd(['inspect','errors',String(blocked.run)],[0,5])
+ assert.equal(basicInspect.status,'partial');assert.equal(basicInspect.result.transportFailures,1)
+ assert.equal(basicInspect.next.command,inspect.next.command)
+ result.advice.generalPresetPreservesPartial=true
+
  result.scoped=await verifyScopedProgram(a,String(blocked.run),['diagnostics.errors','network.requests'],program,direct,main,'let s = worker_requests | count\nreturn s.count')
  // Repeat with explicit additional field only after first diagnosis.
  const replay=await capture('blocked',{...grant,requestHeaders:[...grant.requestHeaders,{name:'x-report-legacy',publicValues:['enabled']}]})
@@ -147,13 +180,18 @@ try{
  await reset('blocked')
  const ungranted=await a.asyncCmd(['start','15','--include-origin',apiOrigin]);await act();await a.asyncCmd(['stop',String(ungranted.run)],[0,5])
  assert.equal((await a.asyncCmd(['query',String(ungranted.run),'error_context | take 5'],5)).error.code,'NOT_CAPTURED')
+ const general=await a.asyncCmd(['inspect','failed-requests',String(ungranted.run)],[0,5])
+ assert.equal(general.next.kind,'read-only-glint');assert.ok(!general.next.command.includes('error_context'))
+ await reset('blocked')
+ const networkOnly=await a.asyncCmd(['start','15','--sources','network']);await act();await a.asyncCmd(['stop',String(networkOnly.run)],[0,5])
+ const noHint=await a.asyncCmd(['inspect','failed-requests',String(networkOnly.run)],[0,5]);assert.equal(noHint.next,undefined);assert.equal((await a.asyncCmd(['inspect','errors',String(networkOnly.run)],[0,5])).next,undefined)
  // The grant cannot survive navigation/document mismatch, even same origin.
  await reset('blocked')
  const reload=await a.asyncCmd(['start','15','--error-context',manifest(grant)]);await act();await page.reload();await a.asyncCmd(['stop',String(reload.run)],[0,5])
  assert.equal((await a.asyncCmd(['query',String(reload.run),'error_context | take 5'],5)).error.code,'NOT_CAPTURED')
  result.negatives={invalidGrants:8,ungranted:true,reload:true,activeRefused:true,neighborAndNoiseExcluded:true,canariesAbsent:true}
  const f=join(out,'m70-error-context-'+Date.now()+'.json');writeFileSync(f,JSON.stringify(result,null,2)+'\n',{flag:'wx'})
- console.log(JSON.stringify({receipt:f,actualContext:true,scopeParity:result.scoped.replies.map((x:any)=>x.entry),negative:result.negatives}))
+ console.log(JSON.stringify({receipt:f,actualContext:true,scopeParity:result.scoped.replies.map((x:any)=>x.entry),negative:result.negatives,advice:result.advice}))
 }finally{
  try{a.cmd(['detach'])}finally{await app.close();api.closeAllConnections();await new Promise<void>(r=>api.close(()=>r()))}
  assert.equal(dirname(realpathSync.native(dir)),out);assert.ok(basename(dir).startsWith('m70-context-'));for(const n of readdirSync(dir)){const f=join(dir,n);assert.ok(lstatSync(f).isFile()&&!lstatSync(f).isSymbolicLink())};rmSync(dir,{recursive:true,force:false})

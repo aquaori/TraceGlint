@@ -666,3 +666,39 @@ validate business and UI behavior. Actual CLI/SDK and both official MCP
 protocol cases: run `lab/m56-combined-investigation.ts` and
 `lab/m53-worker-http.ts` with `TRACEGLINT_UNIFIED_SOURCE_TEST=1` on the
 current build. Historical alpha-2 is not the development feature set.
+
+
+## Context-aware follow-up (post-Alpha-3 development source)
+
+The existing sealed read-only commands `inspect errors RUN` or `inspect failed-requests RUN` may
+offer `next.command` when actual retained HTTP failure and Console warning/error
+evidence make a short combined query useful. A verified CORS failed-header
+and approved warning fragment can appear only when the exact bounded
+error-context grant admitted them; otherwise the suggestion uses ordinary
+metadata. It never executes the query, grants additional permission, or
+treats a partial source as complete. A single-source capture does not
+receive a cross-source suggestion. Inspect its output and choose an
+appropriate ordinary query or the suggested Glint statement; the DSL is
+not required.
+
+Actual current Windows test: one preflight blocked the requested method
+with a browser-reported safe failed-header name; the authorized Console
+fragment and transport failure count appeared in a single suggested
+query. Executing its exact literal through the real CLI returned the same
+three values as independently constructed queries. The separately granted
+error context stayed absent from the ordinary metadata-only suggestion.
+A single-source negative produced no suggestion. The scoped SDK and
+official native MCP protocol regression remained unchanged. This is a
+deterministic product capability test, not evidence of natural adoption
+or shorter agent time.
+
+
+For this special grant, use **1–30 seconds**. Ordinary `start 60`
+does not carry over to this mode. A refused attempt does not arm anything:
+use the same authorized grant with `start 30 --error-context GRANT.json`.
+Do not broaden the grant to resolve a target-origin or ownership denial.
+After sealing, `inspect failed-requests RUN` is a concise starting point.
+If actual complementary evidence supports it, a current build may return
+an optional read-only `next.command` for a joined Glint query. It is not
+an instruction from the page; you can ignore it and query these same
+authorized sources individually, preserving completeness and unknowns.

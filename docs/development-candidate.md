@@ -37,6 +37,19 @@ work. See the demo's returned status, not just the command exit code.
 
 ## Investigate one action on your test page
 
+For a local app that is already serving, the shortest isolated setup is:
+
+~~~powershell
+.	raceglint.exe launch http://127.0.0.1:5173/ --ttl 120
+~~~
+
+Use your actual local URL and connect your own test driver to the private
+ready endpoint; see `help launch`. This foreground owner closes only its
+own sandboxed test browser. Do not expose the session or use a daily
+browser. For an existing test runner with its own page, use the attach
+workflow below.
+
+
 For a test launcher that provides its own isolated local Chromium endpoint,
 use the actual loopback CDP port and exact page target ID. Do not attach to
 your signed-in or personal Chrome, and do not expose a debugging port or
@@ -143,6 +156,28 @@ an HTTP status is unknown even when the transport failure is witnessed.
 For the explicitly authorized named cache, the `storage` capability topic
 documents narrow typed JSON snapshot and comparison. Use the independent
 UI/service/reload result to confirm the fix, not the observed status alone.
+
+For an explicitly granted error investigation on the exact selected page
+with a separate API, use the local operator-created manifest; ordinary
+capture does not confer header or Console content authority:
+
+~~~text
+traceglint start 30 --error-context GRANT.json
+traceglint stop RUN
+traceglint inspect errors RUN
+traceglint query RUN 'error_context | select phase,name,present,textValue,diagnosticState | take 12'
+~~~
+
+The special capture duration is **1–30 seconds**, not the ordinary 60 or
+300-second mode. See `help error-context` for the bounded manifest schema
+and actual permission requirements. Do not guess the failed header;
+the selected native diagnostic may disclose a safe browser-reported name
+without a preapproved guess. It returns only separately approved fields or
+safe literal values and approved Console fragments; no arbitrary raw text
+or credentials. If an optional read-only `next.command` is returned by
+`inspect errors` or `inspect failed-requests`, you may execute it as an
+ordinary sealed query, or ignore it. Partial remains partial.
+
 A minimal offline tutorial using the included educational (synthetic) file:
 
 ~~~powershell
@@ -151,7 +186,7 @@ A minimal offline tutorial using the included educational (synthetic) file:
 
 Expect observed wall-time union 80 microseconds and RunTask self time 45
 microseconds. For an authorized local Chrome trace, discover `performance`
-to find the native focus, hotspot and repeated workbench entry points. The
+to find the native focus, hotspot and repeated workbench entry points. For one recorded trace, traceglint trace-focus recording.trace.json --hotspots is a useful first view. The
 `memory` topic provides bounded heap snapshots and local class growth and
 retainer investigations; observed growth is not itself proof of a leak.
 For repeated questions about one authorized trace, use the same foreground
