@@ -14,6 +14,30 @@ use std::{
 pub(crate) const RESERVE: usize = 512 * 1024;
 const MAX_CANDIDATES: usize = 16;
 const ROW_BUDGET: usize = RESERVE - 16384;
+pub(crate) const FIELDS: &[&str] = &[
+    "seq",
+    "atMs",
+    "hop",
+    "method",
+    "path",
+    "status",
+    "wireStatus",
+    "outcome",
+    "failureKind",
+    "corsError",
+    "blockedReason",
+    "durationMs",
+    "bytes",
+];
+fn request_metadata(r: &Value) -> Value {
+    Value::Object(
+        FIELDS
+            .iter()
+            .map(|k| ((*k).to_owned(), r[*k].clone()))
+            .collect(),
+    )
+}
+
 fn id(v: &Value) -> Option<&str> {
     v.as_str().filter(|s| !s.is_empty() && s.len() <= 128)
 }
@@ -48,7 +72,8 @@ pub(crate) struct Observation {
     attach_requested: bool,
     attach_event_sid: Option<String>,
     pub sid: Option<String>,
-    pub closing: bool,
+    closing: bool,
+    closing_at: Option<u64>,
     pub detached: bool,
     closed: bool,
     enabled_at: Option<u64>,
@@ -103,6 +128,7 @@ impl Observation {
             attach_event_sid: None,
             sid: None,
             closing: false,
+            closing_at: None,
             detached: false,
             closed: false,
             enabled_at: None,
@@ -502,6 +528,31 @@ impl Observation {
         };
         json!({"scriptPath":self.path,"state":state,"reason":self.invalid,"attachedOne":self.ever_attached,"networkEnabledAtMs":self.enabled_at,"sourceComplete":if self.sealed{Some(self.scope_complete())}else{None},"cleanup":if self.sealed{Some(self.cleanup)}else{None},"otherOwnerCandidateNotifications":self.other_owner_notifications,"otherDirectNotifications":self.other_direct_notifications,"preEnableEvents":self.pre_enable,"unassociatedTerminals":self.unassociated,"earlierHistory":"unknown","requests":child.as_ref().map(|c|c["requests"].clone()),"pending":child.as_ref().map(|c|c["pending"].clone()),"gaps":child.as_ref().map(|c|c["gaps"].clone()),"dropped":child.as_ref().map(|c|c["dropped"].clone()),"bootstrap":self.bootstrap_report})
     }
+    pub fn begin_close(&mut self) {
+        if !self.closing {
+            self.closing_at = Some(self.started.elapsed().as_millis() as u64);
+            self.closing = true;
+        }
+    }
+    pub fn query_interval(&self) -> Option<(u64, u64)> {
+        if !self.sealed || self.invalid.is_some() {
+            return None;
+        }
+        // enabled_at is floor milliseconds; the next integer is certainly
+        // after the acknowledgement. End is floor milliseconds too.
+        Some((self.enabled_at?.saturating_add(1), self.closing_at?))
+    }
+    pub fn query_rows(&self) -> Result<Vec<Value>> {
+        if !self.sealed {
+            return Err(crate::MISSING);
+        }
+        let child = self
+            .child
+            .as_ref()
+            .filter(|_| self.invalid.is_none() && self.enabled_at.is_some())
+            .ok_or(crate::MISSING)?;
+        Ok(child.requests.iter().map(request_metadata).collect())
+    }
     pub fn report(&self, run: u64, offset: usize, global_partial: bool) -> Result<Value> {
         if !self.sealed {
             if offset != 0 {
@@ -524,27 +575,7 @@ impl Observation {
             .iter()
             .skip(offset)
             .take(12)
-            .map(|r| {
-                let mut out = json!({});
-                for k in [
-                    "seq",
-                    "atMs",
-                    "hop",
-                    "method",
-                    "path",
-                    "status",
-                    "wireStatus",
-                    "outcome",
-                    "failureKind",
-                    "corsError",
-                    "blockedReason",
-                    "durationMs",
-                    "bytes",
-                ] {
-                    out[k] = r[k].clone();
-                }
-                out
-            })
+            .map(request_metadata)
             .collect();
         Ok(
             json!({"schema":"traceglint.worker-http.v1","run":run,"status":if global_partial||!self.scope_complete(){"partial"}else{"ok"},"worker":self.brief(),"rows":items,"offset":offset,"totalRows":(self.invalid.is_none() && self.enabled_at.is_some()).then_some(rows.len()),"cursor":(offset+items.len()<rows.len()).then_some(offset+items.len()),"scope":"one newly created explicitly selected directly owned main-frame worker, same-origin metadata after observed enable; no raw data or unrelated targets"}),

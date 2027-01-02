@@ -1,9 +1,10 @@
 # Glint: one-page local investigation
 
 A short textual front end for TraceGlint's existing typed plans and frozen programs. It is not JavaScript and has no ambient browser authority. Use a **disposable, local Chromium test instance** driven by your own tests. See traceglint help glint and traceglint capabilities for discoverable fields. The original JSON and legacy pipe-only files remain available.
-For a simple query, the actual source names are network.requests,
-console.events and run.coverage. Run traceglint capabilities for the
-complete field list and types, or traceglint help glint for syntax. For
+For a simple query use `network.requests`, `console.events` or
+`run.coverage`. Run `traceglint capabilities sources` for the current
+canonical source list and typed fields, or `traceglint help glint` for
+syntax (the legacy overview is intentionally bounded). For
 an independent reload to check persisted state, stop the action capture
 first; a navigation within the capture may make its document-bound
 observations partial. Do not guess missing evidence.
@@ -140,3 +141,51 @@ $ticket = [Guid]::NewGuid().ToString()
 Native Windows x64 SHA-256 `994AC362FC8B1E9F5BA3E3C0ACC542719DF487996CE4327349ED9189A3D5C4A9` (3,397,632 bytes). Real Chromium local test with one actual button action and independent HTTP server: pre-arm 503 and same-URL sibling page 503 excluded; one selected 503 and independent Console warning observed. The CLI, source and independently installed SDK, and actual MCP official client all returned the selected watch witness and the same structured assertions. A separately configured repaired fixture action actually persisted one result, no HTTP error, narrowed Network-only and Console count null. This is a deterministic test fixture retest, not an independent agent source repair. Deliberately sealing before the watch fired returned partial witness plus known failed assertions (not a claimed app success). Forged source/TTL, actual-value/old view grant, watch-code misuse, concurrent and repeat arm were rejected. A test-only relay discarded an already-successful native plan arm response; status recovered the same run and watch, rearm refused and the later actual action was observed/finished correctly.
 
 The actual MCP test used three plan tools (begin, status/wait, finish) plus the separate UI action; existing six authorized tool names remain. The serialized six-tool discovery result for the same legacy protocol increased from 3,306 to 4,054 bytes, including the grant-compatible plan example; this is wire size, **not** model tokens or a same-task usability comparison. One agent workflow cannot yet establish adoption/quality/time improvement. Actual offline SDK archive 24,389 bytes, old alpha/current read-only consumer and former one-time capture, M17 text/JSON parity, M18 ad-hoc, M22 official legacy/modern, disconnect, arm-race and TTL cleanup, ordinary e2e, M24 source proof, M25 timeline short regression passed. A separate ordinary 60 HTTP + 960 Console object workload native idle sampled WS 5.56–5.57 MiB/private 0.91–0.93 MiB; loaded 6.76–6.79 MiB/private 2.01–2.02 MiB. This is not Node adapter or overall browser memory. Reproduce native/SDK with `node lab/m26-investigation-plan.ts`, and actual MCP after the local offline pack/install with `TRACEGLINT_TEST_MCP=1`. No release or npm publication implied.
+
+
+## One query across authorized sources (current development source)
+
+For example, a Save action rejected by the server may also raise an exception
+in a compiled script. After explicitly granting the pinned script via
+[source-stack capture](agent-entry.md#passive-exception-frames-to-original-source-development-cli)
+with `observeNetwork:true`, perform the action, seal the run, and use the
+same Glint language instead of reading several separately shaped reports:
+
+```glint
+let reply = requests | where path == "/api/save" | first status
+let exception = console | where level == "exception" | first seq
+let frame = stack_frames | where consoleSeq == exception.seq
+  | where mappingState == "mapped" | first originalSource,originalLine,originalColumn
+assert rejected: reply.status == 409
+return {http:reply.status,source:frame.originalSource,line:frame.originalLine}
+```
+
+Save as `investigate.glint`, then `traceglint run RUN investigate.glint`.
+`stack_frames` is `source.stack_frames`; only selected, explicitly granted
+mapped frame anchors exist, and `consoleSeq` is the exact same-run Console
+record, not an inferred time correlation. A truncated stack may still have
+verified anchors while its completeness and dependent assertions stay
+unknown. `worker_requests` is `worker.requests` for the specifically
+selected direct Worker's own metadata after its Network enable; its sequence
+is **worker-local**, not a page request identifier. No source arm, raw
+values, arbitrary page, or extra grant is implied by the query. The existing
+source-stack/worker reports remain useful for their capture-specific details.
+
+Use `bindings` to distinguish observed, partial, not-captured and
+dependency-unknown conditions. A count in a partial binding is a retained
+observation, not a complete count. A verified selected Worker may be complete
+while the page's network data and the overall run remain partial. A missing
+source returns a null dependent result, not zero. In a frozen program or an
+assertion, a requested `window A B` extending outside the actual observation
+interval is incomplete (worker observation starts after enable and ends
+before subscription shutdown). Legacy pure row filtering outside that
+interval does not imply a complete observation there. Use same-run identities,
+not timestamps alone, and independently verify application state after reset
+or reload.
+
+The [SDK](../sdk/README.md) and [native MCP](native-mcp.md) support the same
+program when the trusted host explicitly grants the exact scalar data sources
+for that sealed run. Ordinary MCP/SDK ad-hoc grants do not add these sources.
+The legacy `run.coverage` rows and overview are compatibility contracts;
+advanced per-binding source proof is in each actual query/program result.
+These additions are not in the historical alpha-2 downloadable binary.

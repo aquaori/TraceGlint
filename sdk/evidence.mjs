@@ -99,26 +99,33 @@ function aggregateResult(q,x,s){
 const errors=new Set(['CONTROL_BUSY','NOT_CAPTURED','STALE_REF','EVICTED','INCOMPARABLE_SCOPE','DISCONNECTED','IPC_ERROR','TIMEOUT','CAPTURE_GAP','PERMISSION_DENIED','INPUT_ERROR','TYPE_ERROR','EVIDENCE_GAP','OUTPUT_LIMIT','INVALID_INPUT','SEAL_FIRST','PROGRAM_REF','PROGRAM_BUDGET','SCOPE_MISMATCH','VALUES_NOT_GRANTED','PROJECTION_LIMIT','GLINT_FORM','GLINT_SYNTAX','GLINT_LIMIT','GLINT_DURATION','GLINT_SOURCE','VIEW_NOT_GRANTED','UNKNOWN_SOURCE','INVESTIGATION_USED','INVESTIGATION_BUDGET','CLEANUP_INCOMPLETE','AMBIGUOUS_TARGET','WATCH_BUDGET'])
 function immutableResult(v,level=0){if(level>9)stop('INVALID_EVIDENCE');if(v===null||typeof v==='boolean')return v;if(typeof v==='number'&&Number.isFinite(v)&&(!Number.isInteger(v)||Number.isSafeInteger(v)))return v;if(typeof v==='string'&&Buffer.byteLength(v)<=2048)return v;if(Array.isArray(v)&&v.length<=64)return frozen(v.map(x=>immutableResult(x,level+1)));if(obj(v)){const keys=Object.keys(v);if(keys.length<=32&&keys.every(k=>/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(k)&&!['constructor','prototype'].includes(k)))return frozen(Object.fromEntries(keys.map(k=>[k,immutableResult(v[k],level+1)])))}stop('INVALID_EVIDENCE')}
 const recipeName=s=>typeof s==='string'&&/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(s)&&!['constructor','prototype'].includes(s)
-function frozenResult(v,id,name){
+function frozenResult(v,id,name,scope){
  if(v.schema!=='traceglint.frozen-program.v1'||v.run!==id||!Array.isArray(v.assertions)||v.assertions.length>4||![null,'pass','fail','unknown'].includes(v.verdict)||!Object.hasOwn(v,'result')||!Number.isSafeInteger(v.unavailableReturnedFields)||v.unavailableReturnedFields<0)stop('INVALID_EVIDENCE');
  if(v.assertions.some(c=>!obj(c)||!recipeName(c.name)||!['pass','fail','unknown'].includes(c.verdict)))stop('INVALID_EVIDENCE');
  const runStatus=v.runStatus??null
  if(runStatus!==null&&!['ok','partial'].includes(runStatus)||runStatus==='partial'&&v.status!=='partial')stop('INVALID_EVIDENCE')
  let metadataSourceBasis=null
  if(v.metadataSourceBasis!==undefined){
-  const keys=['network.requests','console.events','transport.messages'];if(!obj(v.metadataSourceBasis))stop('INVALID_EVIDENCE');if(Object.hasOwn(v.metadataSourceBasis,'transport.channels'))keys.push('transport.channels');if(Object.keys(v.metadataSourceBasis).length!==keys.length||runStatus===null||!keys.every(k=>bases.includes(v.metadataSourceBasis[k])))stop('INVALID_EVIDENCE')
-  if(keys.some(k=>runStatus==='partial'&&v.metadataSourceBasis[k]==='whole-run'||runStatus==='ok'&&v.metadataSourceBasis[k]==='isolated-pending-http'||k==='network.requests'&&v.metadataSourceBasis[k]==='isolated-pending-http'))stop('INCONSISTENT_EVIDENCE')
+  const keys=['network.requests','console.events','transport.messages'];if(!obj(v.metadataSourceBasis))stop('INVALID_EVIDENCE');if(Object.hasOwn(v.metadataSourceBasis,'transport.channels'))keys.push('transport.channels');if(Object.keys(v.metadataSourceBasis).length!==keys.length||runStatus===null||!keys.every(k=>bases.includes(v.metadataSourceBasis[k])||v.metadataSourceBasis[k]==='isolated-source-stack'&&['network.requests','console.events'].includes(k)))stop('INVALID_EVIDENCE')
+  if(keys.some(k=>runStatus==='partial'&&v.metadataSourceBasis[k]==='whole-run'||runStatus==='ok'&&['isolated-pending-http','isolated-source-stack'].includes(v.metadataSourceBasis[k])||k==='network.requests'&&v.metadataSourceBasis[k]==='isolated-pending-http'))stop('INCONSISTENT_EVIDENCE')
   metadataSourceBasis=frozen(Object.fromEntries(keys.map(k=>[k,v.metadataSourceBasis[k]])))
  }
- return frozen({run:id,program:name,status:v.status,runStatus,metadataSourceBasis,verdict:v.verdict,assertions:immutableResult(v.assertions),result:immutableResult(v.result),unavailableReturnedFields:v.unavailableReturnedFields})
+ const result={run:id,program:name,status:v.status,runStatus,metadataSourceBasis,verdict:v.verdict,assertions:immutableResult(v.assertions),result:immutableResult(v.result),unavailableReturnedFields:v.unavailableReturnedFields}
+ if(scope){
+  if(v.businessVerdict!=='unknown'||v.metadataSourceBasis!==undefined||JSON.stringify(v.scopedSources)!==JSON.stringify(scope)||!Array.isArray(v.bindings)||v.bindings.length<1||v.bindings.length>4)stop('INVALID_EVIDENCE')
+  const seen=new Set();result.bindings=frozen(v.bindings.map(b=>{const basis=b?.completenessBasis,state=b?.state,source=b?.source,complete=['whole-run','isolated-pending-http','isolated-source-stack','selected-worker'].includes(basis),missing=['not-captured','dependency-unknown'].includes(state);
+   if(!recipeName(b?.name)||seen.has(b.name)||!scope.includes(source)||!['observed','partial','not-captured','dependency-unknown'].includes(state)||!['whole-run','isolated-pending-http','isolated-source-stack','selected-worker','incomplete','not-captured','dependency-unknown'].includes(basis)||basis==='selected-worker'&&source!=='worker.requests'||basis==='isolated-source-stack'&&!['network.requests','console.events'].includes(source)||basis==='isolated-pending-http'&&!['console.events','transport.messages','transport.channels'].includes(source)||basis==='whole-run'&&runStatus!=='ok'||['isolated-source-stack','isolated-pending-http'].includes(basis)&&runStatus!=='partial'||state==='observed'&&!complete||state!=='observed'&&v.status!=='partial'||(missing?(b.rows!==null||state!==basis):(!Number.isSafeInteger(b.rows)||b.rows<0||b.rows>32||['not-captured','dependency-unknown'].includes(basis))))stop('INVALID_EVIDENCE');
+   seen.add(b.name);return frozen({name:b.name,source,state,completenessBasis:basis,rows:b.rows})}));result.scopedSources=frozen([...scope]);result.businessVerdict='unknown'
+ }else if(v.scopedSources!==undefined)stop('INVALID_EVIDENCE')
+ return frozen(result)
 }
-function glintSchema(x,id,allowValues){
+function glintSchema(x,id,allowValues,scope){
  if(x.schema!=='traceglint.glint-catalog.v1'||x.allowProjectedValues!==allowValues||x.viewImports!==false||!obj(x.sources)||typeof x.example!=='string'||Buffer.byteLength(x.example)>1024||typeof x.syntax!=='string'||Buffer.byteLength(x.syntax)>1024)stop('INVALID_EVIDENCE')
- const allowed=['network.requests','console.events','targets.events','transport.messages','run.coverage',...(allowValues?['diagnostics.projected']:[])];if(Object.hasOwn(x.sources,'transport.channels'))allowed.push('transport.channels')
- if(Object.keys(x.sources).length!==allowed.length||!allowed.every(s=>Object.hasOwn(x.sources,s)))stop('INVALID_EVIDENCE')
+ const allowed=scope??['network.requests','console.events','targets.events','transport.messages','run.coverage',...(allowValues?['diagnostics.projected']:[])];if(!scope&&Object.hasOwn(x.sources,'transport.channels'))allowed.push('transport.channels')
+ if(Object.keys(x.sources).length!==allowed.length||!allowed.every(s=>Object.hasOwn(x.sources,s))||(scope?JSON.stringify(x.scopedSources)!==JSON.stringify(scope):x.scopedSources!==undefined))stop('INVALID_EVIDENCE')
  const sources={};for(const s of allowed){const f=x.sources[s];if(!obj(f)||Object.keys(f).length>64)stop('INVALID_EVIDENCE');for(const [k,v]of Object.entries(f)){if(!recipeName(k)||!['number','boolean','string'].includes(v)||!allowValues&&s==='network.requests'&&k==='code')stop('INVALID_EVIDENCE')}sources[s]=frozen({...f})}
  if(x.limits?.lets!==4||x.limits?.assertions!==4||x.limits?.rowsPerBinding!==32||x.limits?.columns!==8||x.limits?.textBytes!==4096)stop('INVALID_EVIDENCE')
- return frozen({run:id,schema:x.schema,status:'ok',allowProjectedValues:allowValues,viewImports:false,sources:frozen(sources),limits:frozen({lets:4,assertions:4,rowsPerBinding:32,columns:8,textBytes:4096}),example:x.example,syntax:x.syntax})
+ return frozen({run:id,schema:x.schema,status:'ok',allowProjectedValues:allowValues,viewImports:false,...(scope?{scopedSources:frozen([...scope])}:{}),sources:frozen(sources),limits:frozen({lets:4,assertions:4,rowsPerBinding:32,columns:8,textBytes:4096}),example:x.example,syntax:x.syntax})
 }
 // A one-request authenticated loopback socket reuses the existing Rust daemon.
 // No additional listening process, child, arbitrary endpoint or browser domain.
@@ -158,7 +165,9 @@ export async function openEvidenceReader(options){
  const transport=options.transport??'ipc';if(!['ipc','cli'].includes(transport))stop('INVALID_CONFIG')
  const programs=new Map();if(options.programs!==undefined){if(!obj(options.programs)||Object.keys(options.programs).length>8)stop('INVALID_CONFIG');for(const [name,recipe] of Object.entries(options.programs)){if(!recipeName(name)||!obj(recipe)||!Array.isArray(recipe.let)||!Object.hasOwn(recipe,'return'))stop('INVALID_CONFIG');if(recipe.allowProjectedValues!==undefined&&typeof recipe.allowProjectedValues!=='boolean')stop('INVALID_CONFIG');if(recipe.allowProjectedValues===true&&!allowValues)stop('VALUES_NOT_GRANTED');const text=JSON.stringify(recipe);if(Buffer.byteLength(text)>8192)stop('INVALID_CONFIG');programs.set(name,text)}}
  const adHoc=options.adHocRuns===undefined?[]:options.adHocRuns;if(!Array.isArray(adHoc)||adHoc.length>4||new Set(adHoc).size!==adHoc.length||!adHoc.every(v=>options.runs.includes(v)))stop('INVALID_CONFIG')
- const dynamic=new Set(adHoc)
+ const scoped=new Map();if(options.sourceGrants!==undefined){if(!Array.isArray(options.sourceGrants)||options.sourceGrants.length>4)stop('INVALID_CONFIG');for(const g of options.sourceGrants){if(!obj(g)||Object.keys(g).sort().join(',')!=='run,sources'||!options.runs.includes(g.run)||scoped.has(g.run)||!Array.isArray(g.sources)||g.sources.length<1||g.sources.length>7||new Set(g.sources).size!==g.sources.length||!g.sources.every(n=>typeof n==='string'&&/^[a-z][a-z_]{0,31}\.[a-z][a-z_]{0,31}$/.test(n)&&!['diagnostics.projected','run.coverage'].includes(n)))stop('INVALID_CONFIG');scoped.set(g.run,frozen([...g.sources]))}}
+ const policy=id=>scoped.has(id)?JSON.stringify(scoped.get(id)):allowValues?'projected':'metadata'
+ const dynamic=new Set([...adHoc,...scoped.keys()])
  const granted=new Set(options.runs);let {exe,token}=await verifyNative(options)
  let closed=false,inFlight=0
  async function call(args,assertReport=false){
@@ -171,15 +180,15 @@ export async function openEvidenceReader(options){
   if(!assertReport&&out.verdict==='fail'||out.verdict==='unknown'&&out.status!=='partial')stop('INVALID_EVIDENCE')
   return out
  }
- const guard=async(ids,fn)=>{if(closed)stop('CLOSED');if(ids.some(id=>!granted.has(id)))stop('RUN_NOT_GRANTED');if(inFlight>=4)stop('READER_BUSY');inFlight++;try{return await fn()}finally{inFlight--}}
+ const guard=async(ids,fn,scopedQuery=false)=>{if(closed)stop('CLOSED');if(ids.some(id=>!granted.has(id)))stop('RUN_NOT_GRANTED');if(!scopedQuery&&ids.some(id=>scoped.has(id)))stop('PERMISSION_DENIED');if(inFlight>=4)stop('READER_BUSY');inFlight++;try{return await fn()}finally{inFlight--}}
  const snapshot=async id=>{const r=summary(await call(['export',String(id)]));if(r.run!==id)stop('INVALID_EVIDENCE');return r}
- const programCall=async(args,id,name)=>{
+ const programCall=async(args,id,name,scope)=>{
   let v;try{v=await call(args,true)}catch(e){if(e instanceof EvidenceError&&e.code==='SEAL_FIRST')stop('CONTROL_BUSY');throw e}
-  return frozenResult(v,id,name)
+  return frozenResult(v,id,name,scope)
  }
  return frozen({
-  glintCatalog:id=>guard([id],async()=>{if(!dynamic.has(id))stop('AD_HOC_NOT_GRANTED');return glintSchema(await call(['glint-catalog',allowValues?'projected':'metadata']),id,allowValues)}),
-  runGlint:(id,source)=>guard([id],async()=>{if(!dynamic.has(id))stop('AD_HOC_NOT_GRANTED');if(typeof source!=='string'||source.length===0||Buffer.byteLength(source)>4096||source.includes('\0'))stop('INVALID_INPUT');return programCall(['glint-program',String(id),allowValues?'projected':'metadata',source],id,'adHoc')}),
+  glintCatalog:id=>guard([id],async()=>{if(!dynamic.has(id))stop('AD_HOC_NOT_GRANTED');const scope=scoped.get(id);return glintSchema(await call(['glint-catalog',policy(id)]),id,allowValues&&!scope,scope)},true),
+  runGlint:(id,source)=>guard([id],async()=>{if(!dynamic.has(id))stop('AD_HOC_NOT_GRANTED');if(typeof source!=='string'||source.length===0||Buffer.byteLength(source)>4096||source.includes('\0'))stop('INVALID_INPUT');return programCall(['glint-program',String(id),policy(id),source],id,'adHoc',scoped.get(id))},true),
   summary:id=>guard([id],()=>snapshot(id)),
   runProgram:(id,name)=>guard([id],async()=>{if(!programs.has(name))stop('PROGRAM_NOT_GRANTED');
     // Unlike generic plan, the native program endpoint atomically requires this run to be sealed.

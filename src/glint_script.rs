@@ -630,7 +630,7 @@ impl<'a> Parser<'a> {
                 1,
                 &ir.to_string(),
                 32768,
-                |_| Ok((vec![], false)),
+                |_| Ok((vec![], false, "incomplete".to_owned())),
                 |_| Err(REF),
             )
             .map_err(|e| self.at(0, e))?;
@@ -887,6 +887,13 @@ impl Compiled {
     // Ad-hoc sealed use has an additional host value gate and cannot import
     // arbitrary snapshot references. Registered recipes retain their explicit refs.
     pub(crate) fn ad_hoc(&self, allow_values: bool) -> crate::Result<&Value> {
+        self.ad_hoc_with(allow_values, None)
+    }
+    fn ad_hoc_with(
+        &self,
+        allow_values: bool,
+        scoped: Option<&ScopedSources>,
+    ) -> crate::Result<&Value> {
         let Self::Program { ir, deferred } = self else {
             return Err(FORM);
         };
@@ -902,6 +909,11 @@ impl Compiled {
         }
         for decl in ir["let"].as_array().ok_or(FORM)? {
             let q: Plan = serde_json::from_value(decl["query"].clone()).map_err(|_| FORM)?;
+            if scoped.is_some_and(|s| !s.names.contains(&q.source))
+                || (scoped.is_none() && crate::evidence_source::advanced(&q.source))
+            {
+                return Err(crate::DENIED);
+            }
             // Legacy integer response code is also explicitly selected application data.
             // A filter over it can reveal it just as a direct return can.
             let code = q.source == "network.requests"
@@ -1025,6 +1037,66 @@ pub fn compile(input: &str) -> CResult<Compiled> {
     }
 }
 
+/// Immutable explicit host grant for the existing typed sealed Glint program.
+/// No projected values, run-wide coverage or imported views through this grant.
+/// Capturing a source still requires its own independent native authorization.
+#[derive(Clone, Debug)]
+pub struct ScopedSources {
+    names: Vec<String>,
+}
+impl ScopedSources {
+    pub fn new(names: Vec<String>) -> crate::Result<Self> {
+        if !(1..=7).contains(&names.len())
+            || names.iter().enumerate().any(|(i, n)| {
+                !crate::evidence_source::ALL.contains(&n.as_str())
+                    || n == crate::projected_rows::SOURCE
+                    || n == "run.coverage"
+                    || names[..i].contains(n)
+            })
+        {
+            return Err(INPUT);
+        }
+        Ok(Self { names })
+    }
+    pub fn parse(text: &str) -> crate::Result<Self> {
+        if text.len() > 512 {
+            return Err(INPUT);
+        }
+        Self::new(serde_json::from_str(text).map_err(|_| INPUT)?)
+    }
+    pub fn names(&self) -> &[String] {
+        &self.names
+    }
+    pub fn policy(&self) -> String {
+        serde_json::to_string(&self.names).expect("string vector")
+    }
+    pub(crate) fn validate<'a>(&self, c: &'a Compiled) -> crate::Result<&'a Value> {
+        c.ad_hoc_with(false, Some(self))
+    }
+    pub fn catalog(&self) -> Value {
+        let mut result = ad_hoc_catalog(false);
+        let fields = glint::field_catalog();
+        let mut scoped = json!({});
+        for name in &self.names {
+            let mut cols = fields[name].as_object().expect("registered source").clone();
+            cols.retain(|key, ty| {
+                ty != "projection" && !(name == "network.requests" && key == "code")
+            });
+            scoped[name] = Value::Object(cols);
+        }
+        result["sources"] = scoped;
+        result["example"] = json!(format!(
+            "let observed = {} | count\nreturn {{observed:observed.count}}",
+            self.names[0]
+        ));
+        result["scopedSources"] = json!(self.names);
+        result["syntax"] = json!(
+            "let name = source | where field op literalOrEarlierRef | first field1,field2; or select fields | take N; or count/group/summarize. Use binding.field or binding[2].field, assert name: ref op literalOrRef, return {key: ref}. Only listed scalar sources; no values, view imports, action or capture. Partial bindings are observed lower bounds, not assertions of absence."
+        );
+        result
+    }
+}
+
 /// Native metadata-only discovery. The same catalog backs the authenticated
 /// daemon endpoint; there is no second catalog or parser in the MCP transport.
 pub fn metadata_catalog() -> Value {
@@ -1036,6 +1108,8 @@ pub(crate) fn ad_hoc_catalog(allow_values: bool) -> Value {
         if !allow_values {
             sources.remove(crate::projected_rows::SOURCE);
         }
+        sources.remove(crate::evidence_source::STACK);
+        sources.remove(crate::evidence_source::WORKER);
         for (source, cols) in sources {
             if let Some(cols) = cols.as_object_mut() {
                 cols.retain(|k, v| {

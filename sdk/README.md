@@ -175,3 +175,33 @@ expiry bounds abandoned work; an unconfirmed closure is explicitly partial,
 not a proof the browser closed. Finish the MCP transport or investigation
 and close the owner in a finally block. Older alpha-2 executables do not
 implement the new native launch command; no fallback to arbitrary attachment.
+
+
+## Explicitly share selected sealed sources (current development source)
+
+For an existing owned sealed run, the trusted host may configure a per-run
+`sourceGrants` list on the existing evidence reader rather than register a
+new recipe for each investigation:
+
+```ts
+const reader = await openEvidenceReader({
+  executable, sha256, session, runs: [run],
+  sourceGrants: [{run, sources: ['network.requests','console.events','source.stack_frames']}]
+})
+try {
+  const catalog = await reader.glintCatalog(run) // exact allowed scalar fields
+  const result = await reader.runGlint(run, programText) // same Glint as CLI/MCP
+  // Inspect result.bindings and assertions; partial counts are observations.
+} finally { reader.close() }
+```
+
+The explicit source grant substitutes for `adHocRuns` on that run, narrows
+it to those listed canonical scalar data sources, and refuses other reader
+methods (summary/count/registered recipe/snapshot comparisons) for that run.
+It never enables capture, projected application values, raw stacks or arbitrary
+view imports. The run must already be explicitly captured. Other runs in an
+ordinary reader retain their existing grants. The catalog and result have
+`scopedSources`; queried `bindings` include precise state and source proof,
+with no ungranted legacy source inventory. `businessVerdict` stays unknown.
+See [the same cross-source program](../docs/glint-quickstart.md#one-query-across-authorized-sources-current-development-source)
+and the [native MCP grant](../docs/native-mcp.md#optional-scalar-glint-queries-in-the-same-sealed-reader-development).

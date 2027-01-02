@@ -51,3 +51,14 @@ capture loss leaves complete counts null. The existing `inspect errors RUN`
 is a lower-bound preview when partial; no causal or business assertion.
 Independently verify UI and persisted state on a controlled retest. Do not
 invent a new manifest capability or imply ordinary MCP grants this mode.
+
+
+On development builds, `source.stack_frames` (alias `stack_frames`) and
+`worker.requests` (alias `worker_requests`) are also typed Glint sources for
+actual retained sealed evidence. Run `capabilities sources` to see exact
+fields, or use the explicit host's source-scoped MCP/SDK catalog. A frame's
+`consoleSeq` belongs to the exact Console record of the same run. A worker's
+`seq` belongs only to that worker. Compose with other granted sources via
+normal `let` / `where` / `assert` / `return`, never inferred cause from time
+alone. Missing, incomplete or out-of-observation windows cannot establish
+absence. See [example](../../../docs/glint-quickstart.md#one-query-across-authorized-sources-current-development-source).

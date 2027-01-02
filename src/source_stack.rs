@@ -8,6 +8,21 @@ use crate::{
 use serde_json::{Value, json};
 pub(crate) const RESERVE: usize = 512 * 1024;
 const MAX_EXCEPTIONS: usize = 16;
+pub(crate) const FIELDS: &[&str] = &[
+    "consoleSeq",
+    "atMs",
+    "frameOrdinal",
+    "generatedPath",
+    "generatedLine",
+    "generatedColumn",
+    "mappingState",
+    "originalSource",
+    "originalLine",
+    "originalColumn",
+    "exactSegmentStart",
+    "stackTruncatedOrAsync",
+];
+
 pub(crate) struct Observation {
     pub manifest: Manifest,
     pub identity: LoadedScript,
@@ -138,6 +153,27 @@ impl Observation {
     pub fn brief(&self) -> Value {
         let visible = self.sealed && self.confirmed;
         json!({"scriptPath":self.manifest.generated,"networkAuthorized":self.network_authorized,"state":if !self.sealed{"observing"}else if self.confirmed{"sealed"}else{"refused"},"reason":self.reason,"scriptHashVerifiedAtArm":true,"scriptHashVerifiedAtSeal":if self.sealed{Some(self.confirmed)}else{None},"exceptions":visible.then_some(self.seen),"selectedFrames":visible.then_some(self.selected),"mappedFrames":visible.then_some(self.mapped),"droppedExceptions":visible.then_some(self.dropped),"earlierHistory":"unknown"})
+    }
+    // Flatten only the already granted, retained selected-frame metadata. The
+    // seq link is exact within this run; timing comes from that same console row.
+    pub fn query_rows(&self, logs: &[Value]) -> (Vec<Value>, bool) {
+        let mut rows = Vec::new();
+        let mut linked = true;
+        for event in &self.rows {
+            let seq = event["consoleSeq"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok());
+            let log = seq
+                .and_then(|n| n.checked_sub(1))
+                .and_then(|n| logs.get(n))
+                .filter(|l| l["seq"] == event["consoleSeq"] && l["level"] == "exception");
+            let at = log.and_then(|l| l.get("atMs")).filter(|v| v.is_number());
+            linked &= at.is_some();
+            for frame in event["selectedFrames"].as_array().into_iter().flatten() {
+                rows.push(json!({"consoleSeq":event["consoleSeq"],"atMs":at,"frameOrdinal":frame["frameOrdinal"],"generatedPath":frame["generated"]["path"],"generatedLine":frame["generated"]["line"],"generatedColumn":frame["generated"]["column"],"mappingState":frame["state"],"originalSource":frame["original"]["source"],"originalLine":frame["original"]["line"],"originalColumn":frame["original"]["column"],"exactSegmentStart":frame["original"]["exactSegmentStart"],"stackTruncatedOrAsync":event["stackTruncatedOrAsync"]}));
+            }
+        }
+        (rows, linked)
     }
     pub fn report(&self, run: u64, offset: usize, global_partial: bool) -> Result<Value> {
         if self.sealed && self.confirmed {

@@ -162,8 +162,8 @@ pub(super) fn summary(v: Value, id: u64, selected: Sources) -> R<Value> {
         json!({"schema":"traceglint.summary.v1","run":id,"epochs":uint(&v["epochs"])?,"state":v["state"],"status":stat,"cleanup":cleanup,"counts":counts,"coverage":coverage,"scope":{"mainFrame":true,"additionalOrigin":false,"integerCodeRequested":false,"networkEnabled":selected.network(),"consoleEnabled":selected.console(),"queryMetadataAllowed":false,"extended":ext},"businessVerdict":"unknown"}),
     )
 }
-pub(super) fn frozen_program(v: Value, id: u64, name: &str) -> R<Value> {
-    let stat = status(&v)?;
+fn frozen_core(v: &Value, id: u64, name: &str) -> R<Value> {
+    let stat = status(v)?;
     let assertions = v["assertions"].as_array().ok_or(INVALID)?;
     if v["schema"] != "traceglint.frozen-program.v1"
         || v["run"] != id
@@ -183,6 +183,12 @@ pub(super) fn frozen_program(v: Value, id: u64, name: &str) -> R<Value> {
     {
         return Err(INVALID.into());
     }
+    Ok(
+        json!({"run":id,"program":name,"status":stat,"runStatus":v["runStatus"],"verdict":v["verdict"],"assertions":assertions,"result":v["result"],"unavailableReturnedFields":uint(&v["unavailableReturnedFields"])?}),
+    )
+}
+pub(super) fn frozen_program(v: Value, id: u64, name: &str) -> R<Value> {
+    let mut result = frozen_core(&v, id, name)?;
     let basis = v["metadataSourceBasis"].as_object().ok_or(INVALID)?;
     let mut projected = Map::new();
     for k in [
@@ -194,9 +200,17 @@ pub(super) fn frozen_program(v: Value, id: u64, name: &str) -> R<Value> {
         let x = basis.get(k).ok_or(INVALID)?;
         if !matches!(
             x.as_str(),
-            Some("whole-run" | "isolated-pending-http" | "incomplete" | "not-captured")
+            Some(
+                "whole-run"
+                    | "isolated-pending-http"
+                    | "isolated-source-stack"
+                    | "incomplete"
+                    | "not-captured"
+            )
         ) || v["runStatus"] == "partial" && x == "whole-run"
-            || v["runStatus"] == "ok" && x == "isolated-pending-http"
+            || v["runStatus"] == "ok"
+                && (x == "isolated-pending-http" || x == "isolated-source-stack")
+            || x == "isolated-source-stack" && !matches!(k, "network.requests" | "console.events")
             || k == "network.requests" && x == "isolated-pending-http"
         {
             return Err(INVALID.into());
@@ -206,7 +220,91 @@ pub(super) fn frozen_program(v: Value, id: u64, name: &str) -> R<Value> {
     if projected.len() != basis.len() {
         return Err(INVALID.into());
     }
-    Ok(
-        json!({"run":id,"program":name,"status":stat,"runStatus":v["runStatus"],"metadataSourceBasis":projected,"verdict":v["verdict"],"assertions":assertions,"result":v["result"],"unavailableReturnedFields":uint(&v["unavailableReturnedFields"])?}),
-    )
+    result["metadataSourceBasis"] = json!(projected);
+    Ok(result)
+}
+/// The scoped policy uses the very same frozen program but returns only the
+/// explicitly granted source bindings, never the legacy run-wide inventory.
+pub(super) fn scoped_program(v: Value, id: u64, sources: &[String]) -> R<Value> {
+    let mut result = frozen_core(&v, id, "adHoc")?;
+    if v["scopedSources"] != json!(sources)
+        || v.get("metadataSourceBasis").is_some()
+        || v["businessVerdict"] != "unknown"
+    {
+        return Err(INVALID.into());
+    }
+    let bindings = v["bindings"]
+        .as_array()
+        .filter(|r| (1..=4).contains(&r.len()))
+        .ok_or(INVALID)?;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut projected = Vec::new();
+    for b in bindings {
+        let name = b["name"]
+            .as_str()
+            .filter(|n| ident(n, 32) && seen.insert(*n))
+            .ok_or(INVALID)?;
+        let source = b["source"]
+            .as_str()
+            .filter(|n| sources.iter().any(|s| s == n))
+            .ok_or(INVALID)?;
+        let state = b["state"]
+            .as_str()
+            .filter(|s| {
+                matches!(
+                    *s,
+                    "observed" | "partial" | "not-captured" | "dependency-unknown"
+                )
+            })
+            .ok_or(INVALID)?;
+        let basis = b["completenessBasis"]
+            .as_str()
+            .filter(|s| {
+                matches!(
+                    *s,
+                    "whole-run"
+                        | "isolated-pending-http"
+                        | "isolated-source-stack"
+                        | "selected-worker"
+                        | "incomplete"
+                        | "not-captured"
+                        | "dependency-unknown"
+                )
+            })
+            .ok_or(INVALID)?;
+        let complete = matches!(
+            basis,
+            "whole-run" | "isolated-pending-http" | "isolated-source-stack" | "selected-worker"
+        );
+        if (basis == "selected-worker" && source != "worker.requests")
+            || (basis == "isolated-source-stack"
+                && !matches!(source, "network.requests" | "console.events"))
+            || (basis == "isolated-pending-http"
+                && !matches!(
+                    source,
+                    "console.events" | "transport.messages" | "transport.channels"
+                ))
+            || (basis == "whole-run" && v["runStatus"] != "ok")
+            || (matches!(basis, "isolated-source-stack" | "isolated-pending-http")
+                && v["runStatus"] != "partial")
+            || (state == "observed" && !complete)
+            || (state != "observed" && v["status"] != "partial")
+        {
+            return Err(INVALID.into());
+        }
+        if matches!(state, "not-captured" | "dependency-unknown") {
+            if state != basis || !b["rows"].is_null() {
+                return Err(INVALID.into());
+            }
+        } else if matches!(basis, "not-captured" | "dependency-unknown")
+            || b["rows"].as_u64().is_none_or(|n| n > 32)
+        {
+            return Err(INVALID.into());
+        }
+        projected.push(json!({"name":name,"source":source,"state":state,"completenessBasis":basis,"rows":b["rows"]}));
+    }
+    result["bindings"] = json!(projected);
+    result["scopedSources"] = json!(sources);
+    result["businessVerdict"] = json!("unknown");
+    Ok(result)
 }

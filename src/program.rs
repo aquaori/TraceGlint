@@ -226,7 +226,7 @@ pub fn execute(
     run: u64,
     text: &str,
     limit: usize,
-    mut eval: impl FnMut(Plan) -> Result<(Vec<Value>, bool)>,
+    mut eval: impl FnMut(Plan) -> Result<(Vec<Value>, bool, String)>,
     mut import: impl FnMut(&str) -> Result<Imported>,
 ) -> Result<Value> {
     if text.len() > 8192 {
@@ -313,19 +313,23 @@ pub fn execute(
         q.check()?;
         let cols = shape(&q)?;
         let source = q.source.clone();
-        let (rows, known, unobserved) = if skipped {
-            (vec![], false, false)
+        let (rows, known, unobserved, basis) = if skipped {
+            (vec![], false, false, "dependency-unknown".to_owned())
         } else {
             match eval(q) {
-                Ok((rows, known)) => (rows, known, false),
+                Ok((rows, known, basis)) => (rows, known, false, basis),
                 Err(e)
                     if e.0 == crate::MISSING.0
-                        && matches!(
+                        && (matches!(
                             source.as_str(),
-                            "network.requests" | "console.events" | "transport.channels"
-                        ) =>
+                            "network.requests"
+                                | "console.events"
+                                | "transport.channels"
+                                | "transport.messages"
+                                | "targets.events"
+                        ) || crate::evidence_source::advanced(&source)) =>
                 {
-                    (vec![], false, true)
+                    (vec![], false, true, "not-captured".to_owned())
                 }
                 Err(e) => return Err(e),
             }
@@ -336,7 +340,7 @@ pub fn execute(
             return Err(BUDGET);
         }
         partial |= !known || skipped;
-        stages.push(json!({"name":d.name,"source":source,"rows":if skipped||unobserved{None}else{Some(rows.len())},"state":if skipped{"dependency-unknown"}else if unobserved{"not-captured"}else if known{"observed"}else{"partial"}}));
+        stages.push(json!({"name":d.name,"source":source,"completenessBasis":basis,"rows":if skipped||unobserved{None}else{Some(rows.len())},"state":if skipped{"dependency-unknown"}else if unobserved{"not-captured"}else if known{"observed"}else{"partial"}}));
         env.insert(
             d.name,
             Bound {

@@ -68,10 +68,10 @@ const CONSOLE: &[&str] = &[
 
 const UNKNOWN_SOURCE: Error = Error(
     "UNKNOWN_SOURCE",
-    "Use network.requests (requests, network, http), console.events (logs, console), run.coverage (coverage), transport.messages (messages), transport.channels (channels), targets.events (targets), or diagnostics.projected (projected). Run traceglint capabilities sources. Text aliases select the identical canonical source, never an additional grant; typed JSON uses canonical names.",
+    "Use network.requests (requests, network, http), console.events (logs, console), run.coverage (coverage), transport.messages (messages), transport.channels (channels), targets.events (targets), diagnostics.projected (projected), source.stack_frames (stack_frames), or worker.requests (worker_requests). Run traceglint capabilities sources. Text aliases select the identical canonical source, never an additional grant; typed JSON uses canonical names.",
 );
 
-const TEXT_ALIASES: [(&str, &str); 10] = [
+const TEXT_ALIASES: [(&str, &str); 12] = [
     ("requests", "network.requests"),
     ("network", "network.requests"),
     ("http", "network.requests"),
@@ -82,10 +82,16 @@ const TEXT_ALIASES: [(&str, &str); 10] = [
     ("channels", "transport.channels"),
     ("targets", "targets.events"),
     ("projected", crate::projected_rows::SOURCE),
+    ("stack_frames", crate::evidence_source::STACK),
+    ("worker_requests", crate::evidence_source::WORKER),
 ];
 
 pub(crate) fn canonical_source(source: &str) -> Result<&'static str> {
-    if let Some(name) = SOURCES.iter().copied().find(|name| *name == source) {
+    if let Some(name) = crate::evidence_source::ALL
+        .iter()
+        .copied()
+        .find(|name| *name == source)
+    {
         return Ok(name);
     }
     if let Some((_, name)) = TEXT_ALIASES.iter().find(|(alias, _)| *alias == source) {
@@ -105,16 +111,17 @@ pub(crate) fn canonical_source(source: &str) -> Result<&'static str> {
 pub fn source_capabilities() -> Value {
     json!({"status":"ok","sources":field_catalog(),
         "textAliases":TEXT_ALIASES.into_iter().collect::<std::collections::BTreeMap<_,_>>(),
-        "groups":{"network.requests":["statusClass","method","outcome"],"console.events":["level"],"transport.messages":["direction","format"]},
+        "groups":{"network.requests":["statusClass","method","outcome"],"worker.requests":["statusClass","method","outcome"],"console.events":["level"],"transport.messages":["direction","format"]},
         "operators":["where","window","sort","select","take","count","group","summarize","expect"],
         "typedIR":"Uses canonical dotted source names. Text aliases are shorthand only; no capture permission changes.",
+        "explicitSealedSources":{"source.stack_frames":"Only selected pinned-script exception frames (source-stack-arm); consoleSeq ties to the exact console row; original location is a segment anchor.","worker.requests":"Only one explicitly selected newly created direct worker (worker-http capture); timestamps are run-relative; sequence is worker-local, not a page request ID. Bootstrap is a separate receipt."},
         "examples":["requests | where status >= 400 | count","messages | group direction","logs | where level == \"error\" | take 5"],
         "next":"Run traceglint help query or traceglint help inspect for sealed evidence. Uncollected sources stay unknown."})
 }
 
 pub fn capabilities() -> Value {
     json!({"status":"ok","sources":{"network.requests":NETWORK,"console.events":CONSOLE,"transport.messages":crate::streams::FIELDS,"transport.channels":crate::streams::CHANNEL_FIELDS,"targets.events":crate::generations::FIELDS,"run.coverage":COVERAGE,"diagnostics.projected":crate::projected_rows::FIELDS},
-    "fieldTypes":field_catalog(),"discovery":"capabilities topics; capabilities sources; help query", "importableSnapshots":{"elements.boundary":{"via":"program view ref" ,"fields":crate::boundary::columns(),"maxRetained":8,"maxGapMs":5000,"maxSnapshotMs":2000},"storage.boundary":{"via":"program storage/record view ref; exact doc/side; same-origin reload; integers require allowProjectedValues","fields":crate::storage::boundary_columns(),"maxRetained":8,"maxGapMs":5000,"maxSnapshotMs":2000}}, "inspection":{"accessibility":"role/state/name presence/box; open shadow; no text/values","hit-test":"main document center; local CSS","visibility":"self/ancestor CSS blockers","element-snapshot":"before/after center point; frozen view, single document within 5s, sealed only","storage-snapshot":"named local/session/cookie/IDB/cache/SW entry; no raw values","storage-diff":"same key, projection, origin and target; eight fixed snapshots"},
+    "fieldTypes":legacy_field_catalog(),"discovery":"capabilities topics; capabilities sources; help query", "importableSnapshots":{"elements.boundary":{"via":"program view ref" ,"fields":crate::boundary::columns(),"maxRetained":8,"maxGapMs":5000,"maxSnapshotMs":2000},"storage.boundary":{"via":"program storage/record view ref; exact doc/side; same-origin reload; integers require allowProjectedValues","fields":crate::storage::boundary_columns(),"maxRetained":8,"maxGapMs":5000,"maxSnapshotMs":2000}}, "inspection":{"accessibility":"role/state/name presence/box; open shadow; no text/values","hit-test":"main document center; local CSS","visibility":"self/ancestor CSS blockers","element-snapshot":"before/after center point; frozen view, single document within 5s, sealed only","storage-snapshot":"named local/session/cookie/IDB/cache/SW entry; no raw values","storage-diff":"same key, projection, origin and target; eight fixed snapshots"},
     "controls":{"sandbox-open":"new expiring Chromium context; no borrowed pages","sandbox":"offline, throttle latencyMs kbps, cache-off, viewport, clear, close or numeric probe-style only on own lease"},
     "debugger":{"source-map":"pinned ordinary v3 map on owned lease, exact position only","debug-arm":"owned one-shot local; status/cancel","correlate":"opt-in page ledger; delivery, application and visible paint are distinct"},
     "watches":{"watch-open":"active run; four watches, 100..15000ms, metadata predicates/witness fields","await":"wait on a watch, not a browser action; cancel, timeout and seal are distinct"},"programs":{"glint":"help glint; check/compile FILE; run RUN FILE; watch ACTIVE_RUN FILE; project OWN_LEASE FILE; investigate PLAN","program":"sealed run, four typed lets/structured return; bounded JSON or program-file; no writes","run.coverage":"enabled/observed/dropped and metadata source completeness; disabled sources are unknown, not empty","diagnostics.projected":"sealed opt-in scalar leaves; sourceName/eventSeq identify event; programs require allowProjectedValues:true; values require explicit select","project-capture":"own lease, atomic 2–3 HTTP/Console/stream grants; missing stays partial"},"offlineArtifacts":{"trace-cpu":"two-pass CPU samples of one file-local profile, 512 MiB; --symbol exact or --hotspots opt-in bounded names","trace-slice":"streaming selected-thread instrumented union, 512 MiB max","trace-workbench":"one-read indexed timeline; foreground JSONL, up to 64 windows","heap-census":"large offline shallow object counts","heap-growth":"class and shallow diffs; --names opts in","heap-class-cut":"budgeted whole-class removal strong-graph size and shortest path","trace-record":"new local raw file in separately launched browser","trace-index":"Chrome Trace Event object with traceEvents","trace-window":"one OS thread/window in µs; nested/CPU/frame data when present","heap-record":"fresh own lease; existing isolated Playwright page via owner adapter and validated heap-store-stdin","heap-inspect":"named constructor counts and rooted strong projected retained graph","heap-compare":"ordered snapshot series; never infers a leak solely from growth"},
@@ -227,7 +234,7 @@ const TOPICS: &[CapabilityTopic] = &[
         purpose: "Observe one new explicitly selected direct main-frame worker's HTTP metadata and bootstrap terminal",
         authority: "Exact full operator-bound local page and named worker path; metadata discovery, no arbitrary attach/pause or borrowed personal browser",
         help: "worker",
-        sources: &[],
+        sources: &[crate::evidence_source::WORKER],
         sections: &[],
     },
     CapabilityTopic {
@@ -278,7 +285,7 @@ const TOPICS: &[CapabilityTopic] = &[
         purpose: "Pinned source and passive exception mapping, bounded local probe and controlled simulation",
         authority: "Explicit exclusive fresh owned lease; never seize a borrowed debugger",
         help: "debugging",
-        sources: &[],
+        sources: &[crate::evidence_source::STACK],
         sections: &["debugger", "controls"],
     },
     CapabilityTopic {
@@ -534,17 +541,24 @@ pub(crate) fn field_kind(key: &str) -> &'static str {
         | "timestamp" | "code" | "instance" | "generation" | "channel" | "repeatGroup"
         | "depth" | "parentInstance" | "observedRows" | "sourceDrops" | "sourceGaps"
         | "sourceExclusions" | "runGaps" | "eventSeq" | "numberValue" | "handshakeAtMs"
-        | "handshakeStatus" | "closedAtMs" | "errorAtMs" | "errorCount" | "retainedMessages" => {
-            "number"
-        }
-        "stackIncomplete" | "responseMatches" | "enabled" | "booleanValue" | "sourceComplete"
-        | "projectionComplete" => "boolean",
+        | "handshakeStatus" | "closedAtMs" | "errorAtMs" | "errorCount" | "retainedMessages"
+        | "consoleSeq" | "frameOrdinal" | "generatedLine" | "generatedColumn" | "originalLine"
+        | "originalColumn" => "number",
+        "stackIncomplete"
+        | "responseMatches"
+        | "enabled"
+        | "booleanValue"
+        | "sourceComplete"
+        | "projectionComplete"
+        | "exactSegmentStart"
+        | "stackTruncatedOrAsync" => "boolean",
         "id" | "origin" | "path" | "method" | "outcome" | "failureKind" | "corsError"
         | "blockedReason" | "cacheSource" | "codeState" | "consoleValueState"
         | "responseCheckState" | "responseValueState" | "preflightFor" | "preflightOrder"
         | "level" | "transport" | "direction" | "format" | "decode" | "kind" | "event"
         | "phase" | "sourceName" | "runState" | "valuePath" | "completenessBasis" | "valueKind"
-        | "textValue" | "unavailableReason" => "string",
+        | "textValue" | "unavailableReason" | "generatedPath" | "mappingState"
+        | "originalSource" => "string",
         _ => "projection",
     }
 }
@@ -557,21 +571,14 @@ fn fields_for(source: &str) -> Option<&'static [&'static str]> {
         "transport.channels" => Some(crate::streams::CHANNEL_FIELDS),
         crate::projected_rows::SOURCE => Some(crate::projected_rows::FIELDS),
         "targets.events" => Some(crate::generations::FIELDS),
+        crate::evidence_source::STACK => Some(crate::source_stack::FIELDS),
+        crate::evidence_source::WORKER => Some(crate::worker_http::FIELDS),
         _ => None,
     }
 }
-const SOURCES: [&str; 7] = [
-    crate::projected_rows::SOURCE,
-    "run.coverage",
-    "network.requests",
-    "console.events",
-    "transport.messages",
-    "transport.channels",
-    "targets.events",
-];
-pub(crate) fn field_catalog() -> Value {
+fn catalog(sources: &[&str]) -> Value {
     let mut all = json!({});
-    for src in SOURCES {
+    for &src in sources {
         let mut fields = json!({});
         for k in fields_for(src).unwrap_or_default() {
             fields[*k] = json!(field_kind(k));
@@ -579,6 +586,12 @@ pub(crate) fn field_catalog() -> Value {
         all[src] = fields;
     }
     all
+}
+fn legacy_field_catalog() -> Value {
+    catalog(&crate::evidence_source::LEGACY)
+}
+pub(crate) fn field_catalog() -> Value {
+    catalog(&crate::evidence_source::ALL)
 }
 fn compare(a: &Value, b: &Value) -> Option<Ordering> {
     if a.is_number() && b.is_number() {
@@ -612,9 +625,9 @@ pub(crate) fn test(a: &Value, op: &str, b: &Value) -> Option<bool> {
 
 fn group_field(source: &str, dimension: &str) -> Option<&'static str> {
     match (source, dimension) {
-        ("network.requests", "statusClass") => Some("status"),
-        ("network.requests", "method") => Some("method"),
-        ("network.requests", "outcome") => Some("outcome"),
+        ("network.requests" | crate::evidence_source::WORKER, "statusClass") => Some("status"),
+        ("network.requests" | crate::evidence_source::WORKER, "method") => Some("method"),
+        ("network.requests" | crate::evidence_source::WORKER, "outcome") => Some("outcome"),
         ("console.events", "level") => Some("level"),
         ("transport.messages", "direction") => Some("direction"),
         ("transport.messages", "format") => Some("format"),
@@ -678,7 +691,10 @@ impl Plan {
                         && group_field(&self.source, k).is_some_and(|f| fields.contains(&f)) => {}
                 Step::Summarize(k)
                     if last
-                        && self.source == "network.requests"
+                        && matches!(
+                            self.source.as_str(),
+                            "network.requests" | crate::evidence_source::WORKER
+                        )
                         && matches!(k.as_str(), "durationMs" | "bytes")
                         && scalar(k) => {}
                 Step::Sort(k, d) if scalar(k) && matches!(d.as_str(), "asc" | "desc") => {}
@@ -878,7 +894,7 @@ mod tests {
     #[test]
     fn registered_types_are_machine_checkable() {
         let c = capabilities();
-        for src in SOURCES {
+        for src in crate::evidence_source::LEGACY {
             for k in fields_for(src).unwrap() {
                 assert_eq!(c["fieldTypes"][src][k], field_kind(k));
             }

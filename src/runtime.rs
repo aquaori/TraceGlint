@@ -1146,7 +1146,7 @@ impl Runtime {
         let Some(w) = self.active.as_mut().and_then(|r| r.worker_http.as_mut()) else {
             return true;
         };
-        w.closing = true;
+        w.begin_close();
         let (sid, uncertain) = w.cleanup_session();
         let discovery = w.discovery;
         let mut detached = !uncertain && (w.detached || sid.is_none());
@@ -1704,44 +1704,35 @@ impl Runtime {
         )
     }
 
-    fn prepare_view(&self, id: u64, plan: Plan, serial: u64) -> Result<(Value, View, usize)> {
+    fn prepare_view(
+        &self,
+        id: u64,
+        plan: Plan,
+        serial: u64,
+        program: bool,
+    ) -> Result<(Value, View, usize)> {
         let r = self.run(id)?;
-        let coverage_rows;
-        let projection_rows;
-        let mut source_complete = true;
-        let data = if plan.source == crate::projected_rows::SOURCE {
-            (projection_rows, source_complete) = crate::projected_rows::derive(r)?;
-            &projection_rows
-        } else if plan.source == "run.coverage" {
-            coverage_rows = crate::program::coverage(r);
-            &coverage_rows
-        } else if plan.source == "network.requests" {
-            if !r.sources.network() {
-                return Err(MISSING);
-            }
-            &r.requests
-        } else if plan.source == "targets.events" {
-            &r.generations.as_ref().ok_or(MISSING)?.rows
-        } else if plan.source == "transport.messages" {
-            &r.topic.as_ref().ok_or(MISSING)?.rows
-        } else if plan.source == "transport.channels" {
-            let t = r.topic.as_ref().ok_or(MISSING)?;
-            source_complete = t.channel_gaps == 0 && t.channel_drops == 0;
-            &t.channel_rows
+        let evidence = crate::evidence_source::resolve(r, &plan.source)?;
+        let window_covered = crate::evidence_source::window_covered(r, &plan);
+        let strict_window = program
+            || crate::evidence_source::advanced(&plan.source)
+            || plan
+                .steps
+                .iter()
+                .any(|s| matches!(s, crate::glint::Step::Expect(..)));
+        let basis = if strict_window && !window_covered {
+            "incomplete"
         } else {
-            if !r.sources.console() {
-                return Err(MISSING);
-            }
-            &r.logs
+            evidence.basis
         };
-        let basis = r.evidence_basis(&plan.source);
-        let evidence_complete = basis != "incomplete" && source_complete;
+        let source_complete = evidence.locally_complete && (!strict_window || window_covered);
+        let evidence_complete = basis != "incomplete";
         let Output {
             rows,
             matched,
             unknown,
             verdict,
-        } = plan.execute(data, evidence_complete)?;
+        } = plan.execute(&evidence.rows, evidence_complete)?;
         let mut meta = r.summary();
         meta["runStatus"] = meta["status"].clone();
         meta["sourceComplete"] = json!(evidence_complete);
@@ -1762,6 +1753,13 @@ impl Runtime {
             meta["status"] = json!("partial")
         }
         meta["ref"] = json!(format!("{}{}", self.prefix, serial));
+        if plan
+            .steps
+            .iter()
+            .any(|s| matches!(s, crate::glint::Step::Window(..)))
+        {
+            meta["windowCovered"] = json!(window_covered);
+        }
         meta["source"] = json!(plan.source);
         meta["matched"] = json!(matched);
         meta["unknown"] = json!(unknown);
@@ -1796,7 +1794,7 @@ impl Runtime {
         self.views.extend(views);
     }
     fn query(&mut self, id: u64, plan: Plan) -> Result<Value> {
-        let (page, view, charge) = self.prepare_view(id, plan, self.serial + 1)?;
+        let (page, view, charge) = self.prepare_view(id, plan, self.serial + 1, false)?;
         self.install_views(vec![view], charge);
         Ok(page)
     }
@@ -1812,7 +1810,7 @@ impl Runtime {
         let mut charge = 0usize;
         for plan in plans {
             let (page, view, bytes) =
-                self.prepare_view(id, plan, self.serial + 1 + staged.len() as u64)?;
+                self.prepare_view(id, plan, self.serial + 1 + staged.len() as u64, false)?;
             charge = charge.checked_add(bytes).ok_or(INPUT)?;
             if charge > self.view_limit {
                 return Err(Error(
@@ -2163,14 +2161,11 @@ impl Runtime {
             ["watch-list"] => Ok(self.watches.list()),
             ["watch-status", id] => self.watches.get(id, false),
             ["watch-cancel", id] => self.watches.get(id, true),
-            ["glint-catalog", policy] => {
-                let values = match *policy {
-                    "metadata" => false,
-                    "projected" => true,
-                    _ => return Err(INPUT),
-                };
-                Ok(crate::glint_script::ad_hoc_catalog(values))
-            }
+            ["glint-catalog", policy] => match *policy {
+                "metadata" => Ok(crate::glint_script::ad_hoc_catalog(false)),
+                "projected" => Ok(crate::glint_script::ad_hoc_catalog(true)),
+                _ => Ok(crate::glint_script::ScopedSources::parse(policy)?.catalog()),
+            },
             ["glint-program", id, policy, text] => {
                 let n = number(id)?;
                 if self.run(n)?.end.is_none() {
@@ -2182,18 +2177,34 @@ impl Runtime {
                 if text.len() > 4096 {
                     return Err(INPUT);
                 }
-                let values = match *policy {
-                    "metadata" => false,
-                    "projected" => true,
-                    _ => return Err(INPUT),
+                let scoped = if matches!(*policy, "metadata" | "projected") {
+                    None
+                } else {
+                    Some(crate::glint_script::ScopedSources::parse(policy)?)
                 };
                 let c = match crate::glint_script::compile(text) {
                     Ok(v) => v,
                     Err(e) => return Ok(e.json()),
                 };
-                let ir = c.ad_hoc(values)?;
+                let ir = if let Some(scope) = &scoped {
+                    scope.validate(&c)?
+                } else {
+                    c.ad_hoc(*policy == "projected")?
+                };
                 // The only executable form is the existing sealed program endpoint.
-                self.execute(&["program".into(), id.to_string(), ir.to_string()])
+                let mut result =
+                    self.execute(&["program".into(), id.to_string(), ir.to_string()])?;
+                if let Some(scope) = scoped {
+                    // Do not publish the legacy run-wide source inventory to a
+                    // reader explicitly granted only selected sources.
+                    result
+                        .as_object_mut()
+                        .ok_or(INPUT)?
+                        .remove("metadataSourceBasis");
+                    result["scopedSources"] = json!(scope.names());
+                    result["businessVerdict"] = json!("unknown");
+                }
+                Ok(result)
             }
             ["program", id, text] => {
                 let id = number(id)?;
@@ -2209,8 +2220,15 @@ impl Runtime {
                     text,
                     self.view_limit,
                     |plan| {
-                        let (_, v, _) = self.prepare_view(id, plan, self.serial + 1)?;
-                        Ok((v.rows, v.meta["sourceStatus"] == "ok"))
+                        let (_, v, _) = self.prepare_view(id, plan, self.serial + 1, true)?;
+                        Ok((
+                            v.rows,
+                            v.meta["sourceStatus"] == "ok",
+                            v.meta["completenessBasis"]
+                                .as_str()
+                                .unwrap_or("incomplete")
+                                .to_owned(),
+                        ))
                     },
                     |key| {
                         if let Some(imported) =
@@ -2247,17 +2265,19 @@ impl Runtime {
                             source: v.meta["source"].as_str().ok_or(INPUT)?.to_owned(),
                             cols,
                             rows: v.rows.clone(),
-                            known: v.meta["sourceStatus"] == "ok" && v.meta["state"] == "done",
+                            known: v.meta["sourceStatus"] == "ok"
+                                && v.meta["state"] == "done"
+                                && v.meta["windowCovered"] != false,
                             requires_values: v.meta["source"] == crate::projected_rows::SOURCE,
                         })
                     },
                 )?;
                 report["runStatus"] = json!(if run.partial() { "partial" } else { "ok" });
                 report["metadataSourceBasis"] = json!({
-                    "network.requests":if run.sources.network(){run.evidence_basis("network.requests")}else{"not-captured"},
-                    "console.events":if run.sources.console(){run.evidence_basis("console.events")}else{"not-captured"},
-                    "transport.messages":if run.topic.is_some(){run.evidence_basis("transport.messages")}else{"not-captured"},
-                    "transport.channels":if run.topic.is_some(){run.evidence_basis("transport.channels")}else{"not-captured"}
+                    "network.requests":crate::evidence_source::legacy_basis(run,"network.requests"),
+                    "console.events":crate::evidence_source::legacy_basis(run,"console.events"),
+                    "transport.messages":crate::evidence_source::legacy_basis(run,"transport.messages"),
+                    "transport.channels":crate::evidence_source::legacy_basis(run,"transport.channels")
                 });
                 if run.partial() {
                     report["status"] = json!("partial");

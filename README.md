@@ -79,6 +79,8 @@ With an explicitly authorized investigation, these instructions arm the observat
 - **Memory:** capture a V8 heap in an explicitly owned test page, inspect a class, compare snapshots and investigate reachable retained objects. [Real memory investigation](docs/real-memory.md).
 - **Sources, transport and evidence:** scoped source mapping and one-shot probes, selected WebSocket/SSE observations, and repeatable metadata queries across captured boundaries.
 
+The [current development source](docs/current-product-scope.md) also lets one authorized Glint program link request metadata to the exact Console exception and its mapped source frames, or separately query a selected worker. This is not included in the historical alpha-2 download.
+
 These are scoped capabilities, not a claim to reproduce every Chrome DevTools panel. [Historical M5 audit](docs/m5-capabilities.md) · [Current development capability matrix and release gaps](docs/current-product-scope.md) (later source, not the alpha-2 download).
 
 ## Three ways to use it

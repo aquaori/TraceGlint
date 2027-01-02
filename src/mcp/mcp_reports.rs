@@ -33,6 +33,8 @@ impl Report {
 struct Slot {
     id: u64,
     reports: Vec<Report>,
+    #[serde(default)]
+    query_sources: Option<Vec<String>>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -57,7 +59,11 @@ impl Reader {
         for (i, r) in grant.runs.iter().enumerate() {
             if !(1..=SAFE).contains(&r.id)
                 || grant.runs[..i].iter().any(|x| x.id == r.id)
-                || !(1..=3).contains(&r.reports.len())
+                || r.reports.len() > 3
+                || r.reports.is_empty() && r.query_sources.is_none()
+                || r.query_sources.as_ref().is_some_and(|s| {
+                    traceglint::glint_script::ScopedSources::new(s.clone()).is_err()
+                })
                 || r.reports
                     .iter()
                     .enumerate()
@@ -77,6 +83,12 @@ impl Reader {
             for &kind in &r.reports {
                 reader.read(i, kind, 0, 0)?;
             }
+            if let Some(names) = &r.query_sources {
+                reader.analyze(
+                    i,
+                    &format!("let observed = {} | count\nreturn observed.count", names[0]),
+                )?;
+            }
         }
         Ok(reader)
     }
@@ -89,11 +101,11 @@ impl Reader {
             .filter(|k| self.grant.runs.iter().any(|r| r.reports.contains(k)))
             .map(Report::label)
             .collect();
-        vec![
+        let mut tools = vec![
             tool_def(
                 "list_reports",
                 "List granted sealed reports",
-                "Discover opaque run slots, the specific report kinds authorized for each and their bounded read scope. No runtime state change. Use this first.",
+                "Discover opaque run slots, the granted reports and any explicit Glint query sources. No runtime state change. Use this first.",
                 fields(json!({}), &[]),
                 true,
                 true,
@@ -109,15 +121,31 @@ impl Reader {
                 true,
                 true,
             ),
-        ]
+        ];
+        if !self.grant.runs.iter().any(|r| !r.reports.is_empty()) {
+            tools.remove(1);
+        }
+        let query_slots: Vec<_> = self
+            .grant
+            .runs
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.query_sources.is_some())
+            .map(|(i, _)| format!("r{}", i + 1))
+            .collect();
+        if !query_slots.is_empty() {
+            tools.push(tool_def("glint_schema", "Discover scoped Glint sources", "Get exact fields and example for this sealed slot. Only listed scalar sources are readable; no capture, values or actions.", fields(json!({"slot":{"type":"string","enum":query_slots}}), &["slot"]),true,true));
+            tools.push(tool_def("run_glint", "Analyze sealed evidence with Glint", "Compose explicitly granted sources in one typed program; use traceglint_glint_schema for fields. Partial bindings are observed lower bounds, not proof of absence or a business verdict.", fields(json!({"slot":{"type":"string","enum":query_slots},"source":{"type":"string","minLength":1,"maxLength":4096,"description":"Glint program text (let, assert, return), not a file or JavaScript."}}),&["slot","source"]),true,true));
+        }
+        tools
     }
     pub(super) fn call_report(&self, name: &str, args: &Value) -> R<Value> {
         let a = args.as_object().ok_or("INVALID_INPUT")?;
         match name {
             "traceglint_list_reports" if a.is_empty() => {
-                let slots:Vec<_>=self.grant.runs.iter().enumerate().map(|(i,r)|json!({"slot":format!("r{}",i+1),"reports":r.reports.iter().map(|k|k.label()).collect::<Vec<_>>()})).collect();
+                let slots:Vec<_>=self.grant.runs.iter().enumerate().map(|(i,r)|{let mut row=json!({"slot":format!("r{}",i+1),"reports":r.reports.iter().map(|k|k.label()).collect::<Vec<_>>()}); if let Some(names)=&r.query_sources{row["querySources"]=json!(names);}row}).collect();
                 Ok(
-                    json!({"status":"ok","schema":"traceglint.mcp.sealed-report-slots.v1","slots":slots,"readOnly":true,"meaning":"Only these fixed sealed report pairs are permitted; the host, not this reader, performs any capture or test action."}),
+                    json!({"status":"ok","schema":"traceglint.mcp.sealed-report-slots.v1","slots":slots,"readOnly":true,"meaning":"Only explicitly listed report pairs or query sources are permitted; the host performs capture and test actions."}),
                 )
             }
             "traceglint_read_report" if exact(a, &["slot", "report", "offset", "frame"]) => {
@@ -146,8 +174,65 @@ impl Reader {
                 }
                 self.read(i, kind, offset, frame)
             }
+            "traceglint_glint_schema" | "traceglint_run_glint"
+                if exact(
+                    a,
+                    if name == "traceglint_glint_schema" {
+                        &["slot"]
+                    } else {
+                        &["slot", "source"]
+                    },
+                ) =>
+            {
+                let slot = a
+                    .get("slot")
+                    .and_then(Value::as_str)
+                    .ok_or("INVALID_INPUT")?;
+                let i = (0..self.grant.runs.len())
+                    .find(|i| slot == format!("r{}", i + 1))
+                    .ok_or("PERMISSION_DENIED")?;
+                let scope = self.scope(i)?;
+                if name == "traceglint_glint_schema" {
+                    let mut catalog = scope.catalog();
+                    catalog["slot"] = json!(slot);
+                    Ok(catalog)
+                } else {
+                    self.analyze(i, text_field(a.get("source").ok_or("INVALID_INPUT")?)?)
+                }
+            }
             _ => Err("INVALID_INPUT".into()),
         }
+    }
+    fn scope(&self, i: usize) -> R<traceglint::glint_script::ScopedSources> {
+        let names = self
+            .grant
+            .runs
+            .get(i)
+            .and_then(|r| r.query_sources.clone())
+            .ok_or("PERMISSION_DENIED")?;
+        traceglint::glint_script::ScopedSources::new(names).map_err(|_| CONFIG.into())
+    }
+    fn send(&self, args: &[&str]) -> R<Value> {
+        let args = args.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let raw = super::super::send_session(
+            &self.token,
+            &args,
+            Some(Instant::now() + Duration::from_millis(6500)),
+        )
+        .map_err(|e| native_error(&e.json()["error"]))?;
+        if raw["error"].is_object() {
+            return Err(native_error(&raw["error"]));
+        }
+        Ok(raw)
+    }
+    fn analyze(&self, i: usize, text: &str) -> R<Value> {
+        let scope = self.scope(i)?;
+        let id = self.grant.runs.get(i).ok_or("PERMISSION_DENIED")?.id;
+        let raw = self.send(&["glint-program", &id.to_string(), &scope.policy(), text])?;
+        let mut result = super::mcp_evidence::scoped_program(raw, id, scope.names())?;
+        result.as_object_mut().ok_or(INVALID)?.remove("run");
+        result["slot"] = json!(format!("r{}", i + 1));
+        Ok(result)
     }
     fn read(&self, i: usize, kind: Report, offset: usize, frame: usize) -> R<Value> {
         let slot = self.grant.runs.get(i).ok_or("PERMISSION_DENIED")?;
@@ -166,16 +251,7 @@ impl Reader {
             Report::SourceStack => vec!["source-stack", &id, &off],
             Report::WorkerHttp => vec!["worker-http", &id, &off],
         };
-        let args = args.into_iter().map(str::to_owned).collect::<Vec<_>>();
-        let raw = super::super::send_session(
-            &self.token,
-            &args,
-            Some(Instant::now() + Duration::from_millis(6500)),
-        )
-        .map_err(|e| native_error(&e.json()["error"]))?;
-        if raw["error"].is_object() {
-            return Err(native_error(&raw["error"]));
-        }
+        let raw = self.send(&args)?;
         let state = status(&raw)?;
         if raw["run"] != slot.id {
             return Err(INVALID.into());

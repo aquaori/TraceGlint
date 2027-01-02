@@ -554,3 +554,21 @@ second HTTP request plus a mapped exception and POST 409 left raw count
 unknown and only an observed 409 preview; no unrelated fallback made that
 scope appear complete. Default no-network actual submission also remained
 unobserved. See `lab/m56-combined-investigation.ts`.
+
+
+## Compose sealed source evidence in one investigation (development)
+
+The existing Glint IR now interprets the two captured advanced metadata
+sources `source.stack_frames` and `worker.requests` using the same native
+query resolver as ordinary Network, Console and transport. The actual
+scope and time boundaries still apply. See the [copyable joint program](glint-quickstart.md#one-query-across-authorized-sources-current-development-source).
+With explicit per-run scalar source authorization the same program is
+available through both SDK and native MCP. A read-only source grant does not
+permit an active capture, raw values or arbitrary views. A source-scoped
+worker count may be definite while page or global coverage is partial.
+Observed selected frames from a truncated stack are useful source anchors,
+not proof that every possible frame was seen. The caller must independently
+validate business and UI behavior. Actual CLI/SDK and both official MCP
+protocol cases: run `lab/m56-combined-investigation.ts` and
+`lab/m53-worker-http.ts` with `TRACEGLINT_UNIFIED_SOURCE_TEST=1` on the
+current build. Historical alpha-2 is not the development feature set.

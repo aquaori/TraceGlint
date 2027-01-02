@@ -151,7 +151,7 @@ or another process with the same local-user permissions.
 | `traceglint_list_reports` | Discover opaque slots `r1`–`r4` and exact report kinds granted for each. |
 | `traceglint_read_report` | Read a fixed pair (`slot`, `report`), follow its bounded `next` cursor (`offset`, and only for a source-stack event, `frame`). |
 
-There are only these two tools. `errors` returns the existing native fixed
+With fixed reports only, these are the only two tools. `errors` returns the existing native fixed
 preset for observed HTTP/transport errors and Console errors/exceptions,
 with `counts` only where metadata completeness is established and
 `observedCounts` lower bounds otherwise. It never exposes request paths or
@@ -168,8 +168,8 @@ effective status. For these latter reports, `retainedRows` is paging scope,
 unknown, uncollected and incomplete scopes remain null/partial. Agent can
 read multiple granted report types on the same slot (e.g. errors and
 source-stack) with the same semantics, not infer causality across slots or
-replace independent business/UI/retention checks. No raw script identifiers,
-response bodies/source contents, browser target IDs, arbitrary query, actual
+replace independent business/UI/retention checks. Fixed reports alone grant no dynamic query. No raw script identifiers,
+response bodies/source contents, browser target IDs, ungranted queries, actual
 values or private bearer are supplied.
 
 Closing this reader does **not** cancel, detach or otherwise change the
@@ -193,3 +193,39 @@ report and slot/caller argument, digest, malformed grant and changed grant
 refusals, ordinary independent page/daemon continuation, incomplete and
 not-granted null/observed counts were exercised. This is not a broad new
 MCP protocol or same-model comparative Agent-efficiency claim.
+
+
+### Optional scalar Glint queries in the same sealed reader (development)
+
+A trusted host can add the exact `querySources` list to a run entry. It is
+separate from `reports`: opting into a report does not automatically grant all
+scalar fields in that source. For example, an explicitly shared investigation:
+
+```json
+{"id":1,"reports":["errors","source-stack"],"querySources":["network.requests","console.events","source.stack_frames"]}
+```
+
+Use the same pinned binary and private session configuration above. The host
+may use `reports:[]` for query-only access. Choose only required canonical
+sources, no wildcard, raw application values, imported snapshots, browser
+control or capture permission. The permitted list is at most seven distinct
+metadata sources from `capabilities sources` (excluding `run.coverage` and
+`diagnostics.projected`). It is immutable for the connection. A grant to
+share a source is not authorization to capture it; missing data stays unknown.
+
+`traceglint_list_reports` now includes `querySources` only for slots that have
+it. For those slots, the existing Glint tool names `traceglint_glint_schema`
+(`slot`) and `traceglint_run_glint` (`slot`, `source` text) discover only
+permitted scalar fields and evaluate the same bounded typed program as the
+CLI/SDK. Fixed-only readers still advertise their original two tools. A
+query-only reader lists three tools (list + schema + run), not an empty
+report reader. No ordinary investigation manifest is expanded.
+
+For one real example, see [cross-source investigation](glint-quickstart.md#one-query-across-authorized-sources-current-development-source).
+Per-binding `state` and `completenessBasis` qualify the result; a verified
+selected worker is not the page, and a truncated stack does not establish
+absence of another frame. `businessVerdict` is always `unknown`. The agent
+must check independent UI, backend or persisted state. The reader never
+returns the legacy ungranted source inventory. `SEAL_FIRST`/`EVICTED` or exact
+source denial do not trigger recapture. A host-approved source grant is not
+a grant to launch or use an arbitrary target.

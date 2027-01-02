@@ -57,7 +57,11 @@ use its `traceglint_list_reports` tool. Read only the listed slot/report
 pairs with `traceglint_read_report`, follow the returned `next` cursor,
 and keep `observedCounts` separate from complete `counts`. A source-stack
 report can include already-granted same-run HTTP metadata; a worker report
-never substitutes wire for effective status. These two tools are read-only
-and do not create observations. Do not invent grants or try to recover an
+never substitutes wire for effective status. These tools are read-only
+and do not create observations. If the slot also lists `querySources`, use
+`traceglint_glint_schema` / `traceglint_run_glint` to query those exact
+sources together. `bindings` qualifies partial and missing evidence;
+`stack_frames` links to the exact same-run Console sequence, and
+`worker_requests` has its own selected Worker scope, not page identity. Do not invent grants or try to recover an
 evicted run by recapturing. Ordinary investigation tools are a separate
-explicit grant; neither implies arbitrary query or actual-value permission.
+explicit grant; a fixed report grant alone implies neither a query grant nor actual-value permission.
