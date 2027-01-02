@@ -53,18 +53,21 @@ pub struct Lex<R> {
     pos: u64,
 }
 pub fn reader(f: &mut File) -> BufReader<Lex<&mut File>> {
-    reader_with_token_limit(f, 256 * 1024)
+    trace_reader(f)
+}
+pub(crate) fn trace_reader<R: Read>(source: R) -> BufReader<Lex<R>> {
+    reader_with_token_limit(source, 256 * 1024)
 }
 /// A real V8 string table can contain megabyte-scale script text. Admit one
 /// bounded token at a time for this specific reader, never retain/output it.
 pub fn heap_reader(f: &mut File) -> BufReader<Lex<&mut File>> {
     reader_with_token_limit(f, 4 * 1024 * 1024)
 }
-fn reader_with_token_limit(f: &mut File, token_limit: usize) -> BufReader<Lex<&mut File>> {
+fn reader_with_token_limit<R: Read>(source: R, token_limit: usize) -> BufReader<Lex<R>> {
     BufReader::with_capacity(
         65536,
         Lex {
-            src: f,
+            src: source,
             quoted: false,
             esc: false,
             token: 0,

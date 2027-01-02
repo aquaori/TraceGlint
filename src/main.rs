@@ -20,7 +20,7 @@ const IPC: Error = Error(
 const HELP: &str = "traceglint attach --port <isolated Chromium port>   (loopback only)
 traceglint launch http://127.0.0.1:PORT/path [--ttl SECONDS] (foreground owned headless browser + exact bound target, private ready JSON, 2..600s)
 traceglint launch URL --js-coverage /script.js [--ttl 10..60]; coverage; detach (isolated precise JS only, help coverage)
-traceglint mcp --investigation-manifest <absolute local grant.json> | mcp --sealed-report-manifest <absolute local grant.json> (native stdio; distinct explicit permissions, host session required)
+traceglint mcp --investigation-manifest | --sealed-report-manifest | --timeline-manifest <absolute grant.json> (distinct explicit scopes; help mcp)
 doctor (read-only installation check) | demo (real isolated browser save diagnosis and retest)
 Keep TRACEGLINT_SESSION private. Idle 15min (terminal CDP loss 2min; see help attach).
 pages [offset] | bind <targetId> | start [seconds:1..300] | status
@@ -570,7 +570,7 @@ fn topic_help(topic: &str) -> Result<Value> {
             "Explicit authorized fresh exclusive disposable lease only.\ntraceglint source-map OWN_LEASE BUILD_MANIFEST SOURCE LINE COLUMN\ntraceglint source-stack-arm OWN_LEASE SECONDS STACK_MANIFEST (pin generated/map hashes and sourceLabels; 5..30s, real captured exception, no pause)\ntraceglint source-stack RUN [offset] (after stop; mapped original segment anchor, not inferred exact column)\ntraceglint debug-arm OWN_LEASE BUILD_MANIFEST SOURCE LINE COLUMN LOCAL_NAME SECONDS (1..20)\ntraceglint sandbox OWN_LEASE debug-status (or debug-cancel)\nCoordinates are one-based and exact; source/map digests must match. No arbitrary eval, personal browser or debugger ownership takeover. Bounded simulation only on own lease; see capabilities debugging. For passive element inspection use capabilities dom."
         }
         "mcp" | "sdk" => {
-            "The native CLI is standalone. Native MCP: traceglint mcp --investigation-manifest ABSOLUTE_GRANT_JSON with an operator-provided one-use authorized scope/session; or --sealed-report-manifest ABSOLUTE_GRANT_JSON for distinct fixed read-only accepted sealed reports. SDK uses the same authenticated local runtime, no duplicate engine. Do not invent an authority grant or print a session bearer."
+            "The native CLI is standalone. Native MCP: traceglint mcp --investigation-manifest ABSOLUTE_GRANT_JSON with an operator-provided one-use authorized scope/session; or --sealed-report-manifest ABSOLUTE_GRANT_JSON for distinct fixed read-only accepted sealed reports. SDK uses the same authenticated local runtime, no duplicate engine. Do not invent an authority grant or print a session bearer.\nOffline: traceglint mcp --timeline-manifest ABSOLUTE_GRANT_JSON grants ONE pinned local Chrome trace (schema traceglint.mcp.timeline.v1, executable/sha256, trace path/sha256/bytes, memoryMiB 16..128, maxQueries 1..64). No live session. Two bounded catalog/window tools use the existing immutable workbench; no paths in tool calls. EOF or query-budget exhaustion releases the index."
         }
         "glint" => return Ok(json!({"status":"ok","help":glint_script::HELP})),
         "sources" => return Ok(glint::source_capabilities()),
@@ -604,9 +604,10 @@ fn cli() -> Result<Value> {
         }
         ["mcp", "--investigation-manifest", path] => std::process::exit(mcp::run(path)),
         ["mcp", "--sealed-report-manifest", path] => std::process::exit(mcp::run_reports(path)),
+        ["mcp", "--timeline-manifest", path] => std::process::exit(mcp::run_timeline(path)),
         ["mcp", ..] => {
             eprintln!(
-                "TraceGlint: INVALID_CONFIGURATION. Native stdio requires mcp --investigation-manifest or --sealed-report-manifest <absolute local grant.json>; Node remains available for other sealed-session or offline exports."
+                "TraceGlint: INVALID_CONFIGURATION. Native stdio requires mcp --investigation-manifest or --sealed-report-manifest or --timeline-manifest <absolute local grant.json>; see help mcp."
             );
             std::process::exit(2)
         }

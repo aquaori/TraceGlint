@@ -429,9 +429,12 @@ fn scan(path: &str, s: Scan) -> Result<(Scan, u64)> {
     let (mut f, bytes) = large_input::open(path)?;
     Ok((scan_file(&mut f, s)?, bytes))
 }
-fn scan_file(f: &mut File, mut s: Scan) -> Result<Scan> {
+fn scan_file(f: &mut File, s: Scan) -> Result<Scan> {
     large_input::rewind(f)?;
-    let mut d = serde_json::Deserializer::from_reader(large_input::reader(f));
+    scan_reader(large_input::reader(f), s)
+}
+fn scan_reader(reader: impl Read, mut s: Scan) -> Result<Scan> {
+    let mut d = serde_json::Deserializer::from_reader(reader);
     d.deserialize_map(Root(&mut s))
         .map_err(large_input::error)?;
     d.end().map_err(large_input::error)?;
@@ -791,7 +794,7 @@ const SESSION_IO: crate::Error = crate::Error(
     "Use one local stdin/stdout session. Start a new session after an invalid or interrupted request.",
 );
 const SESSION_LINE: u64 = 1024;
-const SESSION_QUERIES: usize = 64;
+pub const SESSION_QUERIES: usize = 64;
 fn write_frame(out: &mut impl Write, v: &Value) -> Result<()> {
     let text = v.to_string();
     if text.len() >= 8192 {
@@ -801,6 +804,140 @@ fn write_frame(out: &mut impl Write, v: &Value) -> Result<()> {
         .and_then(|_| out.flush())
         .map_err(|_| SESSION_IO)
 }
+/// Reusable immutable, bounded index. The foreground CLI and the separately
+/// authorized native MCP transport both use the same interval reducer.
+pub struct TimelineWorkbench {
+    scan: Scan,
+    bytes: u64,
+    served: usize,
+    partial: bool,
+    digest: Option<String>,
+}
+impl TimelineWorkbench {
+    pub fn open(path: &str, mib: usize) -> Result<Self> {
+        let (s, bytes) = scan(path, Self::scan_with_index(mib)?)?;
+        Self::finish_open(s, bytes, None)
+    }
+    fn scan_with_index(mib: usize) -> Result<Scan> {
+        Ok(Scan {
+            index: Some(Index::new(mib)?),
+            ..Scan::default()
+        })
+    }
+    fn finish_open(s: Scan, bytes: u64, digest: Option<String>) -> Result<Self> {
+        if s.index.is_none() {
+            return Err(LIMIT);
+        }
+        let partial = base(&s, bytes)["status"] == "partial";
+        Ok(Self {
+            scan: s,
+            bytes,
+            served: 0,
+            partial,
+            digest,
+        })
+    }
+    /// Hash exactly the bounded bytes passed to the parser, from one opened
+    /// handle. No output/available index until the expected SHA-256, size
+    /// and observed file metadata agree. The index never reopens the file.
+    pub fn open_verified(
+        path: &str,
+        mib: usize,
+        expected_bytes: u64,
+        expected: &str,
+    ) -> Result<Self> {
+        if !(1..=large_input::BYTES).contains(&expected_bytes)
+            || expected.len() != 64
+            || !expected
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        {
+            return Err(INPUT);
+        }
+        let state = Self::scan_with_index(mib)?;
+        let (mut file, bytes) = large_input::open(path)?;
+        if bytes != expected_bytes {
+            return Err(ARTIFACT_MISMATCH);
+        }
+        let before = file
+            .metadata()
+            .map_err(|_| FORMAT)?
+            .modified()
+            .map_err(|_| FORMAT)?;
+        // One additional byte is sufficient to fence growth beyond the grant.
+        // If parsing stops early, finish hashing the bounded stream before
+        // classifying a malformed exactly-authorized artifact.
+        let mut pinned = DigestStream {
+            file: &mut file,
+            hash: Sha256::new(),
+            seen: 0,
+            limit: bytes + 1,
+        };
+        let parsed = scan_reader(large_input::trace_reader(&mut pinned), state);
+        let mut tail = [0u8; 65536];
+        while pinned.read(&mut tail).map_err(|_| FORMAT)? != 0 {}
+        if pinned.seen != bytes
+            || data_encoding::HEXLOWER.encode(&pinned.hash.finalize()) != expected
+        {
+            return Err(ARTIFACT_MISMATCH);
+        }
+        let after = file.metadata().map_err(|_| FORMAT)?;
+        if after.len() != bytes || after.modified().map_err(|_| FORMAT)? != before {
+            return Err(ARTIFACT_MISMATCH);
+        }
+        Self::finish_open(parsed?, bytes, Some(expected.to_owned()))
+    }
+    pub fn ready(&self) -> Result<Value> {
+        let s = &self.scan;
+        let index = s.index.as_ref().ok_or(LIMIT)?;
+        let mut opened = base(s, self.bytes);
+        threads(s, &mut opened);
+        opened["schema"] = json!("traceglint.timeline-workbench.v1");
+        opened["state"] = json!("ready");
+        opened["index"] = json!({"sourceReads":1,"spans":index.spans,"blocks":index.blocks.len(),"payloadBytes":index.charged,"budgetBytes":index.budget,"maxQueries":SESSION_QUERIES,"immutableSnapshot":true,"blockOrder":"original"});
+        if let Some(digest) = &self.digest {
+            opened["verifiedRawSha256"] = json!(digest);
+            opened["digestSource"] = json!("same-parse-stream");
+        }
+        Ok(opened)
+    }
+    pub fn query(&mut self, pid: u32, tid: u32, from: u64, to: u64) -> Result<Value> {
+        if self.served == SESSION_QUERIES {
+            return Err(LIMIT);
+        }
+        let s = &self.scan;
+        let mut w = Window::new(pid, tid, from, to)?;
+        let (blocks, inspected) = s
+            .index
+            .as_ref()
+            .ok_or(LIMIT)?
+            .window(s.tracks.get(&(pid, tid)).map(|t| t.slot), &mut w)?;
+        let mut o = base(s, self.bytes);
+        window_result(s, &w, &mut o);
+        self.served += 1;
+        o["workbench"] = json!({"sequence":self.served,"sourceReads":1,"candidateBlocks":blocks,"candidateSpans":inspected});
+        self.partial |= o["status"] == "partial";
+        Ok(o)
+    }
+    pub fn closed(&self, reason: &str) -> Value {
+        json!({"schema":"traceglint.timeline-workbench.v1","state":"closed","status":if self.partial{"partial"}else{"ok"},"queries":self.served,"reason":reason})
+    }
+}
+struct DigestStream<'a> {
+    file: &'a mut File,
+    hash: Sha256,
+    seen: u64,
+    limit: u64,
+}
+impl Read for DigestStream<'_> {
+    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+        let limit = b.len().min((self.limit - self.seen) as usize);
+        let n = self.file.read(&mut b[..limit])?;
+        self.seen += n as u64;
+        self.hash.update(&b[..n]);
+        Ok(n)
+    }
+}
 // Foreground, input/output only. Query messages have no path, browser,
 // evaluator or capture authority. EOF or the query limit drops all memory.
 pub fn workbench(
@@ -809,23 +946,8 @@ pub fn workbench(
     mut input: impl BufRead,
     mut output: impl Write,
 ) -> Result<Value> {
-    let index = Index::new(mib)?;
-    let (s, bytes) = scan(
-        path,
-        Scan {
-            index: Some(index),
-            ..Scan::default()
-        },
-    )?;
-    let index = s.index.as_ref().ok_or(LIMIT)?;
-    let mut opened = base(&s, bytes);
-    threads(&s, &mut opened);
-    opened["schema"] = json!("traceglint.timeline-workbench.v1");
-    opened["state"] = json!("ready");
-    opened["index"] = json!({"sourceReads":1,"spans":index.spans,"blocks":index.blocks.len(),"payloadBytes":index.charged,"budgetBytes":index.budget,"maxQueries":SESSION_QUERIES,"immutableSnapshot":true,"blockOrder":"original"});
-    write_frame(&mut output, &opened)?;
-    let mut served = 0;
-    let mut partial = opened["status"] == "partial";
+    let mut workbench = TimelineWorkbench::open(path, mib)?;
+    write_frame(&mut output, &workbench.ready()?)?;
     let mut closed = "eof";
     for seq in 1..=SESSION_QUERIES {
         let mut line = Vec::new();
@@ -841,20 +963,11 @@ pub fn workbench(
             return Err(INPUT);
         }
         let q: WindowQuery = serde_json::from_slice(&line).map_err(|_| INPUT)?;
-        let mut w = Window::new(q.pid, q.tid, q.from_us, q.to_us)?;
-        let (blocks, inspected) =
-            index.window(s.tracks.get(&(q.pid, q.tid)).map(|t| t.slot), &mut w)?;
-        let mut o = base(&s, bytes);
-        window_result(&s, &w, &mut o);
-        o["workbench"] = json!({"sequence":seq,"sourceReads":1,"candidateBlocks":blocks,"candidateSpans":inspected});
-        partial |= o["status"] == "partial";
-        write_frame(&mut output, &o)?;
-        served = seq;
+        let report = workbench.query(q.pid, q.tid, q.from_us, q.to_us)?;
+        write_frame(&mut output, &report)?;
         if seq == SESSION_QUERIES {
             closed = "query-limit"
         }
     }
-    Ok(
-        json!({"schema":"traceglint.timeline-workbench.v1","state":"closed","status":if partial{"partial"}else{"ok"},"queries":served,"reason":closed}),
-    )
+    Ok(workbench.closed(closed))
 }

@@ -1,5 +1,11 @@
 # Native MCP investigations
 
+The current development build also has separate read-only modes for an
+explicit set of frozen investigation reports and [one pinned offline
+trace](#offline-timeline-workbench-development). They are different host
+authority grants; neither adds tools to the ordinary investigation. The
+downloaded alpha-2 predates the offline timeline mode.
+
 The portable native executable can be an MCP stdio server for **one explicit
 metadata investigation of a designated, already-running isolated Chromium
 page**. It uses the existing TraceGlint daemon, typed Glint compiler, bounded
@@ -229,3 +235,87 @@ must check independent UI, backend or persisted state. The reader never
 returns the legacy ungranted source inventory. `SEAL_FIRST`/`EVICTED` or exact
 source denial do not trigger recapture. A host-approved source grant is not
 a grant to launch or use an arbitrary target.
+
+
+## Offline timeline workbench (development)
+
+When an explicitly authorized local Chrome Trace Event JSON recording already
+exists, a native MCP host can give the agent the same single-read timeline
+workbench as the CLI and TypeScript adapter. No browser, daemon, session,
+Node installation or capture permission is needed. The host chooses exactly
+one ordinary canonical absolute local JSON file (not a link, UNC path,
+named stream or traversal) and pins its exact bytes and SHA-256. Raw
+recordings may be sensitive; grant only the intended file. Example of an
+operator-created, private manifest (replace all placeholder values):
+
+~~~json
+{
+  "schema": "traceglint.mcp.timeline.v1",
+  "executable": "C:\\Tools\\TraceGlint\\traceglint.exe",
+  "sha256": "replace-with-the-verified-executable-sha256",
+  "trace": {
+    "path": "C:\\Tools\\TraceGlint\\recording.trace.json",
+    "sha256": "replace-with-the-approved-trace-sha256",
+    "bytes": 48050754
+  },
+  "memoryMiB": 32,
+  "maxQueries": 8
+}
+~~~
+
+Configure the trusted host command and arguments
+`["mcp","--timeline-manifest","C:\\...\\timeline-grant.json"]`.
+The manifest is at most 8 KiB; the artifact is at most 512 MiB,
+the index payload budget 16–128 MiB, and successful/accepted native query
+budget 1–64. Both SHA values are exact 64-character lowercase hex; the
+operator gets file size and hashes independently (e.g. the actual capture
+receipt or Get-FileHash/Get-Item). Verify the executable provenance. This
+mode never consults TRACEGLINT_SESSION. It does not expose or accept a
+file path in the tools.
+
+- **traceglint_trace_catalog** returns the verified source identity and
+  index budget, record/thread/marker counts and the first six recorded
+  thread/explicit `tg.` marker rows. Follow `nextThreads` and `nextMarks`
+  with their respective offset parameters (use the end of the retained
+  inventory, e.g. 24/32, when only the other list has more pages).
+  Truncated inventory is not proof of absence.
+- **traceglint_trace_window** accepts `pid,tid,fromUs,toUs`, from the
+  recorded timeline, with a half-open microseconds window <=120 seconds.
+  Returns the same matched/clipped instrumented wall-span observations
+  and completeness semantics as `trace-workbench`. Its remaining query
+  budget is included. Empty windows are partial, not a zero-time claim;
+  instrumented spans are not CPU samples, attribution or proof of cause.
+  This mode does not provide heap, raw trace text, arbitrary searches,
+  recording or general profiling access.
+
+The native index is immutable. SHA-256 is calculated over the actual
+bounded parse stream, using the same opened file, exactly the admitted
+length, and before/after metadata verification. No answer is exposed
+until that identity agrees. The index is built once; queries never reopen
+the file, even if its path is replaced after admission. A new MCP session
+checks the host's pin again. This is not an attestation against a hostile
+same-user process. Invalid input is refused; exhausted query budget closes
+the existing index instead of recapturing/reopening it. An actual analysis
+failure also closes it. EOF closes this foreground MCP process and drops
+its memory. No live sessions, arbitrary paths, other MCP tool families or
+browser authority are added. To query a different file an operator must
+provide a new exact grant.
+
+Actual official-client qualification used a standard synthetic
+48,050,754-byte Trace Event JSON file (500,070 records, not a production
+trace) and two supported client protocols. Four requested windows per
+client matched an independent interval oracle (including a partial empty
+window); the 30-thread/40-mark inventory exposed bounded paged 24/32 rows
+with truncation flags. Changing the same-size file after opening did not
+change existing query results; a fresh launch with the former pin was
+refused. Wrong hashes/size, unknown fields, relative/traversal paths,
+malformed input, out-of-scope path-taking tool parameters and invalid
+window/offset inputs were refused. After the legacy session's fourth
+query, measured private bytes fell from 9,900,032 to 1,531,904; the modern
+client closed with an unused query remaining and its actual PID exited,
+as did the legacy process. A separate ordinary stdin EOF returned clean
+exit 0. Connect and ready took about 0.48–0.49s in these two local runs;
+this includes official-client protocol setup, not model time or a
+matched cross-tool benchmark. See the reproducible
+[official-client fixture](../lab/m63-native-timeline.ts) and the separate
+[independent 500 MB CLI agent pilot](agent-trace-multiround.md).

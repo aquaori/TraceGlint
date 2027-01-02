@@ -239,3 +239,38 @@ agent trial is implied. No published release unless explicitly approved.
   fixes the new disconnected idle policy; it does not claim to fix the
   originating external process crash or prove indefinite runtime
   reliability. Independent M61 used the older M60 candidate, not M62.
+
+
+## M63 native offline timeline MCP
+
+The existing native workbench is now shared with a distinct host-pinned
+offline MCP mode, no browser/daemon/session. One 48,050,754B standard
+synthetic trace, 500,070 records, SHA-256
+60b3c2c0d4b4f2cf24e91d10514c6515d477e38a72e7e05829cb983dd7b7183b.
+Actual parser bytes hashed from one bounded read of one opened file,
+exact byte count and before/after file metadata, no output before
+identity verified. Catalog and window, no arbitrary file paths. On both
+official protocols actual four windows matched independent match-count,
+clipped union, largest RunTask and costs exactly (163/34,676/502us;
+93/19,839/502us; 47/18,901/unavailable; 0/unknown/unknown partial).
+30 threads/40 opt-in markers bounded to paged 24/32 with truncation.
+Actual replacement of the path with different equal-length bytes after
+admission left original index answers unchanged; new process with former
+SHA refused. Invalid hash/length, relative and traversal paths,
+manifest unknown fields and budgets, wrong executable, malformed exact
+artifact, ungranted path argument, invalid offsets/window and exhausted
+query budget denied. Raw EOF exit0; both actual official-client PIDs
+exited. Legacy protocol private9,900,032B ready to1,531,904 after fourth
+query exhausted; modern9,895,936B ready and retained while one query
+remained, then EOF exited. Connect incl client setup 0.480/0.491s in two
+trials, not model-time/cross-tool performance; earlier small14,380,754B
+same independently verified test separate. Temp fixtures removed.
+Same raw final Windows exe B5410ABA2ABA771979CF73C9D5B576A2C502EC389AF0E64CEEC339B38D21AFEB
+5,011,456B (slightly above soft 5MB, below 10MB ceiling); actual old
+M25 CLI/SDK workbench, M47 discovery, M7 malformed/offline import edges,
+M33 official live MCP original modes and M62 disconnected idle passed.
+Rust56+5 / strict Clippy / fmt / TS. Same executable ordinary attached
+WS5,906,432/private966,656B; native paired sealed private3,129,344 /
+3,801,088B vs optional Node112,918,528 /112,869,376B on matched local
+protocol runs, excluding browser/client. No live overhead, broad MCP
+source permissions, general profiler/heap API, or superiority claim.

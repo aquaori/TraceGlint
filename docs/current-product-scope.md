@@ -3,10 +3,10 @@
 This is an **unreleased development snapshot**, not the capabilities of the
 published `v0.1.0-alpha-2` Windows download. The tag remains the original
 alpha-2. The public source main checkpoint is now `4f686ee` (the earlier CI checkpoint
-was `87f19b6`); this local assessment is anchored to implementation snapshot M62,
+was `87f19b6`); this local assessment is anchored to implementation snapshot M63,
 Windows executable SHA-256
-`d0310898ffb45e462915bd454cc41b782daa02da36aca4a390b8fb8e37066ee7`,
-4,801,536 bytes (4.802 MB / 4.579 MiB). It is not a new release artifact,
+`b5410aba2aba771979cf73c9d5b576a2c502ec389af0e64ceec339b38d21afeb`,
+5,011,456 bytes (5.011 MB / 4.779 MiB). It is not a new release artifact,
 platform qualification, or npm package. See the [installed alpha-2 guide](portable-windows.md)
 for the published version and [development workflows](agent-entry.md) for
 later command additions.
@@ -40,7 +40,7 @@ not every historical workload has been repeated against the latest binary.
 | S09 Controlled simulation | Native new disposable sandbox lease, scoped offline/throttle/cache/viewport and limited style probes; safe ownership and cleanup checks. | No general interception/mock engine, interception ownership takeover, arbitrary write replay or changes to a borrowed page. |
 | S10 Sources | Derived exact ordinary v3 source map and pinned build manifest; actual passive exception-frame to explicit original source-label mapped segment anchor, same-script/document proof at arm and seal on isolated lease; explicit optional same-run HTTP metadata and independent source completeness (actual save rejection/valid retest). Native one-shot named local value observation with bounded opt-in shapes on explicit owner. | Not a complete debugger: indexed/section mapping, arbitrary/cross-source label reads, full async stacks, search, general step/pause/conditional/logpoint controls and arbitrary expressions are not comprehensive. |
 | S11 Probes | Native one-shot bounded local probes/cancellation and conservative pause ownership/recovery; scoped event watch and sealed evidence. | Continuous broad debugger instrumentation, arbitrary DOM/XHR/event breaks, general sampling and unambiguous coordination with every external debugger are not established. |
-| S12 Performance | Adapter explicit owned recording (including an existing Playwright page); derived trace windows, threads/frames, profile focus and named opt-in hotspots, repeated-window workbench and selected streaming large traces. Actual TodoMVC independent trace/repair workflows. | No complete Trace Engine, arbitrary cross-process attribution/profiling or general large-file algorithm guarantee. Fine detail / live raw limits differ from streaming; raw source and symbols are only as good as captured evidence. |
+| S12 Performance | Adapter explicit owned recording (including an existing Playwright page); derived trace windows, threads/frames, profile focus and named opt-in hotspots, repeated-window workbench and selected streaming large traces; separate native MCP reuses one pinned immutable local trace with bounded catalog and windows, tested on >32MiB. Actual TodoMVC independent trace/repair workflows. | No complete Trace Engine, arbitrary cross-process attribution/profiling or general large-file algorithm guarantee. Fine detail / live raw limits differ from streaming; raw source and symbols are only as good as captured evidence. |
 | S13 Memory | Adapter explicit owned V8 snapshots (including existing Playwright page) and independent action/retained state; derived class census/growth, selected heap graph domination/retention and bounded large class analysis. Actual repeated growth and repair workflows. | Larger structural inputs do not imply every graph analysis supports them. No automatic leak verdict, full allocation profiler or guaranteed low overhead during snapshots. |
 | S14 Additional panels | Native scoped CSP issue-notification summary even without a request row and exact selected-script V8 precise coverage; real DOM visibility and accessibility slices. | Both special owner modes can conservatively refuse unexpected browser target inventories even on a fresh profile; the later unified candidate passed both complete actual suites without weakening the guard. No complete Issues/Coverage panel, CSS coverage, Security/Animations/Media/Lighthouse or general audit. |
 

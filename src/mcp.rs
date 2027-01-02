@@ -695,6 +695,7 @@ fn reply(v: R<Value>) -> Value {
 }
 mod mcp_protocol;
 mod mcp_reports;
+mod mcp_timeline;
 use mcp_protocol::serve;
 fn session_token() -> R<String> {
     let token = env::var("TRACEGLINT_SESSION").map_err(|_| CONFIG)?;
@@ -710,6 +711,21 @@ fn session_token() -> R<String> {
         return Err(CONFIG.into());
     }
     Ok(token)
+}
+pub fn run_timeline(path: &str) -> i32 {
+    match mcp_timeline::Reader::open(path) {
+        Ok(reader) => match mcp_protocol::serve_timeline(reader) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("TraceGlint: {}", e.code);
+                4
+            }
+        },
+        Err(e) => {
+            eprintln!("TraceGlint: {}", e.code);
+            2
+        }
+    }
 }
 pub fn run_reports(path: &str) -> i32 {
     match mcp_reports::Reader::open(path) {

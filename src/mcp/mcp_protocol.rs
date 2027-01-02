@@ -141,6 +141,19 @@ impl ToolSession for super::mcp_reports::Reader {
         Ok(())
     } // a sealed reader never owns capture or daemon
 }
+impl ToolSession for super::mcp_timeline::Reader {
+    fn call(&mut self, name: &str, args: &Value) -> R<Value> {
+        self.call_timeline(name, args)
+    }
+    fn close(&mut self) -> R<()> {
+        super::mcp_timeline::Reader::close(self);
+        Ok(())
+    }
+}
+pub(super) fn serve_timeline(reader: super::mcp_timeline::Reader) -> R<()> {
+    let definitions = reader.tools();
+    serve_common(reader, definitions, "Analyze one operator-pinned local trace using the bounded immutable timeline workbench. Inspect the catalog, then query recorded PID/TID windows; timestamps are microseconds. Partial is not zero. Query budget is finite; no browser, arbitrary file, CPU profile or action authority.".into())
+}
 pub(super) fn serve(grant: Grant, token: String) -> R<()> {
     let definitions = tools(&grant);
     let info = instructions(&grant);

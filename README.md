@@ -122,7 +122,7 @@ These are scoped capabilities, not a claim to reproduce every Chrome DevTools pa
 }
 ~~~
 
-The grant defines the exact page, origin, allowed observation domains and time. The host supplies the private session environment. [Copyable configuration and permissions](docs/native-mcp.md). The optional [Node adapter](adapters/mcp/README.md) also reads explicitly authorized sealed runs and offline summaries.
+The grant defines the exact page, origin, allowed observation domains and time. The host supplies the private session environment. [Copyable configuration and permissions](docs/native-mcp.md). The optional [Node adapter](adapters/mcp/README.md) also reads explicitly authorized sealed runs and offline summaries. Current development source has a separate [native offline timeline MCP](docs/native-mcp.md#offline-timeline-workbench-development) for one host-pinned trace and repeated queries without a browser or session.
 
 **TypeScript SDK:** the source archive includes a thin typed client of the same local runtime. Import `openEvidenceReader` or `openInvestigation` from `sdk/evidence.mjs`. For an operator-created reader, `await reader.summary(run)` reads a specific sealed run without browser access. [Complete minimal SDK setup](sdk/README.md). The [local npm rehearsal](packaging/npm/README.md) already verifies the Windows native package and installed SDK; it is not published on npm.
 
@@ -132,7 +132,7 @@ The grant defines the exact page, origin, allowed observation domains and time. 
 
 ## Designed to stay lightweight
 
-The current Windows development executable is about 4.0 MB. In measured Windows development runs, the native daemon used about 5.87 MB working set / 0.96 MB private memory while idle (7.14 / 2.09 MB after the measured workload). After observing 20 HTTP requests and 240 console warnings, native MCP plus its daemon used about 3.10–3.81 MB private memory and 14.46–15.17 MB summed working sets. The corresponding optional Node MCP stack used 111.87–113.49 MB private memory in four matched runs.
+The current Windows development executable is about 5.01 MB (5,011,456 bytes); the historical alpha-2 download is a different build. In the current Windows protocol test, an ordinary native daemon used 5.91 MB working set / 0.97 MB private memory while idle. After observing 20 HTTP requests and 240 console warnings, native MCP plus its daemon used 3.13–3.80 MB private memory and 14.77–15.43 MB summed working sets. The corresponding optional Node MCP stack used 112.87–112.92 MB private memory in that matched local sequence.
 
 These figures exclude Chrome and the external test client; summed working sets can count shared pages more than once. They are workload-specific, not a general speed comparison. Live instrumentation itself can affect page performance during event bursts, so prefer short, selective observations over continuous full-domain monitoring. [MCP measurements](docs/native-mcp.md) · [Page interference measurements](docs/interference.md).
 
