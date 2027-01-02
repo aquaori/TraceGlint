@@ -322,3 +322,29 @@ attachment and binding through a sealed run, same target reload and another
 capture with actual correct UI and both HTTP200. This supports short guide
 clarification, not a claim the independent agent used it. No engine change.
 See [independent filter pilot](agent-filter-pilot.md).
+
+
+## M66 one matched independent large-file workflow
+
+Independent fresh agents sequentially used the same 500,209,419B
+standard synthetic trace, questions, oracle and time/model configuration,
+generic first then TraceGlint. Generic chose streaming Python + SQLite
+cache (not repeated raw reads) and both achieved 6/6 exact. Actual generic
+53.279s index vs native4.606s ready, six query invocations 0.182–0.984s incl
+Python process start/exit vs native0.139–0.456ms sequential line exchanges;
+3,590B generated script/243,232,768B durable cache vs native no script or
+disk cache. Actual sampled tree private peak769,015,808 vs88,793,088B and
+individual OS WS peak775,704,576 vs93,499,392B. Actual host-ready first
+146.069 vs78.088s and all187.208 vs168.847s; native after-first90.759s vs
+generic41.139s, and stdout bytes7303 vs6276 (native higher). No tokens,
+causal claim, official MCP comparison or general product advantage.
+Native exited with actual independently metered code2 after a Windows
+PTY Ctrl-Z literal invalid JSON at teardown (agent reported code1 and
+INVALID_INPUT; full error JSON not retained). All six native answers
+passed before teardown; not a successful close. Generic reported
+initial sandbox/tunnel administrative retries, no analysis failures.
+Both arms measured processes exited. Shared 500 MB raw and 243 MB
+reconstructible SQLite cache cleaned, exact script/answers/summary/
+compact score retained. See [the paired workflow](agent-trace-paired.md).
+This new evidence motivates a separately qualified explicit native
+workbench close frame, not retroactive reinterpretation of the old result.
