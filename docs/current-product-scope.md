@@ -2,11 +2,11 @@
 
 This is an **unreleased development snapshot**, not the capabilities of the
 published `v0.1.0-alpha-2` Windows download. The tag remains the original
-alpha-2. The later public source CI checkpoint is `87f19b6`; this local
-assessment is anchored to implementation snapshot M56,
+alpha-2. The public source main checkpoint is now `4f686ee` (the earlier CI checkpoint
+was `87f19b6`); this local assessment is anchored to implementation snapshot M57,
 Windows executable SHA-256
-`3a683ffcd15fb52abd031e92901aab0856f247a563e80e3f0ec9644df930f8eb`,
-4,545,024 bytes (4.545 MB / 4.334 MiB). It is not a new release artifact,
+`36cb4ad30d758440ceade1c5066ca9b91e5ede29e0c71b82f7d214f866f913e4`,
+4,762,624 bytes (4.763 MB / 4.542 MiB). It is not a new release artifact,
 platform qualification, or npm package. See the [installed alpha-2 guide](portable-windows.md)
 for the published version and [development workflows](agent-entry.md) for
 later command additions.
@@ -65,7 +65,11 @@ memory/visibility/network/storage observations. There is no new **published** do
 binary corresponding to this assessment; a preceding M54 locally qualified
 unpublished development candidate is described in [development qualification](development-qualification.md); it does not contain the later M55/M56 stack and combined investigation modes. The SDK and native MCP are not
 three duplicate analysis engines: they use the same native runtime with
-explicit host-granted authority. Unrestricted autonomous browser actions,
+explicit host-granted authority. A separately pinned read-only native MCP
+mode exposes only explicitly granted sealed error, source-stack and selected
+worker HTTP reports via one paged tool (ordinary MCP is unchanged). See
+[native MCP](native-mcp.md); the earlier M56 local portable candidate does
+not include this new reader. Unrestricted autonomous browser actions,
 external model access or automatic source modification are not included.
 
 - Actual Windows development M52 foreground launch in the ordinary mode:

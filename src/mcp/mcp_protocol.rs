@@ -4,10 +4,10 @@ const LEGACY: &str = "2025-11-25";
 const MODERN: &str = "2026-07-28";
 const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
 const SERVER_KEY: &str = "io.modelcontextprotocol/serverInfo";
-fn fields(properties: Value, required: &[&str]) -> Value {
+pub(super) fn fields(properties: Value, required: &[&str]) -> Value {
     json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
 }
-fn tool_def(
+pub(super) fn tool_def(
     name: &str,
     title: &str,
     description: &str,
@@ -121,17 +121,43 @@ struct Job {
     name: String,
     args: Value,
 }
+trait ToolSession: Send + 'static {
+    fn call(&mut self, name: &str, args: &Value) -> R<Value>;
+    fn close(&mut self) -> R<()>;
+}
+impl ToolSession for Investigation {
+    fn call(&mut self, name: &str, args: &Value) -> R<Value> {
+        tool(self, name, args)
+    }
+    fn close(&mut self) -> R<()> {
+        Investigation::close(self)
+    }
+}
+impl ToolSession for super::mcp_reports::Reader {
+    fn call(&mut self, name: &str, args: &Value) -> R<Value> {
+        self.call_report(name, args)
+    }
+    fn close(&mut self) -> R<()> {
+        Ok(())
+    } // a sealed reader never owns capture or daemon
+}
 pub(super) fn serve(grant: Grant, token: String) -> R<()> {
     let definitions = tools(&grant);
     let info = instructions(&grant);
+    serve_common(Investigation::new(grant, token), definitions, info)
+}
+pub(super) fn serve_reports(reader: super::mcp_reports::Reader) -> R<()> {
+    let definitions = reader.tools();
+    serve_common(reader,definitions,"Read only the explicitly operator-granted, sealed report slots. Use list to choose a slot and report; follow its cursor. Never infer a missing or partial source as zero, and verify actual business state independently. No browser action, capture, arbitrary command or ungranted data.".into())
+}
+fn serve_common<S: ToolSession>(mut session: S, definitions: Vec<Value>, info: String) -> R<()> {
     let (tx, rx) = mpsc::sync_channel::<Job>(1);
     let busy = Arc::new(AtomicBool::new(false));
     let in_flight = busy.clone();
     let worker = thread::spawn(move || -> R<()> {
-        let mut inv = Investigation::new(grant, token);
         let mut write_failed = false;
         for job in rx {
-            let result = reply(tool(&mut inv, &job.name, &job.args));
+            let result = reply(session.call(&job.name, &job.args));
             // No queued second operation while an investigation command is
             // executing, including a bounded watch wait. New work may enter
             // only once the operation's side effects have completed.
@@ -141,7 +167,7 @@ pub(super) fn serve(grant: Grant, token: String) -> R<()> {
                 break;
             }
         }
-        inv.close()?;
+        session.close()?;
         if write_failed {
             Err("MCP_IO".into())
         } else {

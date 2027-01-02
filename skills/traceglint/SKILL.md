@@ -51,3 +51,13 @@ Partial, dropped, pending, expired, excluded or unselected evidence is not a neg
 - [Debugging](references/debugging.md): DOM hit testing, named storage, source mapping and scoped control, SDK/MCP entry.
 
 Use authorized existing MCP/SDK grants if the host already provides them; no need to switch from a working CLI to them. Browser actions stay with the user's test driver. Prefer short, selective captures; raw profiling/heap files, actual values and debugger/control operations require separate explicit scope.
+
+If a trusted host configured native MCP `--sealed-report-manifest`, first
+use its `traceglint_list_reports` tool. Read only the listed slot/report
+pairs with `traceglint_read_report`, follow the returned `next` cursor,
+and keep `observedCounts` separate from complete `counts`. A source-stack
+report can include already-granted same-run HTTP metadata; a worker report
+never substitutes wire for effective status. These two tools are read-only
+and do not create observations. Do not invent grants or try to recover an
+evicted run by recapturing. Ordinary investigation tools are a separate
+explicit grant; neither implies arbitrary query or actual-value permission.

@@ -48,7 +48,7 @@ export function attach(port: number) {
     assert.doesNotMatch(stdout+stderr,/FAKE_SECRET|EXECUTE_THIS/);assert.ok(Array.isArray(code)?code.includes(actual):actual===code,args[0]+' exit '+actual+' '+stdout+stderr);assert.ok(Buffer.byteLength(stdout)<=8192)
     return JSON.parse(stdout)
   }
-  return { call, pid, ms, asyncCmd, deferredStatus, cmd: (args: string[], code = 0) => call(args, code).result }
+  return { call, pid, ms, asyncCmd, deferredStatus, mcpEnv:()=>({TRACEGLINT_SESSION:session}), cmd: (args: string[], code = 0) => call(args, code).result }
 }
 
 export type Plan = {

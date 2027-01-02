@@ -1,6 +1,7 @@
 # TraceGlint sealed-evidence MCP (local development preview)
 
-For new builds, a lightweight native stdio entry point supports the same one-use investigation grant without Node. See [native MCP investigations](../../docs/native-mcp.md) for its configuration, measured scope and known limitations. This adapter still supports offline exports, sealed-session grants, and investigations.
+For new builds, a lightweight native stdio entry point supports the same one-use investigation grant without Node, plus a separate
+operator-granted read-only mode for fixed sealed reports. See [native MCP investigations](../../docs/native-mcp.md) for its configuration, measured scope and known limitations. This adapter still supports offline exports, sealed-session grants, and investigations.
 
 Optional Node 22+ stdio process, separate from the Rust daemon. No HTTP server, browser action, generic path, shell or arbitrary program submitted by an agent. The host chooses **one** of two modes.
 

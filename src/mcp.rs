@@ -209,7 +209,7 @@ fn canonical(path: &str) -> R<PathBuf> {
     }
     Ok(full)
 }
-fn load(path: &str) -> R<Grant> {
+fn manifest_bytes(path: &str) -> R<Vec<u8>> {
     if !path.to_ascii_lowercase().ends_with(".json") {
         return Err(CONFIG.into());
     }
@@ -223,7 +223,10 @@ fn load(path: &str) -> R<Grant> {
     if bytes.len() as u64 != len {
         return Err(CONFIG.into());
     }
-    let g: Grant = serde_json::from_slice(&bytes).map_err(|_| CONFIG)?;
+    Ok(bytes)
+}
+fn load(path: &str) -> R<Grant> {
+    let g: Grant = serde_json::from_slice(&manifest_bytes(path)?).map_err(|_| CONFIG)?;
     let u = url::Url::parse(&g.origin).map_err(|_| CONFIG)?;
     if g.schema != "traceglint.mcp.investigation.v1"
         || !(1..=60).contains(&g.max_seconds)
@@ -244,7 +247,18 @@ fn load(path: &str) -> R<Grant> {
     {
         return Err(CONFIG.into());
     }
-    let pinned = canonical(&g.executable)?;
+    pin_executable(&g.executable, &g.sha256)?;
+    Ok(g)
+}
+fn pin_executable(executable: &str, sha256: &str) -> R<()> {
+    if sha256.len() != 64
+        || !sha256
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    {
+        return Err(CONFIG.into());
+    }
+    let pinned = canonical(executable)?;
     if pinned
         != env::current_exe()
             .map_err(|_| CONFIG)?
@@ -270,10 +284,10 @@ fn load(path: &str) -> R<Grant> {
         n += got as u64;
         hash.update(&buf[..got]);
     }
-    if n != len || data_encoding::HEXLOWER.encode(&hash.finalize()) != g.sha256 {
+    if n != len || data_encoding::HEXLOWER.encode(&hash.finalize()) != sha256 {
         return Err("BINARY_MISMATCH".into());
     }
-    Ok(g)
+    Ok(())
 }
 struct Investigation {
     grant: Grant,
@@ -680,23 +694,40 @@ fn reply(v: R<Value>) -> Value {
     }
 }
 mod mcp_protocol;
+mod mcp_reports;
 use mcp_protocol::serve;
-pub fn run(path: &str) -> i32 {
-    let state = load(path).and_then(|grant| {
-        let token = env::var("TRACEGLINT_SESSION").map_err(|_| CONFIG)?;
-        let (port, secret) = token.split_once('.').ok_or(CONFIG)?;
-        if port.is_empty()
-            || port.len() > 5
-            || !port.bytes().all(|b| b.is_ascii_digit())
-            || port.parse::<u16>().ok().is_none_or(|x| x == 0)
-            || Uuid::parse_str(secret)
-                .ok()
-                .is_none_or(|u| u.to_string() != secret)
-        {
-            return Err(CONFIG.into());
+fn session_token() -> R<String> {
+    let token = env::var("TRACEGLINT_SESSION").map_err(|_| CONFIG)?;
+    let (port, secret) = token.split_once('.').ok_or(CONFIG)?;
+    if port.is_empty()
+        || port.len() > 5
+        || !port.bytes().all(|b| b.is_ascii_digit())
+        || port.parse::<u16>().ok().is_none_or(|x| x == 0)
+        || Uuid::parse_str(secret)
+            .ok()
+            .is_none_or(|u| u.to_string() != secret)
+    {
+        return Err(CONFIG.into());
+    }
+    Ok(token)
+}
+pub fn run_reports(path: &str) -> i32 {
+    match mcp_reports::Reader::open(path) {
+        Ok(reader) => match mcp_protocol::serve_reports(reader) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("TraceGlint: {}", e.code);
+                4
+            }
+        },
+        Err(e) => {
+            eprintln!("TraceGlint: {}", e.code);
+            2
         }
-        Ok((grant, token))
-    });
+    }
+}
+pub fn run(path: &str) -> i32 {
+    let state = load(path).and_then(|grant| Ok((grant, session_token()?)));
     match state {
         Ok((grant, token)) => match serve(grant, token) {
             Ok(()) => 0,
