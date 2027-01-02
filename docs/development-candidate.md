@@ -12,8 +12,8 @@ ZIPs and hashes; `releaseTag` is null. Do not redistribute it as a tagged releas
 Current source adds a native MCP short structured query for up to four
 authorized metadata questions, including safe dependent fields from an
 earlier first-row query; the existing Glint program and authorization are
-unchanged. See [native MCP](native-mcp.md) and the [actual model-usage
-study](actual-token-evaluation.md) for measured diagnostic strengths and
+unchanged. See `docs/native-mcp.md` and `docs/actual-token-evaluation.md`
+in the matching source ZIP for measured diagnostic strengths and
 limitations, including negative results. This is not a claim that every
 Agent task is faster or cheaper, or that source-repair token cost was measured.
 
