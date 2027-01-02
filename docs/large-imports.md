@@ -46,8 +46,33 @@ Close/EOF behavior and cumulative partial are unchanged. The post-Alpha-3
 SDK has `queryMany(windows)` and explicit native offline MCP has
 `traceglint_trace_windows` for the same known-window operation. These
 do not add a file path, browser or automatic query authority. For adaptive
-questions whose next bounds depend on earlier evidence continue using
-single windows; no claim that this removes necessary agent reasoning.
+questions whose next bounds depend on earlier evidence, send only the
+currently known single window. A normal scalar frame keeps the legacy full
+reply; the existing one-element batch returns a compact windows array and
+charges exactly one window. Keep the ready catalog rather than repeating
+metadata. Both preserve per-window status and bounds; neither can guess the
+next question or remove necessary agent reasoning.
+
+To consume one batch as actual structured JSON in PowerShell, prepare the
+window list from real observed catalog/marks. These illustrative coordinates
+are not a suggested selection for other traces:
+
+~~~powershell
+$windows = @(
+    @{pid=7;tid=9;fromUs=0;toUs=1000}
+    @{pid=7;tid=9;fromUs=200;toUs=400}
+)
+$lines = @( @{op="batch";windows=$windows} | ConvertTo-Json -Depth 6 -Compress ) + @('{"op":"close"}')
+$raw = $lines | & $tg trace-workbench 'recording.trace.json' --memory-mib 32
+$batch = @($raw | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $null -ne $_.windows })[0]
+$batch.windows   # pass the actual structured windows to the next analysis step
+~~~
+
+A normal exit5 is possible when a requested window is empty or the source
+partial; retain the actual status in the JSON, not a fabricated zero. For a
+single already-disclosed adaptive question, the same windows array can
+contain exactly one query. A custom or small one-off analysis may be cheaper
+as a direct slice or ordinary script.
 
 For a shell sequence of individually returned known windows in PowerShell (compatible with Alpha-3; use actual local test file/thread/marks):
 

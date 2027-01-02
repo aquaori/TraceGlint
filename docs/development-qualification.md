@@ -489,3 +489,185 @@ An entirely new synthetic real Chromium checkout page (no app source or hidden a
 The Agent naturally used inspect errors and three ordinary native queries, not Glint. That existing preset did not yet offer the optional follow-up; no suggestion or spontaneous Glint was observed. The metadata summary was partial on the unknown HTTP status despite complete raw capture; it did not turn failure into complete HTTP absence. The Agent used detailed sealed evidence instead. Actual nine metered native calls, three help/discovery (including --help 7,602B), zero errors, one correct partial exit5. Output20,302B, aggregate wrapper430.627ms. Actual first header+Console facts at 86.567s after host ready; action finished at60.519s, stop61.878s. Ready-to-score122.669s includes external scheduling and the brief Windows reconnection, not model/tool inference time. All attachment/kit/admin processes cleaned normally, no native remainder. Actual output/m73-error-discovery-1798872288505-2931eca0.json, qualification m73-error-discovery-1798872258253-2a162751.json, binary e67f82e2f02419ff8fcc7a4ae8d09027037933c06e92fc687277f6f76649c3bf. This is not a comparison against the earlier dispatch task, which required code repair and hidden state tests; no model token count or proof of fewer reasoning rounds. No new independent rerun is implied if a later local build adds the same optional suggestion to the general preset.
 
 Final follow-up for the actually chosen general inspect errors preset: the same existing bounded optional suggestion is now returned by either error inspection when actual complementary evidence warrants it. The suggested output labels are failedHeader, consoleFragment and transportFailures (the phrase can be a warning or error). Actual CORS rejection with unknown status still made the general HTTP summary partial and counted one transport failure; the new suggestion was identical to the existing failed-requests suggestion and its exact read-only command independently returned the same actual facts. No hint on single-source capture for either preset. All explicit-authorization and scoped CLI/SDK/MCP real regressions passed on raw SHA 28cbc02166806f841dd4c7ff4c9e41a8902c8049d08def6c2c87ae53fc682327, receipt m70-error-context-1798872524286.json; fresh deterministic qualification m73-error-discovery-1798872524845-db86134f.json. No third independent Agent trial; natural Glint adoption is not yet proven. The product offers useful existing operations, not a forced DSL.
+
+## Post-Alpha-3 Agent query evaluation and focused usability follow-up
+
+This is a local, unpublished development checkpoint, based on Alpha-3,
+not a new release or an additional supported platform. All comparisons
+below were run **before** the targeted usability follow-up, on the
+frozen Windows x64 executable SHA-256
+`85d9d4d767b0db53a797ae2ab731156afc363338e412ba685fcbcdac80469224`.
+The rebuilt follow-up executable SHA-256 is
+`385af444b2be3623117e8f1b5e20397e6fea4f10390ca9556e8e3819bb9810ef`,
+5,098,496 bytes (5.098 MB, 4.862 MiB), +512 bytes. The native build
+recipe and source digest are in the matching local manifest; this source
+has no new dependency, capture authority, query budget or trace protocol.
+
+### Independent Agent choice and complete-query results
+
+These are small matched, fresh-context trials on one Windows computer,
+not model benchmarks, population estimates or a comprehensive DevTools
+comparison. The Agent could choose any permitted ordinary analysis and
+was never required to use Glint or the native workbench. Time is host
+ready to actual verified answer submission; it includes external scheduling,
+tool attachment/approvals, model and shell work. Model token counts and
+separate inference time were unavailable. Actual output bytes are not
+token counts. Private raw receipts and reproducible local experiment
+scripts are retained separately, not included in the source package.
+
+- An actual pinned upstream TodoMVC Chrome trace (4,042,936 bytes, 17,353
+  records, synthetic UI items) gave the same five known windows to three
+  Agents with generic/current/Alpha-3 tool availability. All chose Node,
+  all 15 numerical answers agreed with an independent oracle. The
+  strict whole-file status differed on four nonempty windows per arm
+  because selected-window vs whole-file completeness was ambiguous in the
+  question; retain this limitation rather than claim 15/15 strict status.
+  The interrupted original current attempt produced no analysis before
+  disconnection and the exact same bytes were reused in its fresh retry.
+- A standard synthetic 100,025,823-byte Chrome Trace Event JSON
+  (1,001,069 records; SHA-256
+  `a5ef11068dc77e356b3ca5389a5cfb74374ee55b1fd9d10932154b200a663d6e`)
+  supplied six progressively disclosed windows. With the original entry
+  the current-available and generic Agents chose Node; the latter had one
+  absent-RunTask null/zero semantic mismatch, 5/6 strict vs 6/6. A fresh
+  exact-same-task trial with a neutral concrete workbench entry chose the
+  native index without an extra analysis script/cache, 6/6. Its first
+  evidence was earlier (72.111s vs 100.339s/103.059s), but total submission
+  was slower (169.495s vs 147.534s/155.947s). It manually transcribed
+  structured replies; no claim of a total adaptive-query speedup.
+- On that exact 100 MB input, the earlier Agent-authored streaming
+  Python/SQLite approach (only the input path changed, one index and six
+  queries) and native workbench were tested directly in two reversed
+  warm-cache serial orders, with 6/6 strict results in every case. Total
+  tool-control wall times were native 1.108/1.325s versus Python
+  9.694/9.756s (about 8x in this control), sampled private commit
+  16.1/18.5MB versus 123.8/148.4MB, and derived disk 0 versus 50.8MB.
+  Native stdout was larger (7,391 versus 2,321 bytes). This is a
+  tool-control result, not model or complete Agent performance.
+- On the same immutable synthetic trace, two fresh matched trials
+  with **new, fully known six-window sets** gave 6/6 to every Agent. The
+  actual current Agent chose one native index/one batch and submitted
+  machine-extracted structured replies; each generic Agent wrote a
+  different one-read/one-scan Node program (2,590/2,627 bytes). No forced
+  repeated scan or manual transcription. Native submission was
+  54.572/59.104s versus generic 87.730/89.730s (37.8%/34.1% shorter in
+  these two trials); sampled private commit 15.831/16.896MB versus
+  415.228/354.333MB. Native process time itself was 1.044/1.089s
+  versus Node 0.946/0.784s, so this is not an engine speed win over Node.
+  Native stdout was 3,975/3,972 bytes versus 1,097/1,094 bytes. In the
+  original three-arm comparison the Alpha-3 Agent chose one native
+  index and piped six scalar replies, also 6/6, 86.287s to submission,
+  1.074s native process, 7,285 stdout bytes. Both native approaches
+  reused one source read and returned a legitimate partial exit 5 for
+  the outside window. The new native batch used one result frame
+  rather than six in the existing single process. Actual first driver
+  receipt to submission was current 8.750/13.164s versus Node
+  38.222/42.559s; current first driver receipts already occurred
+  45.822/45.940s after host ready. These observed intervals do not
+  reveal how much of the earlier delay was connection, approval,
+  document reading or model inference.
+- Direct same-window control repeated old scalar/current scalar,
+  current one-element batch and all-known batch in two reversed warm
+  serial orders; all 8 runs 6/6. Total stdout 7,285/7,285/5,550/3,975
+  bytes, and window reply bytes 6,067/6,067/4,332/2,757. All process
+  times 0.890-0.950s, without a meaningful speed difference. The
+  existing one-element batch is a compact option for one already
+  disclosed adaptive query. Empty, invalid interval, extra field,
+  seven-window batch all refused with zero results; 64 singleton
+  batches closed at quota, and a two-window batch after 63 was
+  atomically refused. No added protocol or inference of future queries.
+
+### Glint discovery, correctness and observed friction
+
+Eight fresh matched Skill trials compared the original 7,990-byte Skill
+with a 9,652-byte explanatory variant. Both correctly used ordinary
+single-source pipelines for the simple negative control. Both used
+multi-binding Glint for a real two-run browser save/retest investigation;
+the original variant made two incorrect storage-column guesses before
+correcting them. The enhanced variant attempted Glint on the intermediate
+cross-source question, but doubled shell quotes led to a compiler error
+and it correctly fell back to ordinary queries. The original Skill
+already had a joint query example; this was a change in placement,
+choice guidance and examples, not a comparison with a deliberately
+example-free baseline.
+
+The initially narrow meter omitted the ordinary read-only storage-diff
+route. That limitation is preserved in the result. A fresh new-seed
+state pair qualified the exact granted integer compare through the meter,
+rejected a mismatched pair before native execution, and allowed both
+ordinary and composed analysis. Both independent Agents voluntarily
+used Glint (original mixed two programs and two ordinary compares;
+enhanced combined both views and selected Network/Console in two
+programs), with no query errors. All eight Agent trials agreed with the
+independent server/UI and captured-source answers (76/76 fields).
+There is no evidence that agents inherently refuse Glint, nor that
+every extra example reduces output or execution time.
+
+A separate prompt-only fresh pair on three actual synthetic browser
+candidate checks kept the original Skill and all public static kit files
+except one document-reading instruction byte-identical. Both Agents
+read the Skill even when it was optional and voluntarily chose Glint.
+Their independently verified answer contents were 16/16 each but both
+omitted the specified outer answer wrapper, so the strict submission
+format was not passed. Preserve both scores rather than conflate writing
+layout with diagnostic correctness. One Agent repeated invalid bare
+group-binding returns, then used the correct warning vocabulary and
+structured results. The experiment does not establish a causal benefit
+from simply requiring the same Skill be read.
+
+### Targeted follow-up on the rebuilt executable
+
+The actual malformed inline text from these trials had doubled quotes
+around warning. Offline check now identifies the unexpected token as
+GLINT_SYNTAX at column 241 rather than incorrectly reporting
+PROGRAM_BUDGET at the source column; correcting only the quote pair
+passes. A genuinely missing bounded terminal still returns
+PROGRAM_BUDGET, and an invalid bare binding return now suggests
+rows(binding,8,bucket,count) without accepting that syntax or more rows.
+A five-binding program remains refused. All original authorization and
+partial semantics are unchanged. The actual supported grouping is
+statusClass (2xx/4xx/5xx), not arbitrary numeric status; a preflight
+refusal caught an incorrect illustration before an independent task
+opened, and the documentation was corrected without widening the engine.
+
+The current Skill is 8,885 bytes. It explains the choice of a simple
+pipeline versus a combined program through the same CLI, direct
+structured replies, exact warning enum, grouped returns, ordinary
+select/take versus Glint first, integer versus projected JSON number
+fields, and the existing literal .glint check/run route when shell
+quoting is uncertain. The workbench documentation exposes existing
+single-element/known-group compact replies; it adds no new protocol.
+
+One new independent Agent used the actual updated docs and exact rebuilt
+executable on a fresh three-candidate grouped browser investigation.
+Each actual UI showed Finished; only one candidate satisfied the stated
+HTTP/Console acceptance criteria. The Agent voluntarily read the Skill,
+ran three four-binding Glint programs and three ordinary coverage
+queries, and returned complete untruncated statusClass groups and
+correct warning counts, selecting the independently correct candidate.
+All 16 answer fields including required layout were correct, six
+query/coverage raw JSON digests matched, and zero metered native errors
+or partial responses occurred. One capabilities call and an initial
+unmetered help call plus restricted-loopback retry were recorded. This
+shows a successful fresh actual-use path after the correction, not a
+universal adoption or performance increase. Actual seven metered child
+calls took 240ms in total; answer file at 78.966s from host ready, with
+document/model/approval timings unknown.
+
+On the exact new binary, strict TypeScript, rustfmt, locked offline
+Clippy, 59 library + 5 CLI Rust tests, debug and remapped optimized
+build passed. Real core probe and T01-T08, actual Glint watch/project
+and frozen/unknown/redacted programs, integer storage boundary and
+pinned TodoMVC JSON projection, explicit JSON leaf same-origin
+reload/SDK parity/negative scope controls, actual native MCP timeline
+two protocol revisions plus CLI/SDK batch, 22 workbench close cases,
+fresh no-Rust/Node doctor/offline/demo and abrupt cleanup also passed.
+These existing real isolated regression entry points ran against the
+exact new executable. Matched resident screen idle daemon working set
+5.935/5.939 MB, private commit 0.963 MB; loaded working set
+7.258/7.254 MB, private commit 2.109/2.105 MB. Resource observations
+exclude a broad browser overhead or DevTools claim. No new hosted CI,
+npm publication or Unix live qualification occurred. Final portable
+package and independent reconstruction are separately identified by
+their matching local manifest and test receipt; older published
+artifacts are unchanged.

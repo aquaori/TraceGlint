@@ -10,7 +10,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const SYNTAX: Error = Error(
     "GLINT_SYNTAX",
-    "See help glint. Use quoted JSON strings, explicit scalar columns, and one form per file.",
+    "See help glint. Use quoted JSON strings, explicit scalar columns and one form per file; if shell quoting is uncertain, check a .glint file.",
+);
+const PLAN_SYNTAX: Error = Error(
+    "GLINT_SYNTAX",
+    "Unexpected token after a query step. Check pipe boundaries and JSON quotes (one pair, not doubled quotes); use check FILE if the shell changed the text.",
+);
+const REFERENCE_FORM: Error = Error(
+    "GLINT_SYNTAX",
+    "Use binding.field or binding[2].field; for bounded grouped returns use rows(binding,8,bucket,count) with explicit columns, not a bare binding.",
 );
 const REF: Error = Error(
     "PROGRAM_REF",
@@ -42,7 +50,7 @@ pub const HELP: &str = concat!(
     "let failures = network.requests | where status >= 500 | count\n",
     "assert oneFailure: failures.count == 1\n",
     "return {status: failed.status, failures: failures.count}\n",
-    "Refs: binding.field (row 0), binding[2].field, rows(binding, 4, status,method). Explicit scalar select+take or first fields; let name = view \"@actual-ref\" imports a frozen snapshot (types checked at run time). Add 'allow projected values' before lets for opt-in data leaves. JSON storage ref: view \"@actual-ref\" path \"$.field\" (one exact already-projected leaf, requires grant). Four lets/asserts; no loops or effects.\n",
+    "Refs: binding.field (row 0), binding[2].field, rows(binding,4,status,method); grouped rows use rows(binding,8,bucket,count), never a bare binding. Within lets, first fields is select+take 1; standalone pipelines use select fields | take 1. Console warning level is \"warning\". For a granted integer snapshot use let name = view \"@actual-ref\" and name.integer; for a projected JSON number leaf use view \"@actual-ref\" path \"$.field\" and name.numberValue. Add 'allow projected values' only for authorized values; view types checked at runtime. Four lets/asserts; no loops or effects.\n",
     "Watch: watch network.requests within 5000ms | where status >= 500 | min 1 | select method,status | retain 1\n",
     "Open before your external test action; await WATCH 3000, watch-status WATCH, watch-cancel WATCH. Positive retained witnesses, not proof of absence. Use explicit ms/s; legacy bare watch within is milliseconds.\n",
     "Projection: project within 20s\nhttp \"/save\" {code: number, state: text(24)}\n",
@@ -336,7 +344,9 @@ impl<'a> Parser<'a> {
         if row >= 32 {
             return Err(self.err(LIMIT));
         }
-        self.require(".")?;
+        if !self.eat(".") {
+            return Err(self.err(REFERENCE_FORM));
+        }
         let k = self.ident()?;
         let kind = self.column(&name, &k)?;
         Ok(Reference {
@@ -470,6 +480,18 @@ impl<'a> Parser<'a> {
             if steps.len() > 16 {
                 return Err(self.at(clause, LIMIT));
             }
+        }
+        // A let plan ends only at its statement boundary. In particular, an
+        // accidentally doubled string quote can leave a word after an empty
+        // literal. Report the leftover token before shape validation mistakes
+        // this truncated plan for a genuine missing bounded terminal.
+        if self.here().kind != Kind::End
+            && !self.is(";")
+            && !self.is("let")
+            && !self.is("assert")
+            && !self.is("return")
+        {
+            return Err(self.err(PLAN_SYNTAX));
         }
         let check = Plan {
             source: source.clone(),
@@ -1139,6 +1161,45 @@ pub(crate) fn ad_hoc_catalog(allow_values: bool) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn malformed_quotes_and_bare_group_returns_have_actionable_diagnostics() {
+        let valid = r#"let firstError = requests | where status >= 500 | sort seq asc | first seq,status; let matching = requests | where status == firstError.status | count; let total = requests | where status >= 500 | count; let warns = logs | where level == "warning" | count; return {firstStatus:firstError.status,firstSeq:firstError.seq,matching:matching.count,total:total.count,warnings:warns.count}"#;
+        assert!(compile(valid).is_ok());
+        // Exact malformed input from an observed Windows Agent query.
+        let doubled = valid.replace("\"warning\"", "\"\"warning\"\"");
+        let diag = compile(&doubled).unwrap_err().json();
+        assert_eq!(diag["error"]["code"], "GLINT_SYNTAX");
+        assert_eq!(
+            diag["error"]["column"],
+            json!(doubled.find("warning").unwrap() + 1)
+        );
+        // Genuine terminal/budget error remains a budget error, not a quote error.
+        let missing = valid.replace(
+            r#"logs | where level == "warning" | count"#,
+            r#"logs | where level == "warning""#,
+        );
+        assert_eq!(
+            compile(&missing).unwrap_err().json()["error"]["code"],
+            "PROGRAM_BUDGET"
+        );
+        let bare = "let w = logs | group level; return {levels:w}";
+        let diagnostic = compile(bare).unwrap_err().json();
+        assert_eq!(diagnostic["error"]["code"], "GLINT_SYNTAX");
+        assert!(
+            diagnostic["error"]["next"]
+                .as_str()
+                .unwrap()
+                .contains("rows(")
+        );
+        let grouped = compile("let w = logs | group level; return {levels:rows(w,8,bucket,count)}")
+            .unwrap()
+            .describe(true);
+        assert_eq!(
+            grouped["ir"]["return"]["levels"]["columns"],
+            json!(["bucket", "count"])
+        );
+        assert_eq!(grouped["ir"]["return"]["levels"]["take"], 8);
+    }
     #[test]
     fn explicit_units_and_observed_source_list_preserve_ir_and_bounds() {
         let legacy = "investigate within 20 observe both\nwatch network.requests within 5000 | min 1\nthen let n = network.requests | count\nlet c = console.events | count\nreturn {network:n.count,console:c.count}";

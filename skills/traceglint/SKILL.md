@@ -5,15 +5,31 @@ description: Investigate an actual authorized Chromium web-app test page, or ana
 
 # TraceGlint
 
-Use the installed or explicitly provided executable. In a Windows portable folder this is .\traceglint.exe; otherwise use its verified path. Do not install or download a replacement without authorization. If unavailable, describe what is needed. The Windows portable CLI needs no Node/Rust to run. This skill targets Alpha-3; if using the released alpha-2 binary, use the canonical query examples instead of the newer shortcuts and focused help.
+Use the installed or explicitly provided executable (Windows portable: .\traceglint.exe; no Node/Rust needed). Do not install/download without authorization. Alpha-3 and current development support these core queries; alpha-2 uses canonical queries instead of newer shortcuts. Features marked current development are not in released Alpha-3.
+
+## Choose one evidence query, not another runtime
+
+Glint runs through the same CLI. One simple count/filter is usually best as an ordinary pipeline; use a Glint program when a later filter depends on an earlier result or several selected sources belong in one structured answer. That can eliminate extra calls and copying earlier results. It does not add permissions.
+
+    traceglint query RUN 'requests | where status >= 400 | count'
+    traceglint query RUN 'let slow = requests | sort durationMs desc | first method; let related = requests | where method == slow.method | count; let warn = logs | where level == "warning" | count; return {slowestMethod:slow.method,sameMethod:related.count,warnings:warn.count}'
+
+In ordinary pipelines use select fields | take 1; first fields is shorthand inside Glint lets. The Console enum is "warning", not "warn"; inspect errors does not count warnings. For a grouped return select its bounded rows, not the bare binding:
+
+    let levels = logs | group level
+    return {levels:rows(levels,8,bucket,count)}
+
+PowerShell: use a single-quoted whole query with one pair of JSON double quotes for each string (not doubled quotes). If inline quoting is uncertain, write UTF-8 .glint, check FILE, then run RUN FILE. This executes the same frozen program.
+
+For a granted integer snapshot, let before = view "@ACTUAL_BEFORE_REF" then before.integer; a separately granted projected JSON number leaf uses view "@ACTUAL_REF" path "$.revision" then name.numberValue. These are different fields; prepend allow projected values only if granted. Ordinary storage-diff OLD_REF NEW_REF also reads an exact retained integer pair. Do not guess refs or infer business success without independent state.
 
 ## Shortest useful path
 
-For an ordinary failed-save/retest task start with the [same tested two-editor example](../../docs/save-investigation.md) in the source repository. A metadata-only network capture is often enough: arm, let the authorized driver act, seal, check the relevant request and independently verify reload or the server state. You do not need Glint unless a watch, multiple conditions or a structured result would help. In a new authorized local app, the SDK launchTestPage helper handles exact page, one-use grant and private lifecycle; MCP has its distinct trusted-host mode. Do not seek every capability before making the first relevant observation.
+For a failed-save/retest, see the [tested two-editor example](../../docs/save-investigation.md). Often metadata suffices: arm, authorized driver action, seal, query, independent reload or server check. SDK launchTestPage handles exact local owner/grant; MCP has its own trusted-host mode. Discover only the capability needed.
 
-- Alpha-3: `traceglint capabilities topics` lists the available task-focused pages. Go directly to `traceglint capabilities network` / `dom` / `storage` / `performance` / `memory` / `glint` as relevant for the actual commands and permissions; `traceglint capabilities sources` is the exact shared typed-field registry. These commands run offline. Released alpha-2: use `traceglint capabilities` and the actual command help instead.
-- For existing recordings, work offline: choose Performance or Memory below. Do not launch a browser merely to analyze an existing file.
-- For an already sealed run, query that run. Run traceglint help query or traceglint capabilities sources for the compact exact field/type catalog. Older alpha-2 builds: traceglint capabilities. A single direct query is often sufficient; traceglint inspect errors RUN gives separate HTTP/transport/console counts on current builds. Use an inline Glint program for a cross-source question without making a file; use `run RUN FILE` for reusable scripts. Both seal first. `help glint` explains syntax.
+- Offline discovery: traceglint capabilities topics, then the relevant network/dom/storage/performance/memory/glint topic; capabilities sources lists exact typed fields. Released alpha-2: use capabilities and command help.
+- Existing recording: stay offline. Related timeline windows: traceglint trace-workbench FILE --memory-mib 64 reuses one index. Use actual ready tracks/marks; direct JSONL window or (current development) compact one-element batch for an adaptive question, up to six already-known windows per batch. Consume returned JSON, not manual transcription. Close with {"op":"close"}. [Copyable examples](../../docs/large-imports.md#reuse-one-validated-timeline-for-several-questions); use ordinary slices/scripts for small or custom questions.
+- For an already sealed run, query the actual RUN. Use help query, capabilities sources or help glint for exact fields/syntax. inspect errors RUN separates HTTP/transport/console errors. Query form examples above require a sealed run.
 - For a new explicitly authorized local test app on Alpha-3, traceglint launch http://127.0.0.1:PORT/path opens and binds its own headless page. Run it as a foreground child, read the first private ready JSON line without logging it, connect the existing test driver to browserPort and use the private session for observation. No bind is needed. Detach or let the TTL close only this owned browser. See traceglint help launch. Alpha-2 uses attach instead.
 - For a real live action, use an explicitly authorized isolated local Chromium test endpoint, not a signed-in/daily browser. Attach to its loopback port, retain the session privately, list pages, and bind the exact intended targetId. `pages` returns origin/context/targetId, not title/full URL; if the authorized exact target is ambiguous, obtain the driver/operator-known ID rather than choosing an arbitrary same-origin page. For an ordinary CLI attachment, after sealing a run you can keep the same verified connected session/binding through an authorized same-target same-origin reload, then start a new run. Do not reuse a sealed run or rearm a spent one-use grant.
 
@@ -39,9 +55,9 @@ try {
 }
 ~~~
 
-`inspect errors` is an error/exception summary, not a warning count. For warnings use `traceglint query RUN 'logs | group level'`. In unattended scripts, use the operator/driver-supplied exact ID and existing action instead of interactive prompts.
+In unattended scripts, use the operator/driver-supplied exact ID and existing action, not interactive prompts.
 
-Current-build examples: traceglint query RUN 'requests | where status >= 400 | count'; for joint evidence `traceglint query RUN 'let n = requests | count; let c = logs | count; return {http:n.count,console:c.count}'`; traceglint inspect failed-requests RUN; traceglint inspect slow-requests RUN 100. Run traceglint help inspect for exact meaning. Use both domains only when needed; default capture includes Network and Console. Seal before separate reload/retest. The capture cannot reconstruct events that preceded arming.
+Current-build shortcuts: traceglint inspect failed-requests RUN; traceglint inspect slow-requests RUN 100. Run traceglint help inspect for exact meaning. Use both domains only when needed; default capture includes Network and Console. Seal before separate reload/retest. The capture cannot reconstruct events that preceded arming.
 
 On a current development attachment, use `status.retention` after terminal CDP loss. Previously sealed evidence stays readable for a short authenticated idle grace (default 120s; operator can configure it before attaching). Do not try to resume live observations on this old session; attach explicitly to the authorized isolated endpoint when needed. Detach normally.
 

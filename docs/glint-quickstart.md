@@ -78,7 +78,31 @@ return rows(attempts,8,channel,handshakeStatus,errorCount,closedAtMs,retainedMes
 ```
 The operator must first use `start N --stream /path` (explicit `--allow-query-metadata` for query-bearing URLs). Each row is one witnessed WS creation; only the numeric response in a WebSocket handshake CDP event is a status. Missing status/close/error time is null, even when an independent server saw an HTTP rejection. An error count records actual WS-specific error events, not their text or cause. Retained messages count retained frame records, not all traffic. These rows are mutable until seal, intentionally not watch sources. See [actual reconnect evidence](real-aevia.md#websocket-attempt-observation).
 
-Use first fields as select fields | take 1. With multiple rows explicitly select scalar columns then take N (<=32); binding.field is row zero, binding[2].field is row two. Return objects/arrays of references, or rows(binding, 4, status,method) for a bounded list. Declare assertions before or after the one return. Where operands may be literals or earlier refs; no forward refs or implicit coercion. Four lets and assertions, 8 KiB output, no loops. Unknown inputs stay unknown. Check failures include line/column; runtime type/scope validation is still authoritative. Exit 0 success, 1 known failed assertion, 5 partial/unknown; other errors have explicit codes. Check verdict/status in JSON as well as exit code. A sealed run may remain globally partial while separately witnessed Console/transport metadata has a known assertion. Inspect each assertion, its binding state and metadataSourceBasis; never infer a complete HTTP result from a partial run. See [source completeness](source-completeness.md).
+Inside a Glint let, first fields is select fields | take 1; an ordinary standalone pipeline uses explicit select/take instead. With multiple rows explicitly select scalar columns then take N (<=32); binding.field is row zero, binding[2].field is row two. Return objects/arrays of references, or rows(binding,4,status,method) for a bounded list. A grouped binding is not itself a return value; use rows above with bucket,count, for example:
+
+~~~glint
+let status = requests | group statusClass
+let warn = logs | where level == "warning" | count
+return {statuses:rows(status,8,bucket,count),warnings:warn.count}
+~~~
+
+The list includes sourceComplete and truncated; neither omitted rows nor unknown fields mean zero. Group the supported statusClass dimension (2xx/4xx/5xx) rather than numeric status; for exact individual status codes use explicit filtered rows/counts. The actual Console enum is "warning", not "warn".
+
+If the shell mangles the double quotes inside an inline program, use the same existing file interface instead of weakening the program or retrying unbounded queries. In PowerShell this keeps the text literal and UTF-8 without a BOM (choose an authorized scratch directory):
+
+~~~powershell
+$program = @'
+let n = requests | where status >= 400 | count
+let c = logs | where level == "warning" | count
+return {httpErrors:n.count,warnings:c.count}
+'@
+$file = Join-Path $PWD ('joint-' + [Guid]::NewGuid().ToString('N') + '.glint')
+[IO.File]::WriteAllText($file, $program, [Text.UTF8Encoding]::new($false))
+& $tg check $file
+if ($LASTEXITCODE -eq 0) { & $tg run $run $file }
+~~~
+
+Declare assertions before or after the one return. Where operands may be literals or earlier refs; no forward refs or implicit coercion. Four lets and assertions, 8 KiB output, no loops. Unknown inputs stay unknown. Check failures include line/column; runtime type/scope validation is still authoritative. Exit 0 success, 1 known failed assertion, 5 partial/unknown; other errors have explicit codes. Check verdict/status in JSON as well as exit code. A sealed run may remain globally partial while separately witnessed Console/transport metadata has a known assertion. Inspect each assertion, its binding state and metadataSourceBasis; never infer a complete HTTP result from a partial run. See [source completeness](source-completeness.md).
 
 ## Explicit authorization for selected values
 
@@ -100,7 +124,7 @@ Only then query literal selected values in a program:
       | first textValue,eventSeq
     return {operation: receipt.textValue, seq: receipt.eventSeq}
 
-SourceName + eventSeq is observation identity, not causation. Independently verify the actual application result. A view from an existing sanctioned snapshot can be imported with let before = view "@actual-ref"; view types and identity are deferred to runtime, never invented by check. Explicit numeric/projected import also requires allow projected values.
+SourceName + eventSeq is observation identity, not causation. Independently verify the actual application result. A view from an existing sanctioned snapshot can be imported with let before = view "@actual-ref"; view types and identity are deferred to runtime, never invented by check. Explicit numeric/projected import also requires allow projected values. A granted --integer snapshot or record exposes binding.integer; a separately granted JSON numeric projection is view REF path "$.field" and binding.numberValue. These are different types/fields; neither is an invitation to read arbitrary storage. For a simple retained integer pair compare, storage-diff OLD_REF NEW_REF is an ordinary read-only alternative; use a joint program only if the same authorized Network/Console evidence belongs in the answer.
 
 For an authorized existing SDK/MCP reader, the operator may separately enable ad-hoc programs on selected sealed runs (SDK adHocRuns or MCP adHocProgram:true for a slot). Discover scalar fields through glintCatalog / traceglint_glint_schema, then send this same program text to runGlint / traceglint_run_glint. Dynamic imports of snapshot refs and all browser/capture/watch/project forms stay refused. For selected actual values the host and text both need explicit permission. No pre-registration is needed when that per-run permission is enabled; default readers still require registered recipes.
 

@@ -29,5 +29,9 @@ Post-Alpha-3 source workbench can group one to six **already-known**
 windows in a single compact JSONL frame: `{"op":"batch","windows":[{"pid":1,"tid":7,"fromUs":1000,"toUs":1100}]}`
 (substitute actual observed bounds; SDK queryMany, native offline MCP
 traceglint_trace_windows). All windows count against the same individual
-quota and have their own status. Use a smaller group if output would not fit;
-keep adaptive follow-ups as individual windows. No new file or live-page grant.
+quota and have their own status. Use a smaller group if output would not fit.
+For an adaptive follow-up, ask only the now-known window: a normal scalar
+frame or the same one-element batch for a compact structured response.
+Keep the ready catalog and consume actual JSON directly, not repeated
+transcription. See the [one-shot known-window PowerShell example](../../../docs/large-imports.md#reuse-one-validated-timeline-for-several-questions).
+No new file or live-page grant.
