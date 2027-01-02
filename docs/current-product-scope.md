@@ -1,15 +1,13 @@
-# Current development product scope and release gaps
+# Current product scope and release gaps
 
-This is an **unreleased development snapshot**, not the capabilities of the
-published `v0.1.0-alpha-2` Windows download. The tag remains the original
-alpha-2. The public source main checkpoint is now `4f686ee` (the earlier CI checkpoint
-was `87f19b6`); this local assessment is anchored to implementation snapshot M67,
-Windows executable SHA-256
-`4678322f1196fa2d7fd0132d55ae014ff7c47e795e17b45c52e8a126fb649203`,
-4,936,192 bytes (4.936 MB / 4.707 MiB). It is not a new release artifact,
-platform qualification, or npm package. See the [installed alpha-2 guide](portable-windows.md)
-for the published version and [development workflows](agent-entry.md) for
-later command additions.
+This describes the implementation included in the **v0.1.0-alpha-3**
+source and Windows qualification target. Alpha-2 remains a separate
+historical artifact. Feature-specific measurements below retain their
+tested M67 or earlier binary identities; the actual released Windows
+binary/source ZIP and checksums are identified by the Alpha-3 release
+manifest, not by old measurements or the version string alone. See the
+[Windows guide](portable-windows.md), [release overview](release-alpha-3.md)
+and [agent workflows](agent-entry.md) for actual command entry points.
 
 TraceGlint's product is a bounded, repeatable browser investigation: an
 operator specifies an isolated test page and action; an agent arms the
@@ -45,7 +43,7 @@ not every historical workload has been repeated against the latest binary.
 | S14 Additional panels | Native scoped CSP issue-notification summary even without a request row and exact selected-script V8 precise coverage; real DOM visibility and accessibility slices. | Both special owner modes can conservatively refuse unexpected browser target inventories even on a fresh profile; the later unified candidate passed both complete actual suites without weakening the guard. No complete Issues/Coverage panel, CSS coverage, Security/Animations/Media/Lighthouse or general audit. |
 
 Use `traceglint capabilities topics`, `traceglint capabilities TOPIC`, and
-`traceglint capabilities sources` on this development binary to discover
+`traceglint capabilities sources` on the matching Alpha-3 binary to discover
 exact inputs, fields, and authorization. The historical
 [M5 capability audit](m5-capabilities.md) is not a current comprehensive
 feature list; the [agent entry guide](agent-entry.md) records the newer
@@ -151,9 +149,9 @@ assertion that other tools cannot perform the same diagnoses.
 
 - `v0.1.0-alpha-2`: already public, unsigned, Windows x64 only; its package
   and checksum must not be overwritten by a later development binary.
-- Current source label remains `0.1.0-alpha-2`; use an exact source/build
-  identity, not merely `--version`, for an unreleased candidate. No newer
-  tagged release or npm package was created by this assessment.
+- Alpha-3 uses source label `0.1.0-alpha-3`; the release manifest binds
+  the exact build to the source commit. Local development candidates
+  still use explicit manifest identity; there is no npm publication.
 - Latest hosted [native/offline](https://github.com/aquaori/TraceGlint/actions/runs/53176425649)
   and [live](https://github.com/aquaori/TraceGlint/actions/runs/53176425551)
   jobs were on `87f19b6`, not this implementation checkpoint. Windows x64,
@@ -170,14 +168,11 @@ assertion that other tools cannot perform the same diagnoses.
 
 ## Next work in product order (not an automatic publication promise)
 
-1. **Consolidate and qualify a useful portable candidate.** Review the
-   current source and release manifest, make the new commands discoverable
-   in a single copyable real-user path, reconcile demo/CLI/SDK/MCP/Skill
-   version boundaries, validate a clean directory without Node/Rust and a
-   locally installed npm SDK launcher. A new release needs a new authorized
-   identity, exact artifact/source digests, binary/resource and regression
-   evidence, sensitive-data/notice audit and fresh first-use check. Preserve
-   the old release. No upload/publish until explicitly requested.
+1. **Learn from real users of the portable release.** Keep demo/CLI/SDK/
+   MCP/Skill version boundaries coherent; use actual user workflows,
+   independent checks, resource budgets and the exact artifact/source
+   identities. Preserve historical releases, and qualify any new
+   published candidate only under explicit authorization.
 2. **Close the most important real-app scope gap before panel parity.**
    The new explicitly authorized direct-worker CLI closes one real Aevia
    bootstrap terminal gap without assuming the effective response status

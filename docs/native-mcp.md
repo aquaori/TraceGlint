@@ -1,6 +1,6 @@
 # Native MCP investigations
 
-The current development build also has separate read-only modes for an
+Alpha-3 also has separate read-only modes for an
 explicit set of frozen investigation reports and [one pinned offline
 trace](#offline-timeline-workbench-development). They are different host
 authority grants; neither adds tools to the ordinary investigation. The
@@ -121,7 +121,7 @@ source-stack/network investigations and selected Worker HTTP evidence.
 This native mode shares the same stdio protocol, binary pinning, limits and
 native daemon analysis as the one-use investigation, but cannot arm, stop,
 mutate a page, run arbitrary IPC or create/read other capture scopes. It
-has no Node dependency. It is a development feature not in the historical
+has no Node dependency. It is an Alpha-3 feature not in the historical
 alpha-2 download.
 
 Create a private local manifest with 1–4 distinct actual retained run IDs,

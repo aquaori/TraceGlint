@@ -5,9 +5,9 @@ query what happened, independently check the result, and diagnose errors,
 network traffic, performance and memory without keeping DevTools open.
 
 **Unpublished development candidate (preparing a later alpha).** This is not a GitHub release or the
-old alpha-2 download. The CLI still reports its base alpha-2 version. The
+published release. The CLI reports its base version, not a new release identity. The
 accompanying SHA256SUMS.json identifies the exact source commit, executable,
-ZIPs and hashes; `releaseTag` is null. Do not redistribute it as alpha-2.
+ZIPs and hashes; `releaseTag` is null. Do not redistribute it as a tagged release.
 
 ## Get started in two minutes
 

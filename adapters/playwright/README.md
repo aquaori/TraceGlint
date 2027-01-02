@@ -44,7 +44,7 @@ The capture executes once; after native raw validation/commit and owned session 
 
 - The top-level receipt status/bytes/loss describe the capture. Its optional focus has independent status (ok, partial, unavailable), nativeExitCode, exact rawSha256, requestedMark, hotspotsRequested, native result or errorCode. A selected observed window can still have partial timeline/profile evidence. Never treat that as full global coverage, inferred business success or automatic causal diagnosis.
 - Requesting analysis that cannot complete (including using the already released older binary, post-commit cancellation or changed artifact) leaves the separately valid raw capture receipt and its committed file intact. No fabricated analysis, no silent deletion or second capture. Invalid focus configuration is rejected before any live action. The heap recorder has no focus option.
-- This opt-in workflow is available in the current development source with its matching native executable; v0.1.0-alpha-2 uses the existing raw capture and separate offline commands.
+- This opt-in workflow is available in the Alpha-3 source with its matching native executable; v0.1.0-alpha-2 uses the existing raw capture and separate offline commands.
 
 The [real complex-action validation](../../docs/real-performance.md) includes one actual owned 640-item mixed TodoMVC click, independent marker/model verification and a test-only exact comparison against native CLI on the same raw SHA.
 ## Snapshot the same existing page's heap

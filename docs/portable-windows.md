@@ -7,7 +7,7 @@ query what happened, and independently verify the result.
 
 Compare the ZIP's SHA-256 to the checksum supplied with the trusted GitHub
 release: Get-FileHash .\traceglint-windows-x64.zip. Extract it to its own
-folder. The v0.1.0-alpha-2 unsigned MSVC executable does not need an installer, Node, Rust
+folder. The v0.1.0-alpha-3 unsigned MSVC executable does not need an installer, Node, Rust
 or a PATH change. A clean Windows installation may need Microsoft's official
 x64 Visual C++ v14 Redistributable; do not download individual DLLs from
 untrusted sites or override signing policy.
@@ -81,11 +81,33 @@ inspect the returned state and use a new explicitly authorized run. Seal the act
 that no captured error means the action succeeded. Check lost/pending rows,
 scope, coverage and independent application behavior.
 
-For agents, use the bounded textual Glint workflow or native MCP (see
+For current focused command discovery, try traceglint capabilities topics and traceglint capabilities sources. For agents, use the bounded textual Glint workflow or native MCP (see
 the included docs/native-mcp.md guide). For an authorized local Chrome trace,
 try trace-focus recording.trace.json --hotspots to automatically locate the
 largest observed renderer-main task and matching profile. The named hotspot
 option is explicit; missing/ambiguous evidence is not guessed.
+
+For a real local test app, Alpha-3 also supports an isolated owned browser:
+traceglint launch http://127.0.0.1:5173/ --ttl 120 starts the app URL
+in a dedicated fresh browser profile and binds its precise page. Read the
+private ready handoff without printing the session bearer; connect your
+ordinary test driver. See [launch and ownership](launch.md) for the
+lifecycle and [a complete save investigation](save-investigation.md) for
+a reproducible CLI, SDK, MCP or Glint workflow.
+
+For repeated offline questions on one local trace, the foreground bounded
+workbench accepts JSON lines and an explicit close frame:
+
+~~~text
+traceglint trace-workbench examples/mini-timeline.json --memory-mib 16
+{"pid":1,"tid":7,"fromUs":1000,"toUs":1100}
+{"op":"close"}
+~~~
+
+See [the separate native timeline MCP](native-mcp.md#offline-timeline-workbench-development)
+for the one-file host grant. It confers no browser access. A partial
+window still closes with exit 5. Review [the Alpha-3 release scope](release-alpha-3.md)
+and independent evidence before using it for a larger investigation.
 
 ## Cleanup and limits
 
@@ -94,7 +116,7 @@ instance. Close your own test browser and delete the extracted folder when
 done. No registry/service change is made. Raw traces and heaps you explicitly
 save elsewhere remain until you remove them; they may contain private data.
 
-Windows x64 Chromium is the exercised platform. The tool is experimental,
+Windows x64 Chromium is the exercised release platform; no Linux or macOS portable download is supplied. The tool is experimental,
 not all of DevTools, and not a browser automation or arbitrary-CDP interface.
 A passing diagnostic assertion does not prove a real app's business
 postcondition. Exit 0 is successful command execution; 1 a known failed

@@ -1,4 +1,4 @@
-# Discover and inspect evidence (development preview)
+# Discover and inspect evidence (Alpha-3)
 
 The repository [Agent Skill](../skills/traceglint/SKILL.md) puts offline analysis, a short real-action capture, and the separate authorization boundaries first. Its four short references are optional loading, not prerequisites for every interaction. It is a source artifact; nothing installs it in a host automatically.
 
@@ -12,7 +12,7 @@ For a sealed run:
 - inspect http-errors RUN and inspect slow-requests RUN [MIN_MS] return up to ten observed rows; slow duration is numeric milliseconds, not user-perceived latency.
 - messages | group direction or group format counts recorded frame metadata, not application delivery. Use the source completeness and scope.
 
-All presets reject ongoing captures; none starts or broadens collection. The released v0.1.0-alpha-2 download retains the canonical query examples, while these additional shortcuts are in the development source tree.
+All presets reject ongoing captures; none starts or broadens collection. The released v0.1.0-alpha-2 download retains the canonical query examples, while these additional shortcuts are available in Alpha-3.
 
 ## Evidence, 2027-01-01
 

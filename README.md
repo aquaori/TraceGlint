@@ -4,13 +4,13 @@
 
 An agent should not have to scroll through DevTools or ingest a huge log dump to figure out why a save failed. TraceGlint observes a specified browser action, lets the agent query the relevant evidence, and makes missing or incomplete evidence visible instead of inventing a conclusion.
 
-[Download v0.1.0-alpha-2 for Windows x64](https://github.com/aquaori/TraceGlint/releases/download/v0.1.0-alpha-2/traceglint-windows-x64.zip) · [Quick start](docs/portable-windows.md) · [Glint](docs/glint-quickstart.md) · [MCP](docs/native-mcp.md)
+[Download v0.1.0-alpha-3 for Windows x64](https://github.com/aquaori/TraceGlint/releases/download/v0.1.0-alpha-3/traceglint-windows-x64.zip) · [Quick start](docs/portable-windows.md) · [Glint](docs/glint-quickstart.md) · [MCP](docs/native-mcp.md)
 
-> v0.1.0-alpha-2 is an unsigned experimental Windows x64/Chromium release. Linux x64 native build and offline analysis have been independently exercised; Linux live browser capture and macOS are not qualified.
+> v0.1.0-alpha-3 is an unsigned experimental Windows x64/Chromium release. Earlier Linux x64 native/offline and isolated live-browser CI passed on older source; this release has no independently verified Linux package. macOS live-browser qualification remains open. [What changed](docs/release-alpha-3.md).
 
 ## Try it in two commands
 
-1. Download the [Windows ZIP](https://github.com/aquaori/TraceGlint/releases/download/v0.1.0-alpha-2/traceglint-windows-x64.zip) and [SHA256SUMS.json](https://github.com/aquaori/TraceGlint/releases/download/v0.1.0-alpha-2/SHA256SUMS.json). Compare with Get-FileHash .\traceglint-windows-x64.zip, then extract it into an ordinary folder.
+1. Download the [Windows ZIP](https://github.com/aquaori/TraceGlint/releases/download/v0.1.0-alpha-3/traceglint-windows-x64.zip) and [SHA256SUMS.json](https://github.com/aquaori/TraceGlint/releases/download/v0.1.0-alpha-3/SHA256SUMS.json). Compare with Get-FileHash .\traceglint-windows-x64.zip, then extract it into an ordinary folder.
 2. Open a PowerShell terminal in that folder:
 
 ~~~powershell
@@ -56,17 +56,17 @@ try {
 }
 ~~~
 
-**New development build, no existing browser session?** With your test app
+**No existing browser session?** With your test app
 already running locally, `traceglint launch http://127.0.0.1:5173/ --ttl 120`
 starts a fresh sandboxed test page. Connect your normal test driver to its
 private ready endpoint; the native owner expires or closes on detach. The
 SDK has the equivalent `launchTestPage` helper, so you need not allocate a
-CDP port manually. [One-command launch guide](docs/launch.md). This is newer
-than the historical alpha-2 download.
+CDP port manually. [One-command launch guide](docs/launch.md). This is included
+in alpha-3, unlike the historical alpha-2 download.
 
-Wait for the capture to be ready before performing the action. Seal it with stop before an independent reload: a navigation during capture can invalidate the document boundary. Partial/unknown is not zero or success. Use a short capture, avoid your signed-in browser, and keep the session credential private. The program leaves your test browser open when detached. Current development attachments also retain frozen evidence for a configurable short idle period after terminal CDP loss (default 120 seconds); see [attachment lifetime](docs/launch.md#existing-isolated-browser-attachment-lifetime). Explicitly reconnect with a new attachment, not an old session.
+Wait for the capture to be ready before performing the action. Seal it with stop before an independent reload: a navigation during capture can invalidate the document boundary. Partial/unknown is not zero or success. Use a short capture, avoid your signed-in browser, and keep the session credential private. The program leaves your test browser open when detached. Alpha-3 attachments also retain frozen evidence for a configurable short idle period after terminal CDP loss (default 120 seconds); see [attachment lifetime](docs/launch.md#existing-isolated-browser-attachment-lifetime). Explicitly reconnect with a new attachment, not an old session.
 
-Discover the actual schema using traceglint capabilities (alpha-2 source names and typed fields) and traceglint help glint (syntax). In later development builds, `traceglint capabilities topics` lists focused offline guides; `traceglint capabilities network`, `dom`, `memory`, or `performance` provides the relevant commands and permission boundaries; `traceglint capabilities sources` supplies the shared exact typed-field registry. The main sources are network.requests, console.events and run.coverage; the names are not bare "network" or "console". Try a small query such as network.requests | where status >= 400 | count. Do not guess a field or treat inaccessible data as empty.
+Discover the actual schema with traceglint capabilities and traceglint help glint (syntax). In alpha-3, `traceglint capabilities topics` lists focused offline guides; `traceglint capabilities network`, `dom`, `memory`, or `performance` provides the relevant commands and permission boundaries; `traceglint capabilities sources` supplies the shared exact typed-field registry. The main sources are network.requests, console.events and run.coverage; the names are not bare "network" or "console". Try a small query such as network.requests | where status >= 400 | count. Do not guess a field or treat inaccessible data as empty.
 
 For a more involved investigation, write a few lines of Glint:
 
@@ -89,9 +89,9 @@ With an explicitly authorized investigation, these instructions arm the observat
 - **Memory:** capture a V8 heap in an explicitly owned test page, inspect a class, compare snapshots and investigate reachable retained objects. [Real memory investigation](docs/real-memory.md).
 - **Sources, transport and evidence:** scoped source mapping and one-shot probes, selected WebSocket/SSE observations, and repeatable metadata queries across captured boundaries.
 
-The [current development source](docs/current-product-scope.md) also lets one authorized Glint program link request metadata to the exact Console exception and its mapped source frames, or separately query a selected worker. This is not included in the historical alpha-2 download.
+[Alpha-3](docs/current-product-scope.md) also lets one authorized Glint program link request metadata to the exact Console exception and its mapped source frames, or separately query a selected worker. This is not included in the historical alpha-2 download.
 
-These are scoped capabilities, not a claim to reproduce every Chrome DevTools panel. [Historical M5 audit](docs/m5-capabilities.md) · [Current development capability matrix and release gaps](docs/current-product-scope.md) (later source, not the alpha-2 download).
+These are scoped capabilities, not a claim to reproduce every Chrome DevTools panel. [Historical M5 audit](docs/m5-capabilities.md) · [Current capability matrix and release gaps](docs/current-product-scope.md) (alpha-3 scope; evidence remains tied to the tested builds).
 
 ## Real investigation examples
 
@@ -125,26 +125,26 @@ These are scoped capabilities, not a claim to reproduce every Chrome DevTools pa
 }
 ~~~
 
-The grant defines the exact page, origin, allowed observation domains and time. The host supplies the private session environment. [Copyable configuration and permissions](docs/native-mcp.md). The optional [Node adapter](adapters/mcp/README.md) also reads explicitly authorized sealed runs and offline summaries. Current development source has a separate [native offline timeline MCP](docs/native-mcp.md#offline-timeline-workbench-development) for one host-pinned trace and repeated queries without a browser or session.
+The grant defines the exact page, origin, allowed observation domains and time. The host supplies the private session environment. [Copyable configuration and permissions](docs/native-mcp.md). The optional [Node adapter](adapters/mcp/README.md) also reads explicitly authorized sealed runs and offline summaries. Alpha-3 includes a separate [native offline timeline MCP](docs/native-mcp.md#offline-timeline-workbench-development) for one host-pinned trace and repeated queries without a browser or session.
 
 **TypeScript SDK:** the source archive includes a thin typed client of the same local runtime. Import `openEvidenceReader` or `openInvestigation` from `sdk/evidence.mjs`. For an operator-created reader, `await reader.summary(run)` reads a specific sealed run without browser access. [Complete minimal SDK setup](sdk/README.md). The [local npm rehearsal](packaging/npm/README.md) already verifies the Windows native package and installed SDK; it is not published on npm.
 
-**New local test page (development source):** launch an isolated headless page with traceglint launch http://127.0.0.1:PORT/path. It automatically binds the exact target, gives a private ready handoff to your existing test runner, and closes its own browser on detach or timeout. No manual browser profile, port selection or binding is needed. [Launch workflow and limits](docs/launch.md). For TypeScript, the current source also provides [launchTestPage](sdk/README.md#launch-your-local-test-page-current-development-sdk), which creates the scoped investigation grant or an explicit private MCP host configuration. Released alpha-2 retains the existing attach workflow.
+**New local test page:** launch an isolated headless page with traceglint launch http://127.0.0.1:PORT/path. It automatically binds the exact target, gives a private ready handoff to your existing test runner, and closes its own browser on detach or timeout. No manual browser profile, port selection or binding is needed. [Launch workflow and limits](docs/launch.md). For TypeScript, the included SDK also provides [launchTestPage](sdk/README.md#launch-your-local-test-page-current-development-sdk), which creates the scoped investigation grant or an explicit private MCP host configuration. Released alpha-2 retains the existing attach workflow.
 
-**Agent skill (current source):** [TraceGlint skill](skills/traceglint/SKILL.md) with short Network, Performance, Memory and debugging recipes. The development tree adds offline help topics, a compact typed source catalog, text query aliases, sealed-run inspections and an [optional verified native analysis with the existing owned-page trace capture](adapters/playwright/README.md); alpha-2 downloads retain the canonical commands above. [What's new and verified](docs/agent-entry.md).
+**Agent skill (included in the source archive):** [TraceGlint skill](skills/traceglint/SKILL.md) with short Network, Performance, Memory and debugging recipes. Alpha-3 adds offline help topics, a compact typed source catalog, text query aliases, sealed-run inspections and an [optional verified native analysis with the existing owned-page trace capture](adapters/playwright/README.md); alpha-2 downloads retain the canonical commands above. [What's new and verified](docs/agent-entry.md).
 
 ## Designed to stay lightweight
 
-The current Windows development executable is about 4.94 MB (4,936,192 bytes); the historical alpha-2 download is a different build. In the recent Windows development protocol test, an ordinary native daemon used 5.91 MB working set / 0.97 MB private memory while idle. After observing 20 HTTP requests and 240 console warnings, native MCP plus its daemon used 3.13–3.80 MB private memory and 14.77–15.43 MB summed working sets. The corresponding optional Node MCP stack used 112.87–112.92 MB private memory in that matched local sequence.
+The Windows pre-release candidate was about 4.94 MB; the released executable and archive sizes and SHA-256 are in the release checksum manifest. In a recent Windows candidate protocol test, an ordinary native daemon used 5.90 MB working set / 0.96 MB private memory while idle. After observing 20 HTTP requests and 240 console warnings, native MCP plus its daemon used 3.10–3.84 MB private memory. The corresponding optional Node MCP stack used 111.32–113.46 MB private memory in that matched local sequence.
 
-These figures exclude Chrome and the external test client; summed working sets can count shared pages more than once. They are workload-specific, not a general speed comparison. Live instrumentation itself can affect page performance during event bursts, so prefer short, selective observations over continuous full-domain monitoring. [MCP measurements](docs/native-mcp.md) · [Page interference measurements](docs/interference.md).
+These figures exclude Chrome and the external test client. They are workload-specific, not a general speed comparison. Live instrumentation itself can affect page performance during event bursts, so prefer short, selective observations over continuous full-domain monitoring. [MCP measurements](docs/native-mcp.md) · [Page interference measurements](docs/interference.md).
 
 ## How to interpret an alpha
 
 - Use a disposable, locally authorized Chromium instance. A debugging endpoint can provide broad browser access; TraceGlint is not a substitute for isolating your test setup.
 - Missing evidence, dropped events, expired observations and ambiguous targets stay partial or unknown. Transport success is not proof of persistence, rendering or correctness.
 - Actual selected values, control and raw profiling artifacts have separate explicit permissions. The default workflow is metadata-first.
-- The downloadable alpha is Windows x64. Later development-source hosted CI passed Windows/Linux/macOS native builds and offline checks, plus the isolated live Chrome demonstration on Linux x64. macOS ARM64 live navigation remains unqualified; the Linux smoke is not full product or package qualification. See [actual platform checks](docs/build-and-test.md). The native MCP entry supports one live metadata investigation and, with separate explicit development grants, sealed reports or one pinned offline timeline; other supported modes have the optional Node adapter.
+- The downloadable alpha is Windows x64. Earlier hosted CI passed Windows/Linux/macOS native builds and offline checks, plus the isolated live Chrome demonstration on Linux x64. macOS ARM64 live navigation remains unqualified; the Linux smoke is not full product or package qualification. See [actual platform checks](docs/build-and-test.md). The native MCP entry supports one live metadata investigation and, with separate explicit grants, sealed reports or one pinned offline timeline; other supported modes have the optional Node adapter.
 - The product is experimental, unsigned and not a full DevTools replacement.
 
 [Independent repair](docs/agent-tool-pilot.md), [cross-origin report investigation (matched pair)](docs/agent-report-paired.md), [natural performance](docs/agent-performance-pilot.md) and [memory investigation](docs/agent-memory-pilot.md) pilots (small exploratory comparisons, no superiority claim). [Build and test from source](docs/build-and-test.md) · [Release verification](docs/release-validation.md) · [License](LICENSE)
