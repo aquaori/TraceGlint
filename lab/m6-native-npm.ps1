@@ -32,7 +32,7 @@ if($alpha){
   $sourceRecord=@($manifest.archives|Where-Object file -eq 'traceglint-source.zip')
   if($sourceRecord.Count -ne 1 -or (Get-Item -LiteralPath $sourceZip).Length -ne $sourceRecord[0].bytes -or (Get-FileHash -LiteralPath $sourceZip).Hash -ne $sourceRecord[0].sha256){throw 'Candidate source ZIP differs from verified manifest'}
   $actual=Get-TraceGlintEngineIdentity (Join-Path $candidate 'source')
-  if($actual.engineSourceSha256 -cne $b.engineSourceSha256){throw 'Candidate engine source digest mismatch'}
+  if($actual.engineSourceSha256 -cne $b.engineSourceSha256 -or ($b.engineSourceSha256Ordinal -and $actual.engineSourceSha256Ordinal -cne $b.engineSourceSha256Ordinal)){throw 'Candidate engine source digest mismatch'}
   $engineCommit=$b.nativeSourceCommit;$schemaV2=$null -ne $engineCommit;$engineDigest=$b.engineSourceSha256
  }
  $record=@($manifest.archives|Where-Object file -eq 'traceglint-windows-x64.zip')

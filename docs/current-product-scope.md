@@ -100,6 +100,13 @@ external model access or automatic source modification are not included.
 
 ## Real investigation/repair evidence and what it does not establish
 
+- [Unfamiliar worker/page/SQLite joint task](agent-joint-pilot.md): an
+  independent agent's repair on a new synthetic real-browser app passed the
+  public case and four hidden business response/persistence cases. It used
+  ordinary CLI reports (31 instrumented calls, nine discovery calls), not
+  dynamic Glint/SDK/MCP; new composition is available but natural adoption
+  and comparative advantage are **not** demonstrated.
+
 - [Three same-task tool arms](agent-tool-pilot.md): independent app oracles
   passed nine repairs (three tasks per arm) for direct CDP, official
   DevTools MCP and TraceGlint. The TraceGlint broker had a discovery defect

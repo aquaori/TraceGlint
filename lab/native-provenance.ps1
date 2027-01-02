@@ -15,6 +15,12 @@ function Get-TraceGlintEngineIdentity([string]$Root){
  }
  $raw=[Text.Encoding]::UTF8.GetBytes(($rows -join "`n")+"`n")
  $digest=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($raw)).ToLowerInvariant()
+ # The original Windows receipt used culture-aware Sort-Object. Preserve it
+ # for older local bundles; the ordinal companion is stable across OSes.
+ $ordinal=[string[]]$rows.Clone()
+ [Array]::Sort($ordinal,[StringComparer]::Ordinal)
+ $canonical=[Text.Encoding]::UTF8.GetBytes(($ordinal -join "`n")+"`n")
+ $ordinalDigest=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($canonical)).ToLowerInvariant()
  $commit=$null
  if((Test-Path -LiteralPath (Join-Path $base '.git')) -and (Get-Command git -ErrorAction SilentlyContinue)){
   $id=(& git -C $base rev-parse --verify HEAD 2>$null) -join ''
@@ -26,5 +32,5 @@ function Get-TraceGlintEngineIdentity([string]$Root){
    }
   }
  }
- [ordered]@{engineSourceSha256=$digest;nativeSourceCommit=$commit;sourceFiles=$files.Count}
+ [ordered]@{engineSourceSha256=$digest;engineSourceSha256Ordinal=$ordinalDigest;nativeSourceCommit=$commit;sourceFiles=$files.Count}
 }

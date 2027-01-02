@@ -24,8 +24,8 @@ try{
    foreach($form in @($prefix,$prefix.Replace('\','/'))){foreach($text in $texts){if($text.Contains($form,[StringComparison]::OrdinalIgnoreCase)){throw 'Build still contains a local source or user path; do not distribute it.'}}}
  }
  $after=Get-TraceGlintEngineIdentity $root
- if($after.engineSourceSha256 -cne $before.engineSourceSha256 -or $after.nativeSourceCommit -cne $before.nativeSourceCommit){throw 'Native engine source changed during build'}
- $receipt=[ordered]@{schema='traceglint.native-build.v1';platform='win32-x64';nativeSHA256=(Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant();nativeBytes=$bytes.Length;engineSourceSha256=$after.engineSourceSha256;nativeSourceCommit=$after.nativeSourceCommit;sourceFiles=$after.sourceFiles;buildPolicy='locked MSVC remap/Brepro'}
+ if($after.engineSourceSha256 -cne $before.engineSourceSha256 -or $after.engineSourceSha256Ordinal -cne $before.engineSourceSha256Ordinal -or $after.nativeSourceCommit -cne $before.nativeSourceCommit){throw 'Native engine source changed during build'}
+ $receipt=[ordered]@{schema='traceglint.native-build.v1';platform='win32-x64';nativeSHA256=(Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant();nativeBytes=$bytes.Length;engineSourceSha256=$after.engineSourceSha256;engineSourceSha256Ordinal=$after.engineSourceSha256Ordinal;nativeSourceCommit=$after.nativeSourceCommit;sourceFiles=$after.sourceFiles;buildPolicy='locked MSVC remap/Brepro'}
  [IO.File]::WriteAllText((Join-Path $root 'target/release/traceglint-build.json'),($receipt|ConvertTo-Json -Depth 4),[Text.UTF8Encoding]::new($false))
- [pscustomobject]@{bytes=$receipt.nativeBytes;sha256=$receipt.nativeSHA256;nativeSourceCommit=$receipt.nativeSourceCommit;engineSourceSha256=$receipt.engineSourceSha256;privateSourcePaths='not found in ASCII/UTF-16 LE views'}
+ [pscustomobject]@{bytes=$receipt.nativeBytes;sha256=$receipt.nativeSHA256;nativeSourceCommit=$receipt.nativeSourceCommit;engineSourceSha256=$receipt.engineSourceSha256;engineSourceSha256Ordinal=$receipt.engineSourceSha256Ordinal;privateSourcePaths='not found in ASCII/UTF-16 LE views'}
 }finally{Remove-Item Env:CARGO_ENCODED_RUSTFLAGS -ErrorAction SilentlyContinue;Pop-Location}

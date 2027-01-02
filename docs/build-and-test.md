@@ -140,3 +140,26 @@ These observations narrow but do not establish the browser/runner cause;
 no proxy or sandbox weakening, timeout extension, false check or further
 blind retry was applied. The separate hosted live job is correctly red
 on macOS. This does not change the released Windows-only alpha-2 assets.
+
+
+## Local Linux x64 portable candidate (unpublished)
+
+`python3 lab/bundle-unix.py --commit COMMIT --engine-sha256 ORDINAL_SHA256`
+requires a clean reviewed checkout, actual native Linux x64, Rust 1.100.1,
+Python 3.11+ and an already available locked Cargo dependency cache. For an
+extracted reviewed `git archive --format=zip COMMIT` additionally supply
+`--source-archive SOURCE.zip --archive-sha256 ARCHIVE_SHA256`; the script
+checks the commit marker, engine input set and exact member bytes. Build is
+locked/offline. It stages a verified ELF, complete locked notices and a
+portable tar.gz preserving executable mode. A fresh extract actually runs
+doctor and the independent mini timeline with no Rust or Node on PATH.
+`--live` optionally attempts the real private sandboxed demo on an appropriate
+non-root host; a missing browser or refused launch is reported separately,
+not counted as a live pass. No publish or CI changes. See [Linux portable guide](portable-linux.md).
+
+Cross-platform native identity is the SHA-256 of ordinal-sorted UTF-8
+`relative/path SHA256` lines (LF), covering Cargo.toml, Cargo.lock and all src
+files. The old Windows `engineSourceSha256` used a culture-aware sort; retain
+it for historical candidate compatibility. New Windows receipts also carry
+`engineSourceSha256Ordinal`, which is comparable to the identical Linux
+ordinal field. Compare those fields, not two unrelated binary hashes.

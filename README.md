@@ -54,6 +54,14 @@ try {
 }
 ~~~
 
+**New development build, no existing browser session?** With your test app
+already running locally, `traceglint launch http://127.0.0.1:5173/ --ttl 120`
+starts a fresh sandboxed test page. Connect your normal test driver to its
+private ready endpoint; the native owner expires or closes on detach. The
+SDK has the equivalent `launchTestPage` helper, so you need not allocate a
+CDP port manually. [One-command launch guide](docs/launch.md). This is newer
+than the historical alpha-2 download.
+
 Wait for the capture to be ready before performing the action. Seal it with stop before an independent reload: a navigation during capture can invalidate the document boundary. Partial/unknown is not zero or success. Use a short capture, avoid your signed-in browser, and keep the session credential private. The program leaves your test browser open when detached.
 
 Discover the actual schema using traceglint capabilities (alpha-2 source names and typed fields) and traceglint help glint (syntax). In later development builds, `traceglint capabilities topics` lists focused offline guides; `traceglint capabilities network`, `dom`, `memory`, or `performance` provides the relevant commands and permission boundaries; `traceglint capabilities sources` supplies the shared exact typed-field registry. The main sources are network.requests, console.events and run.coverage; the names are not bare "network" or "console". Try a small query such as network.requests | where status >= 400 | count. Do not guess a field or treat inaccessible data as empty.
@@ -82,6 +90,22 @@ With an explicitly authorized investigation, these instructions arm the observat
 The [current development source](docs/current-product-scope.md) also lets one authorized Glint program link request metadata to the exact Console exception and its mapped source frames, or separately query a selected worker. This is not included in the historical alpha-2 download.
 
 These are scoped capabilities, not a claim to reproduce every Chrome DevTools panel. [Historical M5 audit](docs/m5-capabilities.md) · [Current development capability matrix and release gaps](docs/current-product-scope.md) (later source, not the alpha-2 download).
+
+## Real investigation examples
+
+- In the real [Aevia collaborative whiteboard](docs/real-aevia.md) experiment,
+  two isolated clients used the actual Go backend and SQLite. An intentionally
+  injected live-delivery defect left a peer's canvas blank while the drawing
+  was durably stored and appeared after reload. An independent agent repaired
+  the copied backend; both clients' actual strokes, persistence and reload
+  passed the separate test oracle. This was an injected source fault, not a
+  reported production bug, and the original project was untouched.
+- In a [new browser Worker investigation](docs/agent-joint-pilot.md), a real
+  synthetic inventory transfer had already committed, but the UI still showed
+  failure. Selected worker requests, page metadata and independent SQLite/UI
+  evidence exposed the disagreement; an independent repair passed five
+  response/persistence cases. The agent used ordinary CLI reports, not Glint;
+  this is a functional example, not a claim of comparative efficiency.
 
 ## Three ways to use it
 
