@@ -397,3 +397,49 @@ Actual raw output, independent truth, repairs and original meters retained,
 both hosts/observers cleaned. No model tokens/fully metered agent time,
 memory comparison, production bug or broad competing-tool advantage.
 See [the paired live investigation](agent-report-paired.md).
+
+
+## Post-Alpha-3 explicit diagnostic context (M70)
+
+Actual new isolated Chromium two-origin report app with synthetic
+Authorization and header value canaries; one exact page, API route and
+explicit 30s maximum diagnostic grant. Native CORS terminal identified
+x-report-legacy without it being named in the operator grant. Actual
+GET failed/null and OPTIONS204, selected x-report-client present and
+approved dashboard value, preflight request/response membership true;
+only approved Console fragment, wrong-source noise/neighbor excluded.
+Independent API saw only peer GET200 and main UI/cache remained12.
+With separately approved new header on controlled retest, actual
+x-report-legacy presence/public value enabled and request-list true/
+response-list false. Valid repaired request GET200, UI/cache68 and actual
+reload; actual service503 kept old cache. Independent credential/opaque
+failed names withheld, mismatched value and secret-bearing Console fragment
+withheld, query/other source/neighbor target excluded; 8 invalid grants,
+live query, no grant and same-origin reload refusals. Actual CLI inline
+Glint, SDK IPC and official native MCP 2025-11-25/2026-07-28 equivalent
+structured evidence with separate source grants and normal metadata denied.
+First actual browser observation passed but ordinary SDK discovery rejected
+new advanced source accidentally present in default catalog; corrected by
+using the central advanced-source predicate, no permission weakening.
+Actual final real receipt output/m70-error-context-1798870937944.json
+(pre-help refinement binary SHA 867ca4f67ff1f0acc73dc37e8a0ca57e21297b9ff2ca25cd3820572f689bc837
+is not the historical Alpha-3 package; see local exact receipt for hash).
+This is a deterministic
+real selected-page qualification, not a new independent Agent comparator.
+No arbitrary raw header or Console access, no general-purpose secret detector,
+no certainty about CORS/CDP wire content beyond the exact witnessed phase.
+
+
+Final post-help refinement actual executable SHA-256
+21d11fe97aebc7b412cdb1e5c6b3a16fc1666ccbf74cd366a5d73f783a95cef2,
+5,041,664 bytes (5.042 MB, slightly above the soft 5 MB target; below
+10 MB). Final repeated real receipt output/m70-error-context-1798871119095.json,
+M47 legacy metadata8,089B/source registry4,506B and focused network2,908B,
+M56 old scoped source+HTTP and M33 legacy/default/new official MCP
+passed on same binary. Full Rust58+5 passed including explicit out-of-order
+preflight reduction/foreign parent and bounded admitted names, strict Clippy
+and TypeScript passed. Same new source requires an explicit capture grant
+and separately explicit SDK/MCP scoped host source grant; generic catalog
+excludes every advanced source by the shared predicate. Query fields
+always represent actual witnessed events; absence is not claimed on a
+partial or unobserved source. Local-only work, not Alpha-3 release asset.

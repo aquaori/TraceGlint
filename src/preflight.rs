@@ -13,6 +13,7 @@ pub(crate) struct Early {
     pub first: Value,
     pub follow: Vec<(&'static str, Value)>,
     pub damaged: bool,
+    pub(crate) diagnostic: Option<crate::error_context::Preflight>,
 }
 impl Early {
     pub fn event(&mut self, method: &str, v: &Value) {
@@ -55,6 +56,7 @@ impl Early {
             first: json!({"timestamp":time,"request":{"method":"OPTIONS","url":format!("{origin}{path}")},"initiator":{"type":"preflight","requestId":parent}}),
             follow: Vec::new(),
             damaged: false,
+            diagnostic: None,
         }
     }
 }

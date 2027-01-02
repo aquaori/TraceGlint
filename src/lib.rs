@@ -10,6 +10,7 @@ mod correlation;
 mod coverage;
 mod debug_values;
 mod debugger;
+mod error_context;
 mod evidence_source;
 mod generations;
 pub mod glint;

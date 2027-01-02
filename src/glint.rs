@@ -68,10 +68,10 @@ const CONSOLE: &[&str] = &[
 
 const UNKNOWN_SOURCE: Error = Error(
     "UNKNOWN_SOURCE",
-    "Use network.requests (requests, network, http), console.events (logs, console), run.coverage (coverage), transport.messages (messages), transport.channels (channels), targets.events (targets), diagnostics.projected (projected), source.stack_frames (stack_frames), or worker.requests (worker_requests). Run traceglint capabilities sources. Text aliases select the identical canonical source, never an additional grant; typed JSON uses canonical names.",
+    "Use network.requests (requests, network, http), console.events (logs, console), run.coverage (coverage), transport.messages (messages), transport.channels (channels), targets.events (targets), diagnostics.projected (projected), source.stack_frames (stack_frames), worker.requests (worker_requests), or diagnostics.errors (error_context). Run traceglint capabilities sources. Text aliases select the identical canonical source, never an additional grant; typed JSON uses canonical names.",
 );
 
-const TEXT_ALIASES: [(&str, &str); 12] = [
+const TEXT_ALIASES: [(&str, &str); 13] = [
     ("requests", "network.requests"),
     ("network", "network.requests"),
     ("http", "network.requests"),
@@ -84,6 +84,7 @@ const TEXT_ALIASES: [(&str, &str); 12] = [
     ("projected", crate::projected_rows::SOURCE),
     ("stack_frames", crate::evidence_source::STACK),
     ("worker_requests", crate::evidence_source::WORKER),
+    ("error_context", crate::evidence_source::ERRORS),
 ];
 
 pub(crate) fn canonical_source(source: &str) -> Result<&'static str> {
@@ -114,7 +115,7 @@ pub fn source_capabilities() -> Value {
         "groups":{"network.requests":["statusClass","method","outcome"],"worker.requests":["statusClass","method","outcome"],"console.events":["level"],"transport.messages":["direction","format"]},
         "operators":["where","window","sort","select","take","count","group","summarize","expect"],
         "typedIR":"Uses canonical dotted source names. Text aliases are shorthand only; no capture permission changes.",
-        "explicitSealedSources":{"source.stack_frames":"Only selected pinned-script exception frames (source-stack-arm); consoleSeq ties to the exact console row; original location is a segment anchor.","worker.requests":"Only one explicitly selected newly created direct worker (worker-http capture); timestamps are run-relative; sequence is worker-local, not a page request ID. Bootstrap is a separate receipt."},
+        "explicitSealedSources":{"source.stack_frames":"Only selected pinned-script exception frames (source-stack-arm); consoleSeq ties to the exact console row; original location is a segment anchor.","worker.requests":"Only one explicitly selected newly created direct worker (worker-http capture); timestamps are run-relative; sequence is worker-local, not a page request ID. Bootstrap is a separate receipt.","diagnostics.errors":"Explicit start --error-context grant, exact sealed bound page/API route; approved header presence or public literals, CDP failed-header name and approved Console fragments only. No raw values."},
         "examples":["requests | where status >= 400 | count","messages | group direction","logs | where level == \"error\" | take 5"],
         "next":"Run traceglint help query or traceglint help inspect for sealed evidence. Uncollected sources stay unknown."})
 }
@@ -203,17 +204,25 @@ const TOPICS: &[CapabilityTopic] = &[
     CapabilityTopic {
         name: "network",
         purpose: "Request lifecycle, status vs transport failure and sender attribution",
-        authority: "Bound page capture; response values are separate exact grants",
+        authority: "Bound page metadata; separate explicit named error-context or response grants",
         help: "network",
-        sources: &["network.requests", RUN_COVERAGE],
+        sources: &[
+            "network.requests",
+            crate::evidence_source::ERRORS,
+            RUN_COVERAGE,
+        ],
         sections: &["optIn", "omitted", "scope", "aggregates"],
     },
     CapabilityTopic {
         name: "console",
         purpose: "Error/exception metadata and authorized projected values",
-        authority: "Bound page capture; argument values need an explicit shape grant",
+        authority: "Bound page metadata; approved error fragments or argument values require independent grants",
         help: "console",
-        sources: &["console.events", RUN_COVERAGE],
+        sources: &[
+            "console.events",
+            crate::evidence_source::ERRORS,
+            RUN_COVERAGE,
+        ],
         sections: &["omitted", "scope", "programs.diagnostics.projected"],
     },
     CapabilityTopic {
@@ -543,7 +552,7 @@ pub(crate) fn field_kind(key: &str) -> &'static str {
         | "sourceExclusions" | "runGaps" | "eventSeq" | "numberValue" | "handshakeAtMs"
         | "handshakeStatus" | "closedAtMs" | "errorAtMs" | "errorCount" | "retainedMessages"
         | "consoleSeq" | "frameOrdinal" | "generatedLine" | "generatedColumn" | "originalLine"
-        | "originalColumn" => "number",
+        | "originalColumn" | "parentSeq" => "number",
         "stackIncomplete"
         | "responseMatches"
         | "enabled"
@@ -551,20 +560,22 @@ pub(crate) fn field_kind(key: &str) -> &'static str {
         | "sourceComplete"
         | "projectionComplete"
         | "exactSegmentStart"
-        | "stackTruncatedOrAsync" => "boolean",
+        | "stackTruncatedOrAsync"
+        | "present" => "boolean",
         "id" | "origin" | "path" | "method" | "outcome" | "failureKind" | "corsError"
         | "blockedReason" | "cacheSource" | "codeState" | "consoleValueState"
         | "responseCheckState" | "responseValueState" | "preflightFor" | "preflightOrder"
         | "level" | "transport" | "direction" | "format" | "decode" | "kind" | "event"
         | "phase" | "sourceName" | "runState" | "valuePath" | "completenessBasis" | "valueKind"
         | "textValue" | "unavailableReason" | "generatedPath" | "mappingState"
-        | "originalSource" => "string",
+        | "originalSource" | "name" | "diagnosticState" => "string",
         _ => "projection",
     }
 }
 fn fields_for(source: &str) -> Option<&'static [&'static str]> {
     match source {
         "network.requests" => Some(NETWORK),
+        crate::evidence_source::ERRORS => Some(crate::error_context::FIELDS),
         "console.events" => Some(CONSOLE),
         "run.coverage" => Some(COVERAGE),
         "transport.messages" => Some(crate::streams::FIELDS),

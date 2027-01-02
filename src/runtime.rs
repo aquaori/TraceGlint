@@ -160,6 +160,7 @@ struct CaptureSetup {
     route: Option<String>,
     extra: Option<String>,
     grants: crate::projected_capture::Grants,
+    error_context: Option<crate::error_context::Grant>,
 }
 pub struct Runtime {
     browser: Browser,
@@ -603,6 +604,29 @@ impl Runtime {
         let target = self.binding.clone().ok_or(TARGET)?;
         self.start_bound(ttl, code_path, extra, target)
     }
+    fn start_error_context(&mut self, ttl: u64, raw: &str) -> Result<Value> {
+        let grant = crate::error_context::Grant::parse(raw)?;
+        let binding = self.binding.clone().ok_or(TARGET)?;
+        if !(1..=30).contains(&ttl)
+            || self.owned.is_some()
+            || binding.0 != grant.target_id
+            || binding.1 != grant.page_origin
+        {
+            return Err(DENIED);
+        }
+        let extra = (grant.api_origin != grant.page_origin).then(|| grant.api_origin.clone());
+        self.start_config(
+            ttl,
+            binding,
+            CaptureSetup {
+                sources: Sources::Both,
+                route: None,
+                extra,
+                grants: Default::default(),
+                error_context: Some(grant),
+            },
+        )
+    }
     fn start_bound(
         &mut self,
         ttl: u64,
@@ -618,6 +642,7 @@ impl Runtime {
                 route: code_path.map(str::to_owned),
                 extra: extra.map(str::to_owned),
                 grants: Default::default(),
+                error_context: None,
             },
         )
     }
@@ -636,6 +661,7 @@ impl Runtime {
                 route,
                 extra: None,
                 grants,
+                error_context: None,
             },
         )
     }
@@ -687,6 +713,7 @@ impl Runtime {
                 route: None,
                 extra: None,
                 grants: Default::default(),
+                error_context: None,
             },
         );
         if started.as_ref().is_err_and(|e| e.0 == "CLEANUP_INCOMPLETE") {
@@ -756,6 +783,7 @@ impl Runtime {
                 route: None,
                 extra: None,
                 grants: Default::default(),
+                error_context: None,
             },
         );
         match r {
@@ -942,6 +970,7 @@ impl Runtime {
                 route: None,
                 extra: None,
                 grants: Default::default(),
+                error_context: None,
             },
         )
     }
@@ -954,7 +983,10 @@ impl Runtime {
         if self.active.is_some() {
             return Err(BUSY);
         }
-        if setup.grants.charge() > self.run_limit {
+        if setup.grants.charge()
+            + usize::from(setup.error_context.is_some()) * crate::error_context::CHARGE
+            > self.run_limit
+        {
             return Err(Error(
                 "PROJECTION_LIMIT",
                 "Use a larger explicitly configured capture budget or fewer selected sources.",
@@ -1346,6 +1378,9 @@ impl Runtime {
         r.code_path = setup.route;
         r.extra = setup.extra;
         setup.grants.install(r);
+        if let Some(grant) = setup.error_context {
+            r.declare_error_context(grant);
+        }
         r.start = Instant::now();
         r.state = "armed";
         self.next += 1;
@@ -1558,6 +1593,12 @@ impl Runtime {
     // query strings, function names, browser target IDs or content derivatives.
     fn export(&self, id: u64) -> Result<Value> {
         let r = self.run(id)?;
+        if r.error_context.is_some() {
+            return Err(Error(
+                "UNSUPPORTED",
+                "Explicit error context uses sealed diagnostics.errors queries; compact case export does not include the grant.",
+            ));
+        }
         if r.source_stack.is_some() {
             return Err(Error(
                 "UNSUPPORTED",
@@ -2143,6 +2184,7 @@ impl Runtime {
                 Ok(r.summary())
             }
             ["start", s, "--include-origin", origin] => self.start(number(s)?, None, Some(origin)),
+            ["start", s, "--error-context", raw] => self.start_error_context(number(s)?, raw),
             [op @ ("stop" | "cancel"), id] => {
                 let id = number(id)?;
                 if self.run(id)?.end.is_some() {

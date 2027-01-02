@@ -252,6 +252,7 @@ pub struct Run {
     pub generations: Option<crate::generations::Generations>,
     pub(crate) source_stack: Option<Box<crate::source_stack::Observation>>,
     pub(crate) worker_http: Option<Box<crate::worker_http::Observation>>,
+    pub(crate) error_context: Option<Box<crate::error_context::Observation>>,
     pub(crate) worker_network: bool,
     wire: HashMap<String, Wire>,
     early: HashMap<String, crate::preflight::Early>,
@@ -311,6 +312,7 @@ impl Run {
             generations: None,
             source_stack: None,
             worker_http: None,
+            error_context: None,
             worker_network: false,
             wire: HashMap::new(),
             early: HashMap::new(),
@@ -359,6 +361,10 @@ impl Run {
                 .topic
                 .as_ref()
                 .is_some_and(|t| !t.fenced && t.drops == 0 && t.gaps == 0)
+    }
+    pub(crate) fn declare_error_context(&mut self, grant: crate::error_context::Grant) {
+        self.charged += crate::error_context::CHARGE;
+        self.error_context = Some(Box::new(crate::error_context::Observation::new(grant)));
     }
     pub fn declare_console_projection(&mut self, shape: crate::console_values::Config) {
         self.charged += 2048;
@@ -527,6 +533,9 @@ impl Run {
             "codePath":self.code_path,"valueGrantCount":self.projection_count(),"responseMatchRequested":self.response_match.is_some(),"responseValueRequested":self.value_projection.is_some(),"consoleValueRequested":self.console_projection.is_some(),"consoleValueMatches":self.console_projection_seen,
             "scope":match self.sources{Sources::Both=>"main frame HTTP, default world console metadata",Sources::Network=>"main frame HTTP only; console not collected",Sources::Console=>"default world console metadata only; network not collected"},"origin":self.origin,"additionalOrigin":self.extra},
         "cleanup":if self.end.is_some(){Some(self.cleanup)}else{None}});
+        if let Some(d) = &self.error_context {
+            v["coverage"]["errorContext"] = d.brief();
+        }
         if let Some(w) = &self.worker_http {
             v["coverage"]["workerHttp"] = w.brief();
         }
@@ -874,6 +883,9 @@ impl Run {
             if let Some((k, n)) = key.zip(group) {
                 self.groups.entry(k).or_insert(n);
             }
+            if !exception && let Some(d) = self.error_context.as_mut() {
+                d.console(&row, v);
+            }
             if exception && let Some(stack) = self.source_stack.as_mut() {
                 stack.observe(self.logs.len() + 1, info, self.epoch);
             }
@@ -891,6 +903,12 @@ impl Run {
         };
         if let Some(p) = self.early.get_mut(id) {
             if method != "Network.requestWillBeSent" {
+                if method == "Network.responseReceived"
+                    && let Some(d) = self.error_context.as_ref()
+                    && let Some(projection) = p.diagnostic.as_mut()
+                {
+                    projection.response(&d.grant, &v["response"]["headers"]);
+                }
                 p.event(method, v);
                 return;
             }
@@ -927,12 +945,22 @@ impl Run {
         if method == "Network.requestWillBeSent" {
             let ambiguous = self.wire.remove(id);
             if let Some(w) = &ambiguous {
+                if let Some(d) = self.error_context.as_mut()
+                    && let Some(seq) = self.requests[w.index]["seq"].as_u64()
+                {
+                    d.invalidate_selected(seq);
+                }
                 self.requests[w.index]["wireStatus"] = Value::Null;
             }
             let mut hop = 0;
             if let Some((index, start)) = self.pending.remove(id) {
                 let row = &mut self.requests[index];
                 hop = row["hop"].as_u64().unwrap_or(0) + 1;
+                if let Some(d) = self.error_context.as_mut()
+                    && let Some(seq) = row["seq"].as_u64()
+                {
+                    d.invalidate_selected(seq);
+                }
                 row["status"] = json!(status(&v["redirectResponse"]["status"]));
                 if row["status"].is_null() {
                     self.gaps += 1
@@ -991,17 +1019,28 @@ impl Run {
                         self.gaps += 1;
                         return;
                     };
-                    self.early.insert(
-                        id.into(),
-                        crate::preflight::Early::start(
-                            parent,
-                            self.epoch,
-                            &origin,
-                            p,
-                            time,
-                            self.start.elapsed().as_millis() as u64,
-                        ),
+                    let mut staged = crate::preflight::Early::start(
+                        parent,
+                        self.epoch,
+                        &origin,
+                        p,
+                        time,
+                        self.start.elapsed().as_millis() as u64,
                     );
+                    if let Some(d) = self.error_context.as_mut() {
+                        if self
+                            .early
+                            .values()
+                            .filter(|e| e.diagnostic.is_some())
+                            .count()
+                            < 3
+                        {
+                            staged.diagnostic = d.provisional(&url, self.epoch, &r["headers"]);
+                        } else if d.grant.selected_url(&url) {
+                            d.mark_incomplete();
+                        }
+                    }
+                    self.early.insert(id.into(), staged);
                     self.charged += crate::preflight::CHARGE;
                     return;
                 }
@@ -1086,6 +1125,22 @@ impl Run {
                 }
                 self.pending
                     .insert(id.to_owned(), (self.requests.len(), time));
+                if let Some(d) = self.error_context.as_mut()
+                    && ambiguous.is_none()
+                    && v["redirectResponse"].is_null()
+                {
+                    if let Some(parent) = parent {
+                        if let Some(seq) = self
+                            .pending
+                            .get(parent)
+                            .and_then(|(i, _)| self.requests[*i]["seq"].as_u64())
+                        {
+                            d.preflight(&row, seq, &url, &r["headers"]);
+                        }
+                    } else {
+                        d.request(&row, &url, &r["headers"]);
+                    }
+                }
                 self.requests.push(row);
                 if parent.is_none() && !self.early.is_empty() {
                     let ids = self
@@ -1111,6 +1166,12 @@ impl Run {
                             continue;
                         }
                         let inserted = self.requests.len();
+                        // Early preflights are replayed from reduced metadata only.
+                        // The separately reduced, explicitly granted facts are
+                        // delivered after actual parent identity/terminal proof.
+                        if let Some(d) = self.error_context.as_mut() {
+                            d.replaying_preflight = true;
+                        }
                         self.network(&k, "Network.requestWillBeSent", &e.first);
                         if let Some(row) = self.requests.get_mut(inserted) {
                             row["atMs"] = json!(e.at);
@@ -1118,6 +1179,21 @@ impl Run {
                         }
                         for (m, x) in e.follow {
                             self.network(&k, m, &x)
+                        }
+                        if let Some(d) = self.error_context.as_mut() {
+                            d.replaying_preflight = false;
+                            if let Some(projection) = e.diagnostic
+                                && let Some(parent_seq) = self
+                                    .pending
+                                    .get(id)
+                                    .and_then(|(i, _)| self.requests[*i]["seq"].as_u64())
+                            {
+                                if let Some(row) = self.requests.get(inserted) {
+                                    d.replay_preflight(row, parent_seq, projection)
+                                } else if d.selected(parent_seq) {
+                                    d.mark_incomplete();
+                                }
+                            }
                         }
                     }
                 }
@@ -1129,6 +1205,9 @@ impl Run {
         };
         let row = &mut self.requests[index];
         if method == "Network.responseReceived" {
+            if let Some(d) = self.error_context.as_mut() {
+                d.preflight_response(row, &v["response"]["headers"]);
+            }
             row["status"] = json!(status(&v["response"]["status"]));
             if let Some(w) = self.wire.get_mut(id) {
                 w.expected = v["hasExtraInfo"] == true;
@@ -1200,6 +1279,9 @@ impl Run {
             } else {
                 "failed"
             })
+        }
+        if let Some(d) = self.error_context.as_mut() {
+            d.terminal(row, v);
         }
     }
     pub fn extract_code(&mut self, index: usize, reply: Option<Value>) {
@@ -1362,6 +1444,71 @@ mod evidence_tests {
         assert_eq!(r.early.len(), 32);
         assert!(r.dropped >= 8);
         assert!(r.requests.is_empty());
+    }
+    #[test]
+    fn explicitly_scoped_diagnostic_early_preflight_is_reduced_before_join() {
+        for (frame, joins) in [("f", true), ("other", false)] {
+            let mut r = run();
+            r.declare_error_context(crate::error_context::Grant::parse(r#"{"schema":"traceglint.error-context.v1","targetId":"t","pageOrigin":"http://localhost","apiOrigin":"http://localhost","path":"/a","method":"POST","requestHeaders":[{"name":"x-report-client","publicValues":["dashboard"]}]}"#).unwrap());
+            send(
+                &mut r,
+                "Network.requestWillBeSent",
+                json!({"requestId":"early","timestamp":1.0,"initiator":{"type":"preflight","requestId":"p"},"request":{"method":"OPTIONS","url":"http://localhost/a","headers":{"Access-Control-Request-Headers":"x-report-client,authorization","Cookie":"FAKE_SECRET"}}}),
+            );
+            send(
+                &mut r,
+                "Network.responseReceived",
+                json!({"requestId":"early","timestamp":1.1,"response":{"status":204,"headers":{"Access-Control-Allow-Headers":"x-report-client,authorization","Cookie":"FAKE_SECRET"}}}),
+            );
+            send(
+                &mut r,
+                "Network.loadingFinished",
+                json!({"requestId":"early","timestamp":1.2,"encodedDataLength":14}),
+            );
+            let early = &r.early["early"];
+            assert!(
+                !serde_json::to_string(&early.first)
+                    .unwrap()
+                    .contains("FAKE_SECRET")
+            );
+            assert!(
+                !serde_json::to_string(&early.follow)
+                    .unwrap()
+                    .contains("authorization")
+            );
+            assert!(r.error_context.as_ref().unwrap().rows.is_empty());
+            send(
+                &mut r,
+                "Network.requestWillBeSent",
+                json!({"requestId":"p","timestamp":2.0,"frameId":frame,"documentURL":"http://localhost/","request":{"method":"POST","url":"http://localhost/a","headers":{"X-Report-Client":"dashboard","Authorization":"FAKE_SECRET"}}}),
+            );
+            send(
+                &mut r,
+                "Network.loadingFailed",
+                json!({"requestId":"p","timestamp":2.1,"corsErrorStatus":{"corsError":"HeaderDisallowedByPreflightResponse","failedParameter":"x-report-legacy"},"errorText":"FAKE_SECRET"}),
+            );
+            let d = r.error_context.as_ref().unwrap();
+            if joins {
+                assert_eq!(d.rows.len(), 4);
+                assert!(d.complete());
+                assert!(d.rows.iter().any(|v| v["phase"] == "preflight-response"
+                    && v["present"] == true
+                    && v["parentSeq"] == 1
+                    && v["eventSeq"] == 2));
+                assert!(
+                    d.rows
+                        .iter()
+                        .any(|v| v["phase"] == "cors-failed-header"
+                            && v["name"] == "x-report-legacy")
+                );
+            } else {
+                assert!(d.rows.is_empty());
+                assert!(!d.complete());
+            }
+            let retained = serde_json::to_string(&d.rows).unwrap();
+            assert!(!retained.contains("FAKE_SECRET"));
+            assert!(!retained.contains("authorization"));
+        }
     }
     #[test]
     fn fixed_policy_fields_survive_scoped_early_join_without_raw_parameters() {

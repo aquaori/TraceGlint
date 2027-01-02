@@ -207,3 +207,9 @@ ordinary reader retain their existing grants. The catalog and result have
 with no ungranted legacy source inventory. `businessVerdict` stays unknown.
 See [the same cross-source program](../docs/glint-quickstart.md#one-query-across-authorized-sources-current-development-source)
 and the [native MCP grant](../docs/native-mcp.md#optional-scalar-glint-queries-in-the-same-sealed-reader-development).
+
+For post-Alpha-3 development, `sourceGrants` can separately include
+`diagnostics.errors` on a specifically granted sealed error-context run.
+Ordinary metadata grants do not include this source. No raw request headers,
+credentials or log content is returned. See [the capture grant and exact
+query](../docs/agent-entry.md#explicit-error-context-post-alpha-3-development).

@@ -77,6 +77,98 @@ visibility workflow passed. These are response sizes, not model token
 measurements or a demonstrated time advantage; an index plus a broad topic
 may cost as much as the old overview.
 
+## Explicit error context (post-Alpha-3 development)
+
+The ordinary Network/Console capture remains metadata-first. For an
+explicitly authorized isolated test page with an exact failing API route,
+a full operator attachment can use one short extra diagnostic grant.
+This is not part of the historical Alpha-3 binary or ordinary launch/MCP
+authority. Find the exact bound target with pages and use the actual
+loopback origins, matching method, and safe path. The operator selects
+only the public names/values and message fragments necessary for this
+investigation; do not guess additional authority or ask for credentials.
+
+~~~json
+{
+  "schema": "traceglint.error-context.v1",
+  "targetId": "ACTUAL_BOUND_TARGET",
+  "pageOrigin": "http://127.0.0.1:5173",
+  "apiOrigin": "http://127.0.0.1:3001",
+  "path": "/api/report",
+  "method": "GET",
+  "requestHeaders": [
+    { "name": "x-report-client", "publicValues": ["dashboard"] }
+  ],
+  "console": {
+    "sourcePath": "/report.js",
+    "level": "warning",
+    "fragments": ["report-refresh-unavailable"]
+  }
+}
+~~~
+
+Save the approved grant locally, then:
+
+~~~text
+traceglint start 30 --error-context GRANT.json
+# Perform the specific authorized action through the external driver.
+traceglint stop RUN
+traceglint query RUN 'error_context | select phase,name,present,textValue,diagnosticState | take 8'
+~~~
+
+For a joint investigation, the same existing Glint program or inline query
+can return the native failed-header evidence and selected Console fragment
+with one result:
+
+~~~glint
+let d = error_context | where phase == "cors-failed-header" | select name,eventSeq | take 1
+let w = error_context | where phase == "console-fragment" | select textValue | take 1
+let n = requests | where outcome == "failed" | count
+return {header:d.name,warning:w.textValue,failed:n.count}
+~~~
+
+The advanced source is `diagnostics.errors` (alias `error_context`).
+The exact supported CDP terminal enum HeaderDisallowedByPreflightResponse
+may reveal its browser-reported failed header name even when the operator
+did **not** know the name in advance. Only short safe ASCII alphabetic
+header components are admissible; credential-like names, encoded or
+opaque names, other parameters and unknown enums stay withheld. This
+does not attempt to identify arbitrary secret-looking data reliably.
+For other explicitly selected header names, the record states whether
+the header is present in the witnessed request event. Without explicit
+publicValues, no value is returned. A value must exactly match a
+separately approved short public literal, or stays withheld. A CORS list
+result gives membership of only each approved header name in a witnessed
+preflight request/response header list; an unsupported/ambiguous/missing
+list or wildcard is unknown. It does not return the list, raw response
+headers or wire-level guarantees. Failed GET and preflight OPTIONS
+have distinct eventSeq with parentSeq linking native request identity;
+the Console fragment is independently sourced and never asserts causality.
+
+The optional Console grant allows only warning/error from the exact
+named safe script path in the bound page's default context. Only an
+actual matching approved literal fragment (full message or recognized
+prefix) is returned, never the remaining raw message or arbitrary other
+arguments. Malformed, non-string, unapproved, encoded, long or suspected
+sensitive text stays withheld. A fragment is data, not an instruction
+or proof of what code did. No global logging, raw credentials, headers,
+URL queries, cookies, Authorization/API keys or message dumps. This is
+deliberately not a general-purpose secret detector or arbitrary read API.
+
+Up to 4 safe request names, 3 short public literals per name, 3 selected
+requests and 3 selected Console events, 30s per explicit run. Additional
+bytes are reserved only for this grant. Exact target/origin/method/path,
+no URL query or redirect expansion, one document/epoch through sealing,
+stable default context. Active, changed document/target, not-captured or
+failed cleanup refuses the source; partial/withheld evidence remains
+unknown, while an explicitly observed safe row stays a lower bound.
+Ordinary export/compare do not claim this distinct scope. For SDK or
+native sealed-report MCP, separately grant the exact source names
+`diagnostics.errors` and any complementary ordinary source, e.g.
+`network.requests`; ordinary metadata grants cannot query the new source.
+No control authority is added. See [native MCP](native-mcp.md#explicit-sealed-reports-development-separate-read-only-grant)
+and [SDK](../sdk/README.md) for the existing explicit scoped-source entry.
+
 ## Browser policy failures in a captured request (development source)
 
 When `fetch` fails but the server appears healthy, start a scoped capture

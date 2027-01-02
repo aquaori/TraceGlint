@@ -57,6 +57,20 @@ Run traceglint check failure.glint, then traceglint run RUN failure.glint (read-
 
 Current development builds also project the browser's exact supported CDP CORS/blocked-reason enums on a correlated `Network.loadingFailed` row. `traceglint inspect failed-requests RUN` shows them in transport failure previews, or query `requests | where outcome == "failed" | select method,path,failureKind,corsError,blockedReason | take 8`. The old `failureKind` stays compatible, even when a more precise enum is observed. Null means absent, unrecognized or not observed, never proof of no policy problem. Check actual server requests and UI/network behavior: a CORS-blocked browser response can follow a real server 200, while a failed preflight may never send the intended method. CSP can prevent a fetch before any correlatable Network request exists. Raw errors, failed parameters, headers and queries are not exported; never infer an absent request from another panel or guess the server outcome. An extra API origin still requires its own explicit capture scope.
 
+## Explicit error context (post-Alpha-3 source builds)
+
+When the operator explicitly grants the exact isolated target, API origin,
+route and permitted diagnostic fields, `help error-context` describes the
+bounded grant for `start 30 --error-context GRANT.json`. Seal the action,
+then `query RUN 'error_context | select phase,name,present,textValue,diagnosticState | take 8'`.
+This source can disclose one safe browser-reported CORS failed-header
+name without guessing it first, approved-name presence or exact approved
+public literal, and only an approved Console fragment. Never request
+raw headers/logs, credentials or arbitrary text; withheld/uncertain stays
+unknown. Separate SDK/MCP source grants required. See current-source
+`docs/agent-entry.md` for the exact manifest and optional joint Glint
+program. Alpha-3 downloads do not contain this feature.
+
 ## Selected direct Worker HTTP (current development builds only)
 
 If a known, directly owned same-origin Worker will be created by your next

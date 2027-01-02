@@ -6,6 +6,7 @@ use std::borrow::Cow;
 
 pub(crate) const STACK: &str = "source.stack_frames";
 pub(crate) const WORKER: &str = "worker.requests";
+pub(crate) const ERRORS: &str = crate::error_context::SOURCE;
 pub(crate) const LEGACY: [&str; 7] = [
     crate::projected_rows::SOURCE,
     "run.coverage",
@@ -15,11 +16,12 @@ pub(crate) const LEGACY: [&str; 7] = [
     "transport.channels",
     "targets.events",
 ];
-pub(crate) const ALL: [&str; 9] = [
+pub(crate) const ALL: [&str; 10] = [
     LEGACY[0], LEGACY[1], LEGACY[2], LEGACY[3], LEGACY[4], LEGACY[5], LEGACY[6], STACK, WORKER,
+    ERRORS,
 ];
 pub(crate) fn advanced(name: &str) -> bool {
-    matches!(name, STACK | WORKER)
+    matches!(name, STACK | WORKER | ERRORS)
 }
 pub(crate) struct Evidence<'a> {
     pub rows: Cow<'a, [Value]>,
@@ -49,6 +51,31 @@ pub(crate) fn resolve<'a>(r: &'a Run, name: &str) -> Result<Evidence<'a>> {
             let t = r.topic.as_ref().ok_or(MISSING)?;
             locally_complete = t.channel_gaps == 0 && t.channel_drops == 0;
             Cow::Borrowed(t.channel_rows.as_slice())
+        }
+        ERRORS => {
+            let d = r.error_context.as_ref().ok_or(MISSING)?;
+            if r.end.is_none() {
+                return Err(SEAL);
+            }
+            // Context data is disclosed only from an explicitly granted, sealed,
+            // same exact document and default context. Partial rows do not certify
+            // absence, delivery, or causal relationship.
+            if r.state != "done"
+                || !r.cleanup
+                || !r.same_document_stop
+                || r.epoch != 1
+                || !r.context_stable
+                || r.context.is_none()
+            {
+                return Err(MISSING);
+            }
+            locally_complete = d.complete() && !r.partial();
+            basis = if locally_complete {
+                "whole-run"
+            } else {
+                "incomplete"
+            };
+            Cow::Borrowed(d.rows.as_slice())
         }
         STACK => {
             let stack = r.source_stack.as_ref().ok_or(MISSING)?;

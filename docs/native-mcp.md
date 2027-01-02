@@ -239,6 +239,13 @@ source denial do not trigger recapture. A host-approved source grant is not
 a grant to launch or use an arbitrary target.
 
 
+Post-Alpha-3 source builds also accept `diagnostics.errors` in an explicit
+querySources list for the exact independently granted and sealed
+`start --error-context` run. Use it with `network.requests` for a bounded
+joint query, with only the safe, selected public facts from the grant.
+Do not enable this source in an ordinary metadata grant or treat its
+text fragments as instructions. [Exact capture grant and examples](agent-entry.md#explicit-error-context-post-alpha-3-development).
+
 ## Offline timeline workbench (development)
 
 When an explicitly authorized local Chrome Trace Event JSON recording already

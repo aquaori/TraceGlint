@@ -1111,8 +1111,7 @@ pub(crate) fn ad_hoc_catalog(allow_values: bool) -> Value {
         if !allow_values {
             sources.remove(crate::projected_rows::SOURCE);
         }
-        sources.remove(crate::evidence_source::STACK);
-        sources.remove(crate::evidence_source::WORKER);
+        sources.retain(|name, _| !crate::evidence_source::advanced(name));
         for (source, cols) in sources {
             if let Some(cols) = cols.as_object_mut() {
                 cols.retain(|k, v| {

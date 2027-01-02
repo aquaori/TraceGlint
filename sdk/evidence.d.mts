@@ -24,7 +24,7 @@ export interface ValueProjection {readonly value:DiagnosticValue;readonly comple
 export interface Comparison {readonly before:Summary;readonly after:Summary;readonly delta:Counts;readonly status:EvidenceStatus;readonly businessVerdict:'unknown'}
 export class EvidenceError extends Error {readonly code:string;readonly location?:Readonly<{line:number;column:number}>;constructor(code:string,location?:Readonly<{line:number;column:number}>);}
 export function parseSealedSummary(raw:string):Summary;
-export type ProgramSource='network.requests'|'console.events'|'targets.events'|'transport.messages'|'transport.channels'|'run.coverage'|'diagnostics.projected'|'source.stack_frames'|'worker.requests'
+export type ProgramSource='network.requests'|'console.events'|'targets.events'|'transport.messages'|'transport.channels'|'run.coverage'|'diagnostics.projected'|'source.stack_frames'|'worker.requests'|'diagnostics.errors'
 export interface ProgramField {readonly from:string;readonly row:number;readonly field:string}
 export type ProgramOperand=string|number|boolean|ProgramField
 export type ProgramStep='count'|{readonly where:readonly[string,'=='|'!='|'<'|'<='|'>'|'>=',ProgramOperand]}|{readonly sort:readonly[string,'asc'|'desc']}|{readonly select:readonly string[]}|{readonly take:number}|{readonly group:string}|{readonly summarize:string}|{readonly window:readonly[number,number]}
