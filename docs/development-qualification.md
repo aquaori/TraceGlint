@@ -373,3 +373,27 @@ binary old M25 CLI/SDK session (EOF, typed windows) and M47 capability
 regression passed, Rust56+5/strict Clippy/fmt/TS. No retroactive change to
 M66 original teardown failure or paired performance claim; no build or
 publication beyond local validation.
+
+## M68 independent paired cross-origin report repair
+
+Actual randomized one-pair official DevTools MCP 1.17.0 and native
+TraceGlint CLI on identical synthetic application/input/driver and exact
+authorized page, API origin and named numeric storage. Both diagnosed
+the extra forbidden request header and produced byte-identical minimal
+client repair. Independent selected GET originally blocked despite a
+204 preflight and a real peer GET200; repaired GET200, UI/cache changed
+12->68 and reload persisted. Two unseen normal/503 cases and independent
+third-origin preflight403/no GET passed for both. The original scorer's
+native after-Console false flag was an empty-source scoring defect; the
+actual digested complete Console query had matched0, rows[] and all
+coverage clear, independent warning count0. Preserve original raw flag;
+correct future matcher, do not rerun or replace trial results. Official/
+native observer wrapper15/12, nonzero0/1 (correct native partial exit5),
+script wrapper0/0, output14113/11705B (official excluding schema6026B),
+wrapper wall904.65/427.40ms, host ready-to-actual post-click query
+63.362/168.096s and final result93.643/190.416s. Native later/slower
+despite fewer calls; sandbox delay reported but not separately measured.
+Actual raw output, independent truth, repairs and original meters retained,
+both hosts/observers cleaned. No model tokens/fully metered agent time,
+memory comparison, production bug or broad competing-tool advantage.
+See [the paired live investigation](agent-report-paired.md).
