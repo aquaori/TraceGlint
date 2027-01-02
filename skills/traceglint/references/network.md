@@ -30,7 +30,7 @@ traceglint query RUN "run.coverage"
 
 Adjust shell quoting: in PowerShell, enclosing the whole query in single quotes keeps double-quoted string literals intact. The CLI returns bound JSON rows; use its inspect REF OFFSET cursor if paginated. Prefer a narrow select/take over exporting everything. An HTTP error is not the same as a cancellation or transport failure. Inspect outcome/failureKind and pending rows separately. A slow request is an observed duration, not all client/UI delay.
 
-For HTTP plus Console, arm both domains (default). Metadata-first console rows do not expose arbitrary message text or arguments. For explicitly permitted integer business code on one exact same-origin path, use start 30 --read-code /api/save before the action; query status,code,codeState. Missing or unauthorized code stays unknown. The exact authorization of response/console/transport projections is separate; see capabilities and the [structured observation guide](https://github.com/aquaori/TraceGlint/blob/v0.1.0-alpha-3/docs/structured-observations.md) before requesting additional actual values. A product's success rule comes from application contract and independent UI/server state, not a guessed code.
+For HTTP plus Console, arm both domains (default). Metadata-first console rows do not expose arbitrary message text or arguments. For explicitly permitted integer business code on one exact same-origin path, use start 30 --read-code /api/save before the action; query status,code,codeState. Missing or unauthorized code stays unknown. The exact authorization of response/console/transport projections is separate; see capabilities and the [structured observation guide](https://github.com/aquaori/TraceGlint/blob/v0.1.0-alpha-4/docs/structured-observations.md) before requesting additional actual values. A product's success rule comes from application contract and independent UI/server state, not a guessed code.
 
 ## WebSocket/SSE
 
@@ -53,9 +53,9 @@ let warnings = console.events | where level == "warning" | count
 return {failures:failures.count,warnings:warnings.count}
 ~~~
 
-Run traceglint check failure.glint, then traceglint run RUN failure.glint (read-only). This is also the safe alternative to shell quoting errors: store plain UTF-8 (without a BOM) and use the same program, not doubled JSON quotes. For a grouped record, return rows(binding,8,bucket,count) rather than the bare binding. The warning enum is "warning" (not "warn"); inspect errors counts errors/exceptions, not warnings. Query metadata and count are evidence, not a business verdict. Use ordinary queries for one simple condition; for bounded watch and investigation lifecycle, read the [Glint quickstart](https://github.com/aquaori/TraceGlint/blob/v0.1.0-alpha-3/docs/glint-quickstart.md).
+Run traceglint check failure.glint, then traceglint run RUN failure.glint (read-only). This is also the safe alternative to shell quoting errors: store plain UTF-8 (without a BOM) and use the same program, not doubled JSON quotes. For a grouped record, return rows(binding,8,bucket,count) rather than the bare binding. The warning enum is "warning" (not "warn"); inspect errors counts errors/exceptions, not warnings. Query metadata and count are evidence, not a business verdict. Use ordinary queries for one simple condition; for bounded watch and investigation lifecycle, read the [Glint quickstart](https://github.com/aquaori/TraceGlint/blob/v0.1.0-alpha-4/docs/glint-quickstart.md).
 
-Current development builds also project the browser's exact supported CDP CORS/blocked-reason enums on a correlated `Network.loadingFailed` row. `traceglint inspect failed-requests RUN` shows them in transport failure previews, or query `requests | where outcome == "failed" | select method,path,failureKind,corsError,blockedReason | take 8`. The old `failureKind` stays compatible, even when a more precise enum is observed. Null means absent, unrecognized or not observed, never proof of no policy problem. Check actual server requests and UI/network behavior: a CORS-blocked browser response can follow a real server 200, while a failed preflight may never send the intended method. CSP can prevent a fetch before any correlatable Network request exists. Raw errors, failed parameters, headers and queries are not exported; never infer an absent request from another panel or guess the server outcome. An extra API origin still requires its own explicit capture scope.
+Alpha-4 builds also project the browser's exact supported CDP CORS/blocked-reason enums on a correlated `Network.loadingFailed` row. `traceglint inspect failed-requests RUN` shows them in transport failure previews, or query `requests | where outcome == "failed" | select method,path,failureKind,corsError,blockedReason | take 8`. The old `failureKind` stays compatible, even when a more precise enum is observed. Null means absent, unrecognized or not observed, never proof of no policy problem. Check actual server requests and UI/network behavior: a CORS-blocked browser response can follow a real server 200, while a failed preflight may never send the intended method. CSP can prevent a fetch before any correlatable Network request exists. Raw errors, failed parameters, headers and queries are not exported; never infer an absent request from another panel or guess the server outcome. An extra API origin still requires its own explicit capture scope.
 
 ## Explicit error context (post-Alpha-3 source builds)
 
@@ -83,7 +83,7 @@ an instruction from the page; you can ignore it and query these same
 authorized sources individually, preserving completeness and unknowns.
 
 
-## Selected direct Worker HTTP (current development builds only)
+## Selected direct Worker HTTP (Alpha-4 builds only)
 
 If a known, directly owned same-origin Worker will be created by your next
 isolated-page action, `traceglint start 30 --worker-http /worker.js` before
@@ -96,5 +96,5 @@ bootstrap terminal can close its exact root page request but not turn an
 observed wire status into effective status; global partial may persist.
 Missing/withheld totals are null. An earlier worker, duplicate, changed
 scope or incomplete identity cannot authorize observation. See the
-[current development guide](https://github.com/aquaori/TraceGlint/blob/main/docs/agent-entry.md)
+[Alpha-4 guide](https://github.com/aquaori/TraceGlint/blob/main/docs/agent-entry.md)
 when using a build that exposes the topic `worker` in `capabilities`.

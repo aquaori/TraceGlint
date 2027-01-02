@@ -1,6 +1,6 @@
 {
   "name": "traceglint-evidence-sdk",
-  "version": "0.1.0-dev.0",
+  "version": "0.1.0-alpha-4",
   "private": true,
   "type": "module",
   "description": "Local preview of the typed, bounded reader for sealed TraceGlint evidence",

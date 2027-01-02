@@ -1,6 +1,6 @@
 {
   "name": "traceglint-evidence-mcp",
-  "version": "0.1.0-dev.0",
+  "version": "0.1.0-alpha-4",
   "private": true,
   "type": "module",
   "description": "Local, opt-in stdio adapter for operator-granted sealed TraceGlint evidence",
@@ -18,7 +18,7 @@
   ],
   "dependencies": {
     "@modelcontextprotocol/server": "2.6.0",
-    "traceglint-evidence-sdk": "0.1.0-dev.0",
+    "traceglint-evidence-sdk": "0.1.0-alpha-4",
     "zod": "4.4.3"
   }
 }

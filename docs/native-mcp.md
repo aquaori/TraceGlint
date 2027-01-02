@@ -1,10 +1,12 @@
 # Native MCP investigations
 
-Alpha-3 also has separate read-only modes for an
+Since Alpha-3, there are separate read-only modes for an
 explicit set of frozen investigation reports and [one pinned offline
 trace](#offline-timeline-workbench-development). They are different host
 authority grants; neither adds tools to the ordinary investigation. The
-downloaded alpha-2 predates the offline timeline mode.
+downloaded alpha-2 predates the offline timeline mode. Alpha-4 adds the
+short structured metadata query and the bounded known-window batch in
+their respective separate grants.
 
 The portable native executable can be an MCP stdio server for **one explicit
 metadata investigation of a designated, already-running isolated Chromium
@@ -105,7 +107,7 @@ actual values. The old Node entry point remains supported. The typed SDK
 and ordinary native CLI work without any MCP process.
 
 For a new authorized local test page in the development SDK, the
-[explicit launchTestPage MCP mode](../sdk/README.md#launch-your-local-test-page-current-development-sdk)
+[explicit launchTestPage MCP mode](../sdk/README.md#launch-your-local-test-page-alpha-4-sdk)
 can generate this exact temporary non-secret manifest and hand its private
 stdio configuration to the trusted MCP host. The native permissions, session
 scope, TTL and tool contracts above are unchanged. Do not copy that private
@@ -230,7 +232,7 @@ query-only reader lists list + schema + run (and, for ordinary metadata
 sources, the structured query below), not an empty report reader. No
 ordinary investigation manifest is expanded.
 
-For bounded metadata questions, current development builds advertise
+For bounded metadata questions, Alpha-4 advertises
 `traceglint_query`. For example, if the host already grants the slot:
 
 ~~~json
@@ -279,8 +281,8 @@ error-context values are enabled by this shortcut. Check returned
 `bindings`, `status`, `runStatus` and unavailable fields; previews aren't
 a complete inventory and observed count is not proof of absence.
 
-For one real example, see [cross-source investigation](glint-quickstart.md#one-query-across-authorized-sources-current-development-source).
-If the trusted host already supplied the granted slot, call `traceglint_run_glint` directly; list slots or read the scoped field catalog only if necessary. Current development discovery clarifies effective HTTP status versus the transport outcome (finished does not imply HTTP success), the Console warning enum, bounded row returns and consecutive AND filters. Syntax failures include an allowlisted correction hint, not raw daemon or page text. These changes do not add a capture or actual-value grant.
+For one real example, see [cross-source investigation](glint-quickstart.md#one-query-across-authorized-sources-alpha-4).
+If the trusted host already supplied the granted slot, call `traceglint_run_glint` directly; list slots or read the scoped field catalog only if necessary. Alpha-4 discovery clarifies effective HTTP status versus the transport outcome (finished does not imply HTTP success), the Console warning enum, bounded row returns and consecutive AND filters. Syntax failures include an allowlisted correction hint, not raw daemon or page text. These changes do not add a capture or actual-value grant.
 
 Per-binding `state` and `completenessBasis` qualify the result; a verified
 selected worker is not the page, and a truncated stack does not establish
@@ -291,7 +293,7 @@ source denial do not trigger recapture. A host-approved source grant is not
 a grant to launch or use an arbitrary target.
 
 
-Post-Alpha-3 source builds also accept `diagnostics.errors` in an explicit
+Alpha-4 also accepts `diagnostics.errors` in an explicit
 querySources list for the exact independently granted and sealed
 `start --error-context` run. Use it with `network.requests` for a bounded
 joint query, with only the safe, selected public facts from the grant.
@@ -349,7 +351,7 @@ file path in the tools.
   This mode does not provide heap, raw trace text, arbitrary searches,
   recording or general profiling access.
 
-- **traceglint_trace_windows** (post-Alpha-3 only) accepts one to six
+- **traceglint_trace_windows** (Alpha-4 and later) accepts one to six
   already-known `windows`, each with the same `pid,tid,fromUs,toUs`.
   One ordered compact result shares metadata, preserving individual
   exact window status and sequence; each window consumes one remaining

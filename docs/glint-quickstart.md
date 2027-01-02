@@ -56,7 +56,7 @@ Save failure.glint:
     & $tg check failure.glint
     & $tg run $run failure.glint
 
-On current development builds you do not need to create a temporary file for
+On Alpha-4 you do not need to create a temporary file for
 an ad-hoc sealed program. Use the ordinary query command with the same text
 and semicolons (or newlines):
 
@@ -86,7 +86,7 @@ let warn = logs | where level == "warning" | count
 return {statuses:rows(status,8,bucket,count),warnings:warn.count}
 ~~~
 
-On current development builds, a filter such as `where status >= 200 and status < 300` compiles to the same two bounded where steps; each predicate counts toward the existing limit. Earlier alpha builds use two explicit where steps. HTTP status is the observed effective response status (null if unknown); `outcome` means transport lifecycle (finished can include HTTP 503, not HTTP success). Use `status >= 400` for HTTP errors and `outcome == "failed"` for transport failures. No raw URL query, headers, body or Console message is implied by these metadata fields.
+On Alpha-4, a filter such as `where status >= 200 and status < 300` compiles to the same two bounded where steps; each predicate counts toward the existing limit. Earlier alpha builds use two explicit where steps. HTTP status is the observed effective response status (null if unknown); `outcome` means transport lifecycle (finished can include HTTP 503, not HTTP success). Use `status >= 400` for HTTP errors and `outcome == "failed"` for transport failures. No raw URL query, headers, body or Console message is implied by these metadata fields.
 
 The list includes sourceComplete and truncated; neither omitted rows nor unknown fields mean zero. Group the supported statusClass dimension (2xx/4xx/5xx) rather than numeric status; for exact individual status codes use explicit filtered rows/counts. The actual Console enum is "warning", not "warn".
 
@@ -182,7 +182,7 @@ Native Windows x64 SHA-256 `994AC362FC8B1E9F5BA3E3C0ACC542719DF487996CE4327349ED
 The actual MCP test used three plan tools (begin, status/wait, finish) plus the separate UI action; existing six authorized tool names remain. The serialized six-tool discovery result for the same legacy protocol increased from 3,306 to 4,054 bytes, including the grant-compatible plan example; this is wire size, **not** model tokens or a same-task usability comparison. One agent workflow cannot yet establish adoption/quality/time improvement. Actual offline SDK archive 24,389 bytes, old alpha/current read-only consumer and former one-time capture, M17 text/JSON parity, M18 ad-hoc, M22 official legacy/modern, disconnect, arm-race and TTL cleanup, ordinary e2e, M24 source proof, M25 timeline short regression passed. A separate ordinary 60 HTTP + 960 Console object workload native idle sampled WS 5.56–5.57 MiB/private 0.91–0.93 MiB; loaded 6.76–6.79 MiB/private 2.01–2.02 MiB. This is not Node adapter or overall browser memory. Reproduce native/SDK with `node lab/m26-investigation-plan.ts`, and actual MCP after the local offline pack/install with `TRACEGLINT_TEST_MCP=1`. No release or npm publication implied.
 
 
-## One query across authorized sources (current development source)
+## One query across authorized sources (Alpha-4)
 
 For example, a Save action rejected by the server may also raise an exception
 in a compiled script. After explicitly granting the pinned script via

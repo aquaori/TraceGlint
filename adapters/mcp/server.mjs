@@ -121,7 +121,7 @@ function investigationFactory({investigation,perform,sources,maxSeconds,allowAdH
  return srv
 }
 function base(instructions){
- return new McpServer({name:'traceglint-evidence',version:'0.1.0-dev.0'},{capabilities:{tools:{}},instructions})
+ return new McpServer({name:'traceglint-evidence',version:'0.1.0-alpha-4'},{capabilities:{tools:{}},instructions})
 }
 const refSchema=refs=>z.enum(refs).describe('Opaque operator-provided slot; not a run ID or path.')
 function offlineFactory(records){

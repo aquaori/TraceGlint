@@ -25,11 +25,11 @@ Reproduce corpus and checks from the repository root with `node lab/m7-scale.ts`
 
 ## Reuse one validated timeline for several questions
 
-The current development source includes a separate foreground `trace-workbench` mode, useful when discovering a busy interval and then narrowing it several times. Unlike `trace-slice`, which rereads the complete file each time, it validates the input once and keeps a compact 16-byte projection of each positive instrumented span. Its original-order 256-span block boundaries permit skipping time ranges without reordering event completion or changing the window union/cost semantics. It does **not** retain raw event JSON, arbitrary names/args, CPU stack data or heap contents. No on-disk index, network listener, browser attachment or persistent daemon is created.
+Alpha-4 includes a separate foreground `trace-workbench` mode, useful when discovering a busy interval and then narrowing it several times. Unlike `trace-slice`, which rereads the complete file each time, it validates the input once and keeps a compact 16-byte projection of each positive instrumented span. Its original-order 256-span block boundaries permit skipping time ranges without reordering event completion or changing the window union/cost semantics. It does **not** retain raw event JSON, arbitrary names/args, CPU stack data or heap contents. No on-disk index, network listener, browser attachment or persistent daemon is created.
 
-The operator selects one explicit file and an index payload budget of 16–128 MiB. The initial JSON line describes the opened immutable snapshot, available thread catalog/opt-in markers (bounded first 24/32), source losses and charged index memory. The owner can then write up to 64 newline-terminated JSON objects (at most 1024 bytes including LF), each with exactly `pid,tid,fromUs,toUs`. Each window is at most 120,000,000 microseconds. Each response is the same `trace-slice` JSON plus sequence and candidate-block/span statistics. EOF or the native 64-query limit returns a final closed receipt and releases all memory. On current development builds, the exact additional JSON line `{"op":"close"}` explicitly requests the same closure and returns `reason:"requested"`; no other close fields or authority are admitted. Use it in interactive Windows terminals rather than relying on Ctrl-Z being translated into EOF. Accumulated partial stays partial (exit 5), even though closure is successful. Invalid frame, budget excess or invalid artifact fails closed; there is no fallback to a truncated index. A partial source or empty interval is still partial/unknown. Windows denies concurrent writers during initial read using the existing reader contract; after successful validation the input handle closes. Renaming/replacing the original path after opening does not change this snapshot; re-open explicitly to analyze replacement data. This is not a file-change monitor or hash-based identity across sessions.
+The operator selects one explicit file and an index payload budget of 16–128 MiB. The initial JSON line describes the opened immutable snapshot, available thread catalog/opt-in markers (bounded first 24/32), source losses and charged index memory. The owner can then write up to 64 newline-terminated JSON objects (at most 1024 bytes including LF), each with exactly `pid,tid,fromUs,toUs`. Each window is at most 120,000,000 microseconds. Each response is the same `trace-slice` JSON plus sequence and candidate-block/span statistics. EOF or the native 64-query limit returns a final closed receipt and releases all memory. On Alpha-4, the exact additional JSON line `{"op":"close"}` explicitly requests the same closure and returns `reason:"requested"`; no other close fields or authority are admitted. Use it in interactive Windows terminals rather than relying on Ctrl-Z being translated into EOF. Accumulated partial stays partial (exit 5), even though closure is successful. Invalid frame, budget excess or invalid artifact fails closed; there is no fallback to a truncated index. A partial source or empty interval is still partial/unknown. Windows denies concurrent writers during initial read using the existing reader contract; after successful validation the input handle closes. Renaming/replacing the original path after opening does not change this snapshot; re-open explicitly to analyze replacement data. This is not a file-change monitor or hash-based identity across sessions.
 
-**Post-Alpha-3 compact known-window batch:** if several windows are
+**Alpha-4 compact known-window batch:** if several windows are
 already known, send one JSONL frame:
 
 ~~~json
@@ -42,7 +42,7 @@ once and retains each window's exact status, evidence, sequence and
 candidate-block/span counts. The entire requested batch must fit the
 bounded output; narrower groups may be required. Malformed groups are
 refused before any result, no partial admission to make a quota fit.
-Close/EOF behavior and cumulative partial are unchanged. The post-Alpha-3
+Close/EOF behavior and cumulative partial are unchanged. The Alpha-4
 SDK has `queryMany(windows)` and explicit native offline MCP has
 `traceglint_trace_windows` for the same known-window operation. These
 do not add a file path, browser or automatic query authority. For adaptive
@@ -101,7 +101,7 @@ One trial per size, direct-first for 100 MB and indexed-first for 500 MB, OS cac
 
 ## Discover a growing object class before choosing a constructor
 
-In the current development source, `traceglint heap-growth BEFORE AFTER
+In Alpha-4, `traceglint heap-growth BEFORE AFTER
 --names [--limit 1..10]` provides a compact starting point when the name is
 not known. It requires two explicitly selected, caller-ordered local V8
 heap snapshots; it neither attaches to a browser nor creates a new capture.

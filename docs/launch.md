@@ -94,7 +94,7 @@ Compatibility: Rust 41 + 1 tests, fmt, strict Clippy, TS typecheck; original M1 
 
 ## SDK-owned page and private MCP setup (development source)
 
-Use [launchTestPage](../sdk/README.md#launch-your-local-test-page-current-development-sdk)
+Use [launchTestPage](../sdk/README.md#launch-your-local-test-page-alpha-4-sdk)
 for an explicitly authorized new local test page. It wraps the same native
 owner, exact executable pin, foreground TTL and existing one-use typed
 investigation. There is no arbitrary CDP/Playwright WebSocket attach

@@ -1,4 +1,12 @@
-# Discover and inspect evidence (Alpha-3)
+# Discover and inspect evidence (Alpha-4)
+
+Alpha-4 includes the post-Alpha-3 evidence and query improvements described
+below. The older section headings and benchmark identities preserve their
+development history; the current release manifest identifies the exact
+download. In particular, [native sealed MCP](native-mcp.md) offers a bounded
+structured metadata query and explicit earlier-first scalar dependencies,
+while Glint remains useful for richer granted programs. Do not use a new
+capability without the host's actual permission.
 
 The repository [Agent Skill](../skills/traceglint/SKILL.md) puts offline analysis, a short real-action capture, and the separate authorization boundaries first. Its four short references are optional loading, not prerequisites for every interaction. It is a source artifact; nothing installs it in a host automatically.
 
@@ -655,7 +663,7 @@ unobserved. See `lab/m56-combined-investigation.ts`.
 The existing Glint IR now interprets the two captured advanced metadata
 sources `source.stack_frames` and `worker.requests` using the same native
 query resolver as ordinary Network, Console and transport. The actual
-scope and time boundaries still apply. See the [copyable joint program](glint-quickstart.md#one-query-across-authorized-sources-current-development-source).
+scope and time boundaries still apply. See the [copyable joint program](glint-quickstart.md#one-query-across-authorized-sources-alpha-4).
 With explicit per-run scalar source authorization the same program is
 available through both SDK and native MCP. A read-only source grant does not
 permit an active capture, raw values or arbitrary views. A source-scoped

@@ -112,7 +112,7 @@ try {
 
 One plan only per grant. Optional `planStatus(waitMs)` bounded at 5 seconds (underlying individual authenticated IPC still has its own failure timeout); caller timeout leaves the watch alive within its plan. If an actual arm reply is lost, call planStatus or cancel; don't begin again. No values or imported views, no arbitrary browser movement, no raw watch or ticket ID exposed. Watch partial/not matched and sealed program evidence are deliberately separate. Existing arm/status/stop, registered recipes, and sealed readers remain usable. On successful normal finish the host still owns the independent page and daemon; close fences any incomplete arm/observation. Native compiled plan is retained only with its run, subject to the existing bounded run/watch histories.
 
-## Launch your local test page (current development SDK)
+## Launch your local test page (Alpha-4 SDK)
 
 For a new explicitly authorized disposable test page, skip the manual
 session/bind setup. Provide the verified native executable, its trusted
@@ -179,7 +179,7 @@ and close the owner in a finally block. Older alpha-2 executables do not
 implement the new native launch command; no fallback to arbitrary attachment.
 
 
-## Explicitly share selected sealed sources (current development source)
+## Explicitly share selected sealed sources (Alpha-4 source)
 
 For an existing owned sealed run, the trusted host may configure a per-run
 `sourceGrants` list on the existing evidence reader rather than register a
@@ -205,16 +205,16 @@ view imports. The run must already be explicitly captured. Other runs in an
 ordinary reader retain their existing grants. The catalog and result have
 `scopedSources`; queried `bindings` include precise state and source proof,
 with no ungranted legacy source inventory. `businessVerdict` stays unknown.
-See [the same cross-source program](../docs/glint-quickstart.md#one-query-across-authorized-sources-current-development-source)
+See [the same cross-source program](../docs/glint-quickstart.md#one-query-across-authorized-sources-alpha-4)
 and the [native MCP grant](../docs/native-mcp.md#optional-scalar-glint-queries-in-the-same-sealed-reader-development).
 
-For post-Alpha-3 development, `sourceGrants` can separately include
+In Alpha-4, `sourceGrants` can separately include
 `diagnostics.errors` on a specifically granted sealed error-context run.
 Ordinary metadata grants do not include this source. No raw request headers,
 credentials or log content is returned. See [the capture grant and exact
 query](../docs/agent-entry.md#explicit-error-context-post-alpha-3-development).
 
-Post-Alpha-3 `openTimelineWorkbench` also returns `queryMany(windows)` for one to
+Alpha-4 `openTimelineWorkbench` also returns `queryMany(windows)` for one to
 six already-known exact windows. The compact reply contains `status`,
 `sourceReads:1` and ordered `windows` equivalent to individual query results.
 Each still consumes one grant from `maxQueries`; malformed/over-budget groups

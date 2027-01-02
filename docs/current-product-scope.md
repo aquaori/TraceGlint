@@ -1,12 +1,12 @@
 # Current product scope and release gaps
 
-This describes the implementation included in the **v0.1.0-alpha-3**
-source and Windows qualification target. Alpha-2 remains a separate
-historical artifact. Feature-specific measurements below retain their
-tested M67 or earlier binary identities; the actual released Windows
-binary/source ZIP and checksums are identified by the Alpha-3 release
+This describes the implementation included in the **v0.1.0-alpha-4**
+source and Windows qualification target. Alpha-2 and Alpha-3 remain separate
+historical artifacts. Feature-specific measurements below retain their
+tested binary identities; the actual released Windows
+binary/source ZIP and checksums are identified by the Alpha-4 release
 manifest, not by old measurements or the version string alone. See the
-[Windows guide](portable-windows.md), [release overview](release-alpha-3.md)
+[Windows guide](portable-windows.md), [release overview](release-alpha-4.md)
 and [agent workflows](agent-entry.md) for actual command entry points.
 
 TraceGlint's product is a bounded, repeatable browser investigation: an
@@ -30,7 +30,7 @@ not every historical workload has been repeated against the latest binary.
 | S01 Session / target | Native exact local target, page/context identity, bounded capture and retained references, explicit detach; private owned foreground launch, TTL and guardian cleanup. SDK launch automates exact grant handoff; ordinary attachment has a configurable short terminal-CDP-fence idle retention with authenticated frozen reads and self-expiry. | Not arbitrary personal browser attach, automatic cross-process recovery by workspace name, unbounded session persistence, or transparent full multi-target routing. |
 | S02 Console | Native selected level/time/source/exception metadata, counts, scoped opt-in tagged argument projections; bounded snapshots and typed leaves. | No unrestricted log of all message contents, live object/getter expansion, arbitrary evaluation or automatic long-term monitoring. |
 | S03 Network | Native request lifecycle, status/effective vs wire statuses, failure/cancel/gap semantics, redirects, initiator evidence, selected response values; real CORS enums and CSP blocked reasons. | Explicit same-origin scope and limited selected extra origin; explicit direct worker terminal only when witnessed; no raw response/credential dump, arbitrary proxy or complete HAR replacement. |
-| S04 Glint / tasks | Native query, filter/group/window, bounded watch, references, structured sealed program and three-valued assertions; aliases and focused discovery; named JSON leaf view (explicit read and program grants); actual same-run conditional composition of authorized source frames, HTTP/Console and selected worker requests through the same typed IR, including inline sealed `query RUN TEXT` without a script file. | No arbitrary code / loops / generic browser actions; ad-hoc host programs cannot import views, and custom authorized recipes remain bounded. Scoped scalar source grants are separate from value or capture permissions. |
+| S04 Glint / tasks | Native query, filter/group/window, bounded watch, references, structured sealed program and three-valued assertions; aliases and focused discovery; named JSON leaf view (explicit read and program grants); actual same-run conditional composition across authorized sources through the same typed IR including inline `query RUN TEXT`. Alpha-4 native sealed MCP also offers a short four-query form with explicit earlier-first scalar dependencies. | No arbitrary code / loops / generic browser actions; ad-hoc host programs cannot import views, and custom authorized recipes remain bounded. Scoped scalar source grants are separate from value or capture permissions. |
 | S05 Evidence / comparison | Derived frozen views, retention, normalized exports, explicit evidence scope and comparison contracts; real before/after DOM, storage, network and transport workflows. | Independent business postconditions and action driver still required; no global history recorder or persistent unlimited case database, no causal guarantee from time proximity. |
 | S06 Elements / CSS | Native hit-test, bounded role/state/box and open shadow, computed visibility blockers with candidate rule locations; explicitly owned layout probes. | Not a full Elements editor or exact general cascade winner/event-listener inspector; no closed shadow flattening, unrestricted DOM text or complete accessibility audit. |
 | S07 Application | Native named key presence, explicit numeric local/session and record projection for IDB/cache, script-visible cookie and SW metadata; named JSON read/same-shape comparison and exact-leaf sealed program. Actual DUEL storage/reload and HTTP 204 false-success cases. | No full key dump, HttpOnly value access, arbitrary IDB enumeration, hidden application values, storage mutation/reset or proof of which script wrote a value. |
@@ -38,7 +38,7 @@ not every historical workload has been repeated against the latest binary.
 | S09 Controlled simulation | Native new disposable sandbox lease, scoped offline/throttle/cache/viewport and limited style probes; safe ownership and cleanup checks. | No general interception/mock engine, interception ownership takeover, arbitrary write replay or changes to a borrowed page. |
 | S10 Sources | Derived exact ordinary v3 source map and pinned build manifest; actual passive exception-frame to explicit original source-label mapped segment anchor, same-script/document proof at arm and seal on isolated lease; explicit optional same-run HTTP metadata and independent source completeness (actual save rejection/valid retest). Native one-shot named local value observation with bounded opt-in shapes on explicit owner. | Not a complete debugger: indexed/section mapping, arbitrary/cross-source label reads, full async stacks, search, general step/pause/conditional/logpoint controls and arbitrary expressions are not comprehensive. |
 | S11 Probes | Native one-shot bounded local probes/cancellation and conservative pause ownership/recovery; scoped event watch and sealed evidence. | Continuous broad debugger instrumentation, arbitrary DOM/XHR/event breaks, general sampling and unambiguous coordination with every external debugger are not established. |
-| S12 Performance | Adapter explicit owned recording (including an existing Playwright page); derived trace windows, threads/frames, profile focus and named opt-in hotspots, repeated-window workbench and selected streaming large traces; separate native MCP reuses one pinned immutable local trace with bounded catalog and windows, tested on >32MiB. Actual TodoMVC independent trace/repair workflows. | No complete Trace Engine, arbitrary cross-process attribution/profiling or general large-file algorithm guarantee. Fine detail / live raw limits differ from streaming; raw source and symbols are only as good as captured evidence. |
+| S12 Performance | Adapter explicitly owned recording (including existing Playwright page); derived trace windows, threads/frames, profile focus, opt-in named hotspots and selected streaming large traces. Separate native MCP reuses one pinned immutable trace with bounded catalog and known-window batches. Real TodoMVC independent trace/repair workflows and actual Alpha-4 model-usage diagnosis. | No complete Trace Engine, arbitrary cross-process attribution/profiling or general large-file algorithm guarantee. Timeline-only reader accepts bounded ignored source-rundown strings; CPU/other reader limits remain unchanged. Raw source and symbols are only as good as captured evidence. |
 | S13 Memory | Adapter explicit owned V8 snapshots (including existing Playwright page) and independent action/retained state; derived class census/growth, selected heap graph domination/retention and bounded large class analysis. Actual repeated growth and repair workflows. | Larger structural inputs do not imply every graph analysis supports them. No automatic leak verdict, full allocation profiler or guaranteed low overhead during snapshots. |
 | S14 Additional panels | Native scoped CSP issue-notification summary even without a request row and exact selected-script V8 precise coverage; real DOM visibility and accessibility slices. | Both special owner modes can conservatively refuse unexpected browser target inventories even on a fresh profile; the later unified candidate passed both complete actual suites without weakening the guard. No complete Issues/Coverage panel, CSS coverage, Security/Animations/Media/Lighthouse or general audit. |
 
@@ -155,16 +155,23 @@ are distinct from model cost. These observations support usefulness and
 highlight remaining usability, not an overall speed/token win or an
 assertion that other tools cannot perform the same diagnoses.
 
+The later [actual model-usage report](actual-token-evaluation.md) directly
+measured total Codex input + output tokens and diagnostic elapsed time,
+including matched positive and negative results for the Alpha-4 development
+cycle. It does not retroactively measure those earlier blind task tokens or
+establish a universal advantage; actual repair and generic offline model
+usage remained blocked by the applicable platform policy.
+
 ## Publication and distribution state
 
 - `v0.1.0-alpha-2`: already public, unsigned, Windows x64 only; its package
   and checksum must not be overwritten by a later development binary.
-- Alpha-3 uses source label `0.1.0-alpha-3`; the release manifest binds
-  the exact build to the source commit. Local development candidates
-  still use explicit manifest identity; there is no npm publication.
-- Latest hosted [native/offline](https://github.com/aquaori/TraceGlint/actions/runs/53176425649)
-  and [live](https://github.com/aquaori/TraceGlint/actions/runs/53176425551)
-  jobs were on `87f19b6`, not this implementation checkpoint. Windows x64,
+- Alpha-4 uses source label `0.1.0-alpha-4`; the release manifest binds
+  the exact build to the source commit. The private source SDK/Node adapter
+  shares the Alpha-4 version identity; there is no npm publication.
+- Previously qualified Alpha-3 hosted [native/offline](https://github.com/aquaori/TraceGlint/actions/runs/53249609629)
+  and [live](https://github.com/aquaori/TraceGlint/actions/runs/53249609630)
+  jobs were on `a13d42f`, not Alpha-4. Windows x64,
   Linux x64 and macOS ARM64 native/offline passed. Actual Linux live local
   demo/reload and cleanup passed; macOS live navigation failed before
   document readiness despite native tests and a delayed local socket check.

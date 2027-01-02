@@ -1,6 +1,6 @@
 # How to qualify a local Windows x64 build
 
-A test is evidence for its stated scope, not for all of DevTools. The Windows x64 alpha is unsigned. Use the actual binary --version and the tag plus exact SHA-256 to identify the candidate. For Alpha-3, use the [release overview](release-alpha-3.md) and tagged checksum manifest; the older qualification sections below are historical evidence and refer to their own build identities. Unsigned checksums identify content, not the creator. Source uses Rust 2024; tested with rustc 1.100.1, Node 24.15, PowerShell 7 and installed Chrome 159. No external AI service, API key or browser profile is needed.
+A test is evidence for its stated scope, not for all of DevTools. The Windows x64 alpha is unsigned. Use the actual binary --version and the tag plus exact SHA-256 to identify the candidate. For Alpha-4, use the [release overview](release-alpha-4.md) and tagged checksum manifest; the older qualification sections below are historical evidence and refer to their own build identities. Unsigned checksums identify content, not the creator. Source uses Rust 2024; tested with rustc 1.100.1, Node 24.15, PowerShell 7 and installed Chrome 159. No external AI service, API key or browser profile is needed.
 
 ## First-run and test setup
 Use a dedicated source directory. Install Rust MSVC with its linker and a compatible Chrome separately. The public distribution contains neither Chrome nor JS test dependencies. Run in the extracted repository root:
