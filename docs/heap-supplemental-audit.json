@@ -1,0 +1,107 @@
+{
+  "scope": "Secondary deterministic receipt audit; no new capture/model/changed original scores",
+  "rows": [
+    {
+      "pair": "1798894288340-421aba0f",
+      "originalReceipt": "beta-sprint-heap-1798894288340-421aba0f.json",
+      "originalReceiptSHA": "b01c520fec187f0056d74f24fe0f7746baa398023454cd02a711395deca3330c",
+      "originalStrictComplete": true,
+      "originalClassWitness": true,
+      "originalSemantic": true,
+      "additionalIndependentEvidence": [
+        {
+          "file": "observation-004.json",
+          "actualSha256": "ad151f7dfe6b6a27ec9dc93eaccfaae0e36d6114c3cd078a2c0cfa2b9e2c9744",
+          "className": "RowShortcutBinding",
+          "counts": [
+            28,
+            92,
+            188
+          ],
+          "deltas": [
+            64,
+            96
+          ],
+          "cited": true,
+          "nativeExit": 5,
+          "nativeStatus": "ok",
+          "nativeVerdict": "unknown",
+          "brokerWasIncorrectlyMarkedError": true
+        },
+        {
+          "file": "observation-005.json",
+          "actualSha256": "4fefe9013030beed0b988b2b3fe72ab2389ff6780811585ec09c9bec22a84174",
+          "className": "RouteHintCache",
+          "counts": [
+            1,
+            1,
+            1
+          ],
+          "deltas": [
+            0,
+            0
+          ],
+          "cited": true,
+          "nativeExit": 5,
+          "nativeStatus": "ok",
+          "nativeVerdict": "unknown",
+          "brokerWasIncorrectlyMarkedError": true
+        }
+      ],
+      "supplementalClassWitness": true,
+      "supplementalComplete": true,
+      "interpretation": "Original evaluator immutable. Client broker errored on legitimate nonzero code5 because native status ok/verdict unknown was not treated as report; exact cited payload with SHA and independent raw V8 counts verifies class evidence, without asserting automatic leak verdict. Native lib.rs::exit_code explicitly returns 5 for verdict unknown. Both actual costs and agent-visible errors remain."
+    },
+    {
+      "pair": "1798894456124-f7c7ccf9",
+      "originalReceipt": "beta-sprint-heap-1798894456124-f7c7ccf9.json",
+      "originalReceiptSHA": "50640079454ccb93a98ed9273211a63e853ccad9e54391a06b6b18d103968d3c",
+      "originalStrictComplete": false,
+      "originalClassWitness": false,
+      "originalSemantic": true,
+      "additionalIndependentEvidence": [
+        {
+          "file": "observation-004.json",
+          "actualSha256": "4fefe9013030beed0b988b2b3fe72ab2389ff6780811585ec09c9bec22a84174",
+          "className": "RouteHintCache",
+          "counts": [
+            1,
+            1,
+            1
+          ],
+          "deltas": [
+            0,
+            0
+          ],
+          "cited": true,
+          "nativeExit": 5,
+          "nativeStatus": "ok",
+          "nativeVerdict": "unknown",
+          "brokerWasIncorrectlyMarkedError": true
+        },
+        {
+          "file": "observation-005.json",
+          "actualSha256": "9c7265cf0fbbe34fd875bae9ff5c65ec620e6c83fd72bd5a0b4a9e396292840c",
+          "className": "RowShortcutBinding",
+          "counts": [
+            18,
+            78,
+            118
+          ],
+          "deltas": [
+            60,
+            40
+          ],
+          "cited": true,
+          "nativeExit": 5,
+          "nativeStatus": "ok",
+          "nativeVerdict": "unknown",
+          "brokerWasIncorrectlyMarkedError": true
+        }
+      ],
+      "supplementalClassWitness": true,
+      "supplementalComplete": true,
+      "interpretation": "Original evaluator immutable. Client broker errored on legitimate nonzero code5 because native status ok/verdict unknown was not treated as report; exact cited payload with SHA and independent raw V8 counts verifies class evidence, without asserting automatic leak verdict. Native lib.rs::exit_code explicitly returns 5 for verdict unknown. Both actual costs and agent-visible errors remain."
+    }
+  ]
+}

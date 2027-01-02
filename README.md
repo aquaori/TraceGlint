@@ -1,72 +1,127 @@
-# TraceGlint
+<p align="center">
+  <img src="docs/assets/traceglint-logo.png" width="132" height="132" alt="TraceGlint logo">
+</p>
 
-**Programmable browser DevTools for AI agents.** Investigate a broken save, a slow interaction or a growing heap without dumping the entire browser session into your agent's context.
+<h1 align="center">TraceGlint</h1>
 
-TraceGlint is a small local Rust runtime. It observes a specific web-app action, returns queryable evidence and helps the agent verify a repair. Missing evidence remains unknown rather than being treated as success.
+<p align="center"><strong>English</strong> &nbsp;|&nbsp; <a href="README.zh-CN.md">简体中文</a></p>
 
-[Download Beta-1 for Windows x64](https://github.com/aquaori/TraceGlint/releases/download/v0.1.0-beta-1/traceglint-windows-x64.zip) | [Quick start](docs/portable-windows.md) | [Agent skill](skills/traceglint/SKILL.md) | [MCP](docs/native-mcp.md)
+<p align="center"><strong>Programmable browser DevTools for AI agents</strong></p>
 
-## Try it in minutes
+<p align="center">
+  Local browser inspection, programmable evidence queries, and application verification.
+</p>
 
-Download the ZIP and compare its SHA-256 with the [release checksums](https://github.com/aquaori/TraceGlint/releases/download/v0.1.0-beta-1/SHA256SUMS.json). Extract to an ordinary folder and open PowerShell there:
+<p align="center">
+  <a href="https://github.com/aquaori/TraceGlint/releases/tag/v0.1.0-beta-1"><img src="docs/assets/badge-release.svg" alt="Release beta-1"></a>
+  <a href="https://github.com/aquaori/TraceGlint/blob/v0.1.0-beta-1/LICENSE"><img src="docs/assets/badge-license.svg" alt="MIT license"></a>
+  <a href="https://github.com/aquaori/TraceGlint/blob/v0.1.0-beta-1/Cargo.toml"><img src="docs/assets/badge-rust.svg" alt="Built with Rust"></a>
+  <a href="https://github.com/aquaori/TraceGlint/releases/download/v0.1.0-beta-1/traceglint-windows-x64.zip"><img src="docs/assets/badge-platform.svg" alt="Portable Windows x64"></a>
+</p>
+
+<p align="center">
+  <a href="#quick-start"><strong>Get started ↓</strong></a>
+  &nbsp;·&nbsp; <a href="https://github.com/aquaori/TraceGlint/releases/tag/v0.1.0-beta-1">Release assets</a>
+  &nbsp;·&nbsp; <a href="https://github.com/aquaori/TraceGlint/blob/v0.1.0-beta-1/skills/traceglint/SKILL.md">Agent Skill</a>
+  &nbsp;·&nbsp; <a href="#benchmarks">Benchmarks</a>
+</p>
+
+<p align="center"><strong>5.3 MB standalone executable</strong> &nbsp;·&nbsp; <strong>~2.5 MB private memory*</strong> &nbsp;·&nbsp; <strong>Local Rust runtime</strong></p>
+
+<p align="center"><code>Network</code> &nbsp; <code>Console</code> &nbsp; <code>Performance</code> &nbsp; <code>Memory</code> &nbsp; <code>Storage</code> &nbsp; <code>Transport</code></p>
+
+## Overview
+
+TraceGlint is a lightweight Rust runtime that gives coding agents structured access to browser debugging evidence. It observes a selected Chromium test session through the Chrome DevTools Protocol (CDP), and can also analyze existing Chrome trace recordings and V8 heap snapshots offline.
+
+Rather than sending whole event logs or profile files into a model, an agent can filter, group and compose evidence locally. It can ask which requests failed, where the main thread spent time, which object classes grew, or whether a known application action changed the expected state. This reduces the evidence that needs to cross the tool/model boundary.
+
+The same core supports command-line tools, native MCP, and a typed TypeScript SDK. Glint provides a small query language for combining evidence from multiple observed sources.
+
+## Workflow
+
+TraceGlint follows a capture, query and verification workflow. In the built-in demonstration, the test server deliberately rejects the first save and returns HTTP 409. The controlled retest switches the handler to accept the same save. Network and Console queries show the change from 409 with one warning to 204 with no warnings; independently checking the server and reloading the page verifies that a record was actually stored.
+
+![Actual TraceGlint local demo: capture the POST save action, query HTTP 409 and 1 warning then 204 and 0 warnings, verify stored records increased from 0 to 1 and reload shows Saved](docs/assets/showcase-demo.svg)
+
+This distinction is important in application debugging: a request or assertion can succeed without establishing that the intended business state changed. TraceGlint gathers the evidence; the application state provides independent verification.
+
+## Quick start
+
+### npm
+
+Install and run with npm (Node.js 22+):
+
+~~~shell
+npm install -g traceglint
+traceglint doctor
+traceglint demo
+~~~
+
+The npm launcher selects the native Rust executable for the supported platform.
+
+### Portable executable (optional)
+
+[Download and extract the Windows x64 ZIP](https://github.com/aquaori/TraceGlint/releases/download/v0.1.0-beta-1/traceglint-windows-x64.zip) ([SHA-256](https://github.com/aquaori/TraceGlint/releases/download/v0.1.0-beta-1/SHA256SUMS.json)). With Chrome installed:
 
 ~~~powershell
 .\traceglint.exe doctor
 .\traceglint.exe demo
 ~~~
 
-No installer, Rust, Node or npm needed. The demo uses an installed Chrome/Chromium and a fresh disposable profile. It never connects to your daily browser. A clean Windows machine may need Microsoft's official x64 Visual C++ runtime.
+The portable executable runs without Node.js or a Rust toolchain. The demo uses a temporary browser profile and cleans it up afterward.
 
-The demo executes a real local save twice. The first request returns **409**, with the data unchanged; the second returns **204**, and an independent application check finds one saved record, including after reload. It closes its own browser and profile. [Expected output and setup](docs/portable-windows.md).
-
-## Investigate your app
-
-**A local test site**
+To observe your own running local app, launch an isolated test page at its actual address (the app server must already be running):
 
 ~~~powershell
 .\traceglint.exe launch http://127.0.0.1:5173/ --ttl 120
 ~~~
 
-Use your running local app's actual URL. Connect your existing test driver to the privately supplied ready endpoint, observe an action, then query the sealed result. The owned test browser is closed on detach or expiration. [Launch workflow](docs/launch.md) | [Existing isolated browser setup](docs/portable-windows.md#your-own-test-page)
-
-**A Chrome performance recording**
+For an existing Chrome performance recording:
 
 ~~~powershell
 .\traceglint.exe trace-focus recording.trace.json --hotspots
 ~~~
 
-Find the longest observed renderer-main task and its matching sampled CPU hotspots without manually searching process/thread IDs. A supported timeline window remains available as partial evidence if CPU attribution is unavailable. Use the reusable, bounded [timeline workbench](docs/large-imports.md) for multiple questions on one large trace. Raw recordings can contain private data; authorize them separately.
+[Local browser workflow](https://github.com/aquaori/TraceGlint/blob/v0.1.0-beta-1/docs/launch.md) &nbsp;·&nbsp; [Agent Skill](https://github.com/aquaori/TraceGlint/blob/v0.1.0-beta-1/skills/traceglint/SKILL.md)
 
-**A failed save, bad UI state or mixed symptoms**
+## Benchmarks
 
-TraceGlint can capture selected Network/Console events, inspect DOM and named storage, map selected exception frames, and observe authorized WebSocket, SSE or directly owned Worker metadata. It also reads V8 heap snapshots and estimates class growth/retention without declaring a leak automatically.
+![TodoMVC performance: paired totals, 55.3 percent fewer tokens, 43.3 percent less diagnostic time, 6 vs 77 observation calls](docs/assets/benchmark-performance-light.svg)
 
-Use the [complete save-and-reload example](docs/save-investigation.md). Do not infer a successful save from HTTP alone.
+![Retained observer footprint: approximately 2.5 MB private memory versus 139.5 MB and 13.6 MB working set versus 127.6 MB](docs/assets/benchmark-runtime-light.svg)
 
-## What it looks like in a real investigation
+*Private memory above is for the native MCP + daemon after the measured workload; browser and client excluded.*
 
-- **Aevia collaborative whiteboard:** real isolated Go backend, SQLite and two browser clients. An injected copied-source fault left the peer canvas blank even though the command was durably stored and visible after reload. An independent agent repaired it; actual two-way drawing, durable storage and reload passed the independent oracle. This was not a production bug, and the original project was untouched. [Experiment](docs/real-aevia.md#isolated-real-aevia-source-fault-blind-repair-post-alpha-2)
-- **Repeated questions about a 500 MB trace:** in one matched synthetic investigation, both independent agents answered all six questions correctly. The native workbench became ready in 4.6s versus 53.3s to construct the agent-authored Python/SQLite index, with roughly 89 MB versus 769 MB sampled private-memory peaks and no new analysis script. Total ready-to-score workflow time was much closer (169s vs 187s); later interactions were slower with TraceGlint and stdout was slightly larger. One matched pair, not universal superiority or a model-token benchmark. [Independent comparison](docs/agent-trace-paired.md)
+![Network diagnosis: average token use and diagnostic time at 3, 24, 96 and 384 request sizes](docs/assets/benchmark-network-light.svg)
 
-These examples validate particular workflows. Other tests compare [real browser request diagnosis](docs/agent-report-paired.md), [performance repairs](docs/agent-performance-pilot.md) and [memory repairs](docs/agent-memory-pilot.md) without claiming a general advantage over DevTools.
+![Heap growth investigation: model tokens and elapsed time for one strict matched pair](docs/assets/benchmark-heap-light.svg)
 
-The [real model-usage study](docs/actual-token-evaluation.md) measured actual Codex input + output tokens and complete read-only diagnosis time on matched tasks, with the same model and independent scoring. Three representative positive pairs from the Alpha-4 development cycle:
+![Local analysis of two genuine 22 MB Chrome trace recordings: tool time and peak working set compared with a reusable Python script](docs/assets/benchmark-trace-light.svg)
 
-| Diagnostic task | Fewer tokens | Less elapsed time |
-| --- | ---: | ---: |
-| 384-request local dashboard | 41.3% | 14.2% |
-| Real isolated Aevia collaboration | 52.9% | 30.8% |
-| Actual 640-item TodoMVC trace | 70.1% | 64.7% |
+Matched read-only agent diagnostics on Beta-1 versus Chrome DevTools MCP 1.17.0 with shared evidence access, using the same model and effort. [All 14 pairs, results and methodology →](docs/benchmark-beta-1.md)
 
-Both arms achieved the same correct answers in these pairs. The study includes all earlier negative results, models' chosen official MCP plus permitted common raw metadata fallbacks, permission blocks and exact tested development-build identities. No universal speed or token advantage, actual source-repair token comparison, Python token comparison, or claim about every DevTools capability follows. The tagged Windows release is independently qualified; the study is not a rerun on that exact tagged binary.
+## Capabilities
 
-## Choose the interface that fits
+### Network and Console
 
-- **CLI:** the standalone executable. Try [the short commands](docs/agent-entry.md), or discover the exact fields with capabilities sources and focused syntax with help glint.
-- **TypeScript SDK:** a thin typed API to the same engine, including launchTestPage, openEvidenceReader and openInvestigation. [SDK](sdk/README.md). The npm package has an offline local installation rehearsal, but is not published.
-- **MCP:** run the native executable with the host's explicit, narrow investigation grant. Configure your MCP host using the [copyable setup](docs/native-mcp.md). Use one short structured query for up to four related metadata questions (including selected earlier-result fields) and batches known windows on a separately pinned trace, without a browser.
+Inspect request metadata and captured console events from a known action. Filter HTTP 4xx/5xx responses, distinguish transport failures from returned status codes, group requests by path, and inspect authorized error context. For example, a failed save can be investigated by combining the failed request and its observed console warning.
 
-Simple questions can use ordinary queries; combine them only when it helps. Glint is optional:
+### Performance
+
+Analyze Chrome recordings by time window and thread. Find long instrumented tasks and sampled CPU hotspots, then narrow analysis to the relevant activity. The trace workbench reads an authorized local recording once to answer multiple bounded window queries without reopening the source for every question.
+
+### Memory
+
+Compare V8 heap snapshots to find growing classes and inspect retention paths. Repeated snapshots can help distinguish a stable cache from objects continuing to accumulate; retaining references provide evidence of why an object remains reachable.
+
+### Application state
+
+Inspect DOM and layout, selected storage entries, source-mapped stacks from a pinned build, and authorized WebSocket, SSE or owned Worker metadata. For example, correlate a chosen network response with a storage revision or investigate whether a reconnect was followed by observed message traffic. These sources complement an independent UI or server-state check.
+
+## Glint
+
+Glint expresses evidence selection and composition as a small program. A query can filter, count, group or select records; earlier scalar results can be referenced by later queries. Textual Glint and structured queries use the same bounded, typed Rust query implementation.
 
 ~~~glint
 let failures = network.requests | where status >= 400 | count
@@ -74,16 +129,68 @@ let warnings = console.events | where level == "warning" | count
 return {failures:failures.count,warnings:warnings.count}
 ~~~
 
-This is a single read-only query of one sealed, authorized capture, not a browser action or a causal verdict. [Glint quickstart](docs/glint-quickstart.md).
+This example returns two counts from the same observed run. In the first save capture, both are 1; after the controlled retry, both are 0. A compact result can be consumed directly by the agent instead of passing the full event history.
 
-Agents can load the included [TraceGlint skill](skills/traceglint/SKILL.md) instead of guessing commands. The [Agent workflow guide](docs/agent-entry.md) describes the entry points and exact permission boundaries.
+[Glint guide](https://github.com/aquaori/TraceGlint/blob/v0.1.0-beta-1/docs/glint-quickstart.md) &nbsp;·&nbsp; [Complete save investigation](https://github.com/aquaori/TraceGlint/blob/v0.1.0-beta-1/docs/save-investigation.md)
 
-## Lightweight, not zero-overhead
+## Integration and development
 
-The exact unsigned Beta-1 executable and archive sizes are in the tagged checksum manifest. In an Alpha-4 development candidate's matched Windows test, the native MCP + daemon used 3.12–3.85 MB of private memory after 20 HTTP requests and 240 logs; the optional Node MCP stack used 93.90–96.07 MB. These figures are scoped to that test and exclude Chrome and the external client, not a Chrome DevTools memory comparison. Capture itself can still affect browser performance, especially during bursts. Use short, selective observations. [Measurements](docs/interference.md) | [MCP resource tests](docs/native-mcp.md)
+### Interfaces
 
-## Scope and release status
+| Interface | Use |
+| --- | --- |
+| [CLI](https://github.com/aquaori/TraceGlint/blob/v0.1.0-beta-1/docs/agent-entry.md) | Interactive and scripted capture, inspection, and artifact analysis. |
+| [Native MCP](https://github.com/aquaori/TraceGlint/blob/v0.1.0-beta-1/docs/native-mcp.md) | Connect compatible coding agents to explicitly granted evidence through native stdio tools. |
+| [TypeScript SDK](https://github.com/aquaori/TraceGlint/blob/v0.1.0-beta-1/sdk/README.md) | Typed integration for test runners, agent hosts, and local investigation workflows. |
+| [Agent Skill](https://github.com/aquaori/TraceGlint/blob/v0.1.0-beta-1/skills/traceglint/SKILL.md) | Discoverable task-oriented instructions for using the engine effectively. |
 
-**Beta-1 (prerelease):** Windows x64, unsigned experimental software, Chrome/Chromium. Opt-in scoped error-header facts and approved Console fragments, structured sealed metadata queries, optional Glint guidance, and batched known-window trace queries are included. Exact authorization and completeness boundaries remain in the [Agent guide](docs/agent-entry.md) and [large-file guide](docs/large-imports.md). Prior hosted Alpha-3 Linux x64 and macOS ARM64 native/offline builds passed, as did a bounded Linux live-browser demonstration; they do not establish independent Beta-1 Linux/macOS package support. No Linux or macOS portable package is supplied and macOS live-browser qualification remains open. [Release details](docs/release-beta-1.md) | [Platform tests](docs/build-and-test.md).
+### Architecture
 
-TraceGlint is not all of Chrome DevTools or a browser automation engine. Use a dedicated isolated test page, not your signed-in browser. Actual values and raw profiles need separate permission; don't share credentials. A partial or expired observation is not proof of absence; stop before an independent reload and verify application behavior. [Capability matrix](docs/current-product-scope.md) | [Build from source](docs/build-and-test.md) | [Release verification](docs/release-validation.md) | [MIT license](LICENSE).
+TraceGlint separates the observation and analysis engine from the interfaces used by an agent. The Rust runtime manages the local CDP connection, scoped capture, evidence retention and analysis. Glint is compiled into a typed query/program IR, which operates on authorized evidence. Existing Trace and Heap files can be read by bounded local analyzers without launching a browser.
+
+- `src/`: Native runtime, CDP capture, typed query IR, profiling/heap analyzers and native MCP adapter.
+- `sdk/`: ESM implementation and TypeScript declarations for verified native execution and scoped evidence access.
+- `packaging/npm/`: Thin Node CLI and hash-pinned platform-native package preparation.
+- `skills/traceglint/`: Agent-facing documentation; `lab/`: Real-browser and artifact regression tests.
+
+For secondary development, use the SDK to embed ownership, queries and local analyzers in a host workflow, or connect the native MCP server to grant a controlled set of tools. New evidence sources or query operators belong in the shared Rust field/IR implementation, with source completeness, authorization and regression tests kept consistent.
+
+### Build from source
+
+Windows native development requires Rust 1.100.1, its MSVC linker and PowerShell 7. Clone the repository, choose the Beta-1 tag, and build the executable:
+
+~~~powershell
+git clone https://github.com/aquaori/TraceGlint.git
+cd TraceGlint
+git checkout v0.1.0-beta-1
+pwsh -NoProfile -File lab/release-build.ps1
+.\target\release\traceglint.exe doctor
+~~~
+
+For development checks (Node.js 22+ is required for the TypeScript/lab tooling):
+
+~~~powershell
+cargo test --locked
+npm ci --ignore-scripts
+npm run typecheck
+~~~
+
+A cached locked toolchain can build offline using `lab/release-build.ps1 -Offline`. The build script checks the native source identity and remaps machine-specific source paths. [Build and validation guide](https://github.com/aquaori/TraceGlint/blob/v0.1.0-beta-1/docs/build-and-test.md) includes lint, real-browser tests and release reproducibility.
+
+### Local npm packaging preview
+
+Developers can reproduce the private Windows package rehearsal from a qualified build using the documented source packaging scripts. The present preview consists of `traceglint-local-cli`, an exact-version `traceglint-native-win32-x64` package, and the optional `traceglint-evidence-sdk`. Packaging verifies the native binary hash and does not run install hooks.
+
+[Local npm packaging procedure](https://github.com/aquaori/TraceGlint/blob/v0.1.0-beta-1/packaging/npm/README.md) &nbsp;·&nbsp; [SDK examples](https://github.com/aquaori/TraceGlint/blob/v0.1.0-beta-1/sdk/README.md)
+
+## FAQ
+
+**Do I need Node.js or Rust?** The portable executable needs neither. The npm launcher needs Node.js 22+; compiling the native engine requires Rust.
+
+**Can I use an existing browser or Playwright test?** Yes. Attach to an explicitly authorized isolated test session, or let `launch` own a temporary browser. Use the [local browser workflow](https://github.com/aquaori/TraceGlint/blob/v0.1.0-beta-1/docs/launch.md) to choose the appropriate ownership and cleanup mode.
+
+**Can I analyze recordings without Chrome running?** Yes. The CLI can read local Chrome Trace and V8 Heap files; see [large artifact analysis](https://github.com/aquaori/TraceGlint/blob/v0.1.0-beta-1/docs/large-imports.md) for supported analyzers and limits.
+
+**Which platforms are available?** Beta-1 provides a Windows x64 portable release. Linux x64 passes the tagged native/live smoke tests; macOS ARM64 passes the native/offline tests. [Platform details](https://github.com/aquaori/TraceGlint/blob/v0.1.0-beta-1/docs/build-and-test.md).
+
+<p align="center"><a href="https://github.com/aquaori/TraceGlint/releases/tag/v0.1.0-beta-1">Releases</a> &nbsp;·&nbsp; <a href="https://github.com/aquaori/TraceGlint/blob/v0.1.0-beta-1/LICENSE">MIT</a></p>

@@ -1,0 +1,38 @@
+{
+  "createdUtc": "2027-01-02T12:57:11.8953470Z",
+  "method": "random initial scale order, reverse repeated scale order; per-scale arm orders fixed PLAN.json",
+  "rows": [
+    {
+      "scale": 3,
+      "trial": 1
+    },
+    {
+      "scale": 96,
+      "trial": 1
+    },
+    {
+      "scale": 24,
+      "trial": 1
+    },
+    {
+      "scale": 384,
+      "trial": 1
+    },
+    {
+      "scale": 384,
+      "trial": 2
+    },
+    {
+      "scale": 24,
+      "trial": 2
+    },
+    {
+      "scale": 96,
+      "trial": 2
+    },
+    {
+      "scale": 3,
+      "trial": 2
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "schema": "traceglint.beta-sprint-plan.v1",
+  "nativeSHA": "b9cd1057d68c6034d07097a18f1aaa4fc145a7e8aae2d6258b0d283b98480e8f",
+  "model": "gpt-5.6-luna",
+  "effort": "low",
+  "officialMcp": "1.17.0",
+  "hardware": {
+    "cpu": "AMD Ryzen 9 5900HX with Radeon Graphics        ",
+    "logicalCpus": 16,
+    "memoryBytes": 33719418880,
+    "os": "win32",
+    "release": "10.0.26300",
+    "node": "v24.15.0"
+  },
+  "orders": {
+    "performance": [
+      "official-first",
+      "native-first"
+    ],
+    "aevia": [
+      "native-first",
+      "official-first"
+    ],
+    "dashboard-3": [
+      "official-first",
+      "native-first"
+    ],
+    "dashboard-24": [
+      "official-first",
+      "native-first"
+    ],
+    "dashboard-96": [
+      "native-first",
+      "official-first"
+    ],
+    "dashboard-384": [
+      "native-first",
+      "official-first"
+    ],
+    "heap": [
+      "native-first",
+      "official-first"
+    ],
+    "larger-offline": [
+      "official-first",
+      "native-first"
+    ]
+  }
+}

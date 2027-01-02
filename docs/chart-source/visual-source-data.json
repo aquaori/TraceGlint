@@ -1,0 +1,127 @@
+{
+  "model": "gpt-5.6-luna",
+  "officialVersion": "1.17.0",
+  "nativeSHA": "b9cd1057d68c6034d07097a18f1aaa4fc145a7e8aae2d6258b0d283b98480e8f",
+  "resources": {
+    "source": {
+      "receipt": "beta-sprint-resources-1798895673478-c89671bc.json",
+      "sha256": "9c3e749f175353e7891922ac8e0a9f2b4ed2668b7a6aa83454514f5f05ff39ae"
+    },
+    "workload": {
+      "requests": 20,
+      "warnings": 240
+    },
+    "samples": [
+      {
+        "arm": "official",
+        "workingSetBytes": 127188992,
+        "privateBytes": 139276288
+      },
+      {
+        "arm": "native",
+        "workingSetBytes": 13647872,
+        "privateBytes": 2535424
+      },
+      {
+        "arm": "native",
+        "workingSetBytes": 13635584,
+        "privateBytes": 2514944
+      },
+      {
+        "arm": "official",
+        "workingSetBytes": 128032768,
+        "privateBytes": 139665408
+      }
+    ]
+  },
+  "trace": {
+    "scope": "Warm-cache tool-only time: ready + query + close, same file per pair, six known windows; native uses two smaller batches, Python one full batch; separate sampling waits.",
+    "trials": [
+      {
+        "receipt": "beta-sprint-larger-real-1798895640728-51c68151.json",
+        "sha256": "41db6fa27cedbb8066a00eadf46c4b656f4340316396c95467bac512f253527b",
+        "rawBytes": 21822899,
+        "rawSHA": "9755e0a2adb58153044ca010e5f84b23f3fc2b9c89ed528af3c196cb885affe7",
+        "measurements": [
+          {
+            "arm": "python",
+            "milliseconds": 338.4712000000002,
+            "peakWorkingSetBytes": 111448064
+          },
+          {
+            "arm": "native",
+            "milliseconds": 153.96079999999984,
+            "peakWorkingSetBytes": 5500928
+          }
+        ]
+      },
+      {
+        "receipt": "beta-sprint-larger-real-1798895644019-0f59e61a.json",
+        "sha256": "92354d6c39a0d0d5c9d4b744af1c600c307f453052f3a3afb58659d0c0deb6e2",
+        "rawBytes": 21713984,
+        "rawSHA": "b157d089a16edd0a3f89abece680f91402939f3d2af536b5e151d7f02b20cdd6",
+        "measurements": [
+          {
+            "arm": "native",
+            "milliseconds": 164.19710000000032,
+            "peakWorkingSetBytes": 5513216
+          },
+          {
+            "arm": "python",
+            "milliseconds": 339.4246999999996,
+            "peakWorkingSetBytes": 111767552
+          }
+        ]
+      }
+    ]
+  },
+  "demo": {
+    "source": {
+      "receipt": "readme-smoke-verification.json",
+      "sha256": "32e236c22a7cae5a9b85485eda651d25b6d646ccc283ac1faa4179447e754c68"
+    },
+    "before": {
+      "httpStatus": 409,
+      "requests": 1,
+      "warnings": 1
+    },
+    "after": {
+      "httpStatus": 204,
+      "requests": 1,
+      "warnings": 0
+    },
+    "independentReload": {
+      "documentLoads": 2,
+      "storedRecords": 1,
+      "visibleState": "Saved"
+    },
+    "cleanup": {
+      "fixtureStopped": true,
+      "privateBrowserClosed": true,
+      "temporaryProfileRemoved": true
+    },
+    "freshNpmVerification": {
+      "receipt": "quickstart-validation.json",
+      "sha256": "6fccf637ec2187033b029347bf917b7869692a82853ee1a9545efd9f92d7bf73",
+      "method": "POST",
+      "path": "/save",
+      "beforeStoredRecords": 0,
+      "afterStoredRecords": 1,
+      "independentReload": {
+        "documentLoads": 2,
+        "storedRecords": 1,
+        "visibleState": "Saved"
+      },
+      "beforeObserved": {
+        "httpStatus": 409,
+        "requests": 1,
+        "warnings": 1
+      },
+      "afterObserved": {
+        "httpStatus": 204,
+        "requests": 1,
+        "warnings": 0
+      }
+    }
+  }
+}
