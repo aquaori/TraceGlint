@@ -40,7 +40,7 @@ work. See the demo's returned status, not just the command exit code.
 For a local app that is already serving, the shortest isolated setup is:
 
 ~~~powershell
-.	raceglint.exe launch http://127.0.0.1:5173/ --ttl 120
+.\traceglint.exe launch http://127.0.0.1:5173/ --ttl 120
 ~~~
 
 Use your actual local URL and connect your own test driver to the private
