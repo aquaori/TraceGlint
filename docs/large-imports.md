@@ -29,7 +29,27 @@ The current development source includes a separate foreground `trace-workbench` 
 
 The operator selects one explicit file and an index payload budget of 16–128 MiB. The initial JSON line describes the opened immutable snapshot, available thread catalog/opt-in markers (bounded first 24/32), source losses and charged index memory. The owner can then write up to 64 newline-terminated JSON objects (at most 1024 bytes including LF), each with exactly `pid,tid,fromUs,toUs`. Each window is at most 120,000,000 microseconds. Each response is the same `trace-slice` JSON plus sequence and candidate-block/span statistics. EOF or the native 64-query limit returns a final closed receipt and releases all memory. On current development builds, the exact additional JSON line `{"op":"close"}` explicitly requests the same closure and returns `reason:"requested"`; no other close fields or authority are admitted. Use it in interactive Windows terminals rather than relying on Ctrl-Z being translated into EOF. Accumulated partial stays partial (exit 5), even though closure is successful. Invalid frame, budget excess or invalid artifact fails closed; there is no fallback to a truncated index. A partial source or empty interval is still partial/unknown. Windows denies concurrent writers during initial read using the existing reader contract; after successful validation the input handle closes. Renaming/replacing the original path after opening does not change this snapshot; re-open explicitly to analyze replacement data. This is not a file-change monitor or hash-based identity across sessions.
 
-For a shell batch of two known windows in PowerShell (use actual local test file/thread/marks):
+**Post-Alpha-3 compact known-window batch:** if several windows are
+already known, send one JSONL frame:
+
+~~~json
+{"op":"batch","windows":[{"pid":7,"tid":9,"fromUs":0,"toUs":1000},{"pid":7,"tid":9,"fromUs":200,"toUs":400}]}
+~~~
+
+One to six windows are accepted, with the same per-window validation and
+64-window session quota. The compact ordered reply shares file/index facts
+once and retains each window's exact status, evidence, sequence and
+candidate-block/span counts. The entire requested batch must fit the
+bounded output; narrower groups may be required. Malformed groups are
+refused before any result, no partial admission to make a quota fit.
+Close/EOF behavior and cumulative partial are unchanged. The post-Alpha-3
+SDK has `queryMany(windows)` and explicit native offline MCP has
+`traceglint_trace_windows` for the same known-window operation. These
+do not add a file path, browser or automatic query authority. For adaptive
+questions whose next bounds depend on earlier evidence continue using
+single windows; no claim that this removes necessary agent reasoning.
+
+For a shell sequence of individually returned known windows in PowerShell (compatible with Alpha-3; use actual local test file/thread/marks):
 
 ```powershell
 $requests = @(

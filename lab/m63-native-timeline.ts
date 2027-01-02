@@ -62,15 +62,15 @@ try{
  const malformed=join(dir,'malformed.json'),raw=Buffer.from('{"traceEvents":[}')
  writeFileSync(malformed,raw);negative.push(deny({...orig,trace:{path:malformed,sha256:sha(raw),bytes:raw.length}},'ARTIFACT_FORMAT'))
  for(const protocol of ['2025-11-25','2026-07-28']){
-  const max=protocol==='2025-11-25'?4:5,target=save(grant(max)),client=new Client({name:'timeline-official-oracle',version:'0.1'},{versionNegotiation:{mode:protocol==='2025-11-25'?'legacy':{pin:protocol}}})
+  const max=protocol==='2025-11-25'?8:9,target=save(grant(max)),client=new Client({name:'timeline-official-oracle',version:'0.1'},{versionNegotiation:{mode:protocol==='2025-11-25'?'legacy':{pin:protocol}}})
   const transport=new StdioClientTransport({command:bin,args:['mcp','--timeline-manifest',target],env:{TRACEGLINT_SESSION:sessionCanary},stderr:'pipe'})
   const before=performance.now();let id=0,renamed=false
   try{
    await client.connect(transport);const connectMs=performance.now()-before;id=transport.pid;assert.ok(Number.isSafeInteger(id)&&id>0)
    assert.equal(client.getNegotiatedProtocolVersion(),protocol)
    const tools=(await client.listTools()).tools;safe(tools)
-   assert.deepEqual(tools.map((t:any)=>t.name),['traceglint_trace_catalog','traceglint_trace_window'])
-   assert.ok(tools.every((t:any)=>t.annotations.readOnlyHint&&t.inputSchema.additionalProperties===false));assert.equal(tools[1].annotations.idempotentHint,false)
+   assert.deepEqual(tools.map((t:any)=>t.name),['traceglint_trace_catalog','traceglint_trace_window','traceglint_trace_windows'])
+   assert.ok(tools.every((t:any)=>t.annotations.readOnlyHint&&t.inputSchema.additionalProperties===false));assert.equal(tools[1].annotations.idempotentHint,false);assert.equal(tools[2].annotations.idempotentHint,false)
    const call=(name:string,args:object={})=>client.callTool({name:'traceglint_'+name,arguments:args})
    const first=good(await call('trace_catalog'))
    assert.equal(first.fileBytes,fsStats.bytes);assert.equal(first.recordCount,fsStats.records);assert.equal(first.verifiedRawSha256,fsStats.sha256);assert.equal(first.digestSource,'same-parse-stream')
@@ -89,21 +89,35 @@ try{
    renameSync(file,backup);renamed=true
    const changed=readFileSync(backup);const pos=changed.indexOf(Buffer.from('"dur":400'));assert.ok(pos>0);changed[pos+'"dur":'.length]=0x35
    assert.notEqual(sha(changed),fsStats.sha256);writeFileSync(file,changed,{flag:'wx'});assert.equal(changed.length,fsStats.bytes)
-   const rows=[]
+   const rows=[];let singleBytes=0
    for(const [i,q]of questions.entries()){
-    const expected=oracle(q),t=performance.now(),r=good(await call('trace_window',q)),ms=performance.now()-t,w=r.window
+    const expected=oracle(q),t=performance.now(),raw=await call('trace_window',q),r=good(raw),ms=performance.now()-t,w=r.window;singleBytes+=Buffer.byteLength(JSON.stringify(raw))
     assert.equal(r.verifiedRawSha256,fsStats.sha256);assert.equal(r.workbench.sequence,i+1);assert.equal(r.workbench.sourceReads,1);assert.equal(r.remainingQueries,max-i-1)
     assert.equal(w.matchedSpans,expected.matchedSpans);assert.equal(w.observedInstrumentedWallUnionUs,expected.observedInstrumentedWallUnionUs);assert.equal(w.largestClippedRunTaskUs,expected.largestClippedRunTaskUs)
     assert.deepEqual(Object.fromEntries(w.inclusiveUsMayOverlap.map((c:any)=>[c.kind,c.us])),expected.cost)
     assert.equal(r.status,i===3?'partial':'ok');assert.equal(r.state,i+1===max?'closed':'ready')
     rows.push({q,ms,status:r.status,window:w,workbench:r.workbench,remaining:r.remainingQueries})
    }
-   const after=good(await call('trace_catalog'));assert.equal(after.remainingQueries,max-4)
-   if(max===4){assert.equal(after.state,'closed');refused(await call('trace_window',questions[0]),'WORKBENCH_CLOSED')}
+   refused(await call('trace_windows',{windows:[]}),'INVALID_INPUT')
+   refused(await call('trace_windows',{windows:[questions[0],{...questions[1],toUs:questions[1].fromUs}]}),'INVALID_INPUT')
+   refused(await call('trace_windows',{windows:[{...questions[0],path:malformed}]}),'INVALID_INPUT')
+   refused(await call('trace_windows',{windows:Array(7).fill(questions[0])}),'INVALID_INPUT')
+   refused(await call('trace_windows',{windows:Array(max-4+1).fill(questions[0])}),'QUERY_LIMIT')
+   const prior=good(await call('trace_catalog'));assert.equal(prior.remainingQueries,max-4)
+   const batchRaw=await call('trace_windows',{windows:questions}),br=good(batchRaw)
+   assert.equal(br.schema,'traceglint.timeline-batch.v1');assert.equal(br.verifiedRawSha256,fsStats.sha256);assert.equal(br.sourceReads,1);assert.equal(br.status,'partial');assert.equal(br.remainingQueries,max-8)
+   assert.equal(br.windows.length,4)
+   for(const [i,b]of br.windows.entries()){
+    assert.deepEqual(b.window,rows[i].window);assert.equal(b.status,rows[i].status)
+    assert.deepEqual(b.workbench,{...rows[i].workbench,sequence:i+5})
+   }
+   const batchBytes=Buffer.byteLength(JSON.stringify(batchRaw));assert.ok(batchBytes<singleBytes)
+   const after=good(await call('trace_catalog'));assert.equal(after.remainingQueries,max-8)
+   if(max===8){assert.equal(after.state,'closed');refused(await call('trace_window',questions[0]),'WORKBENCH_CLOSED');refused(await call('trace_windows',{windows:[questions[0]]}),'WORKBENCH_CLOSED')}
    else assert.equal(after.state,'ready')
    const memAfter=memory(id)
    const changedStartup=deny(orig,'ARTIFACT_MISMATCH')
-   reports.push({protocol,connectMs,toolDefinitions:tools.map((t:any)=>t.name),toolDefinitionBytes:Buffer.byteLength(JSON.stringify(tools)),catalogThreads:threads.length,catalogMarks:marks.length,rows,memReady,memAfter,changedStartup,queryBudgetClosed:max===4,clientPidExited:false})
+   reports.push({protocol,connectMs,toolDefinitions:tools.map((t:any)=>t.name),toolDefinitionBytes:Buffer.byteLength(JSON.stringify(tools)),catalogThreads:threads.length,catalogMarks:marks.length,rows,memReady,memAfter,changedStartup,queryBudgetClosed:max===8,clientPidExited:false,batch:{queries:4,batches:1,individualCalls:4,individualResponseBytes:singleBytes,batchResponseBytes:batchBytes,allExact:true,rejectedWithoutBudgetConsumption:true}})
   }finally{
    await client.close()
    if(id)await gone(id)
@@ -111,13 +125,40 @@ try{
   }
   reports.at(-1).clientPidExited=true
  }
+ // Exercise raw CLI batches and one SDK invocation on the same restored 48 MB trace.
+ const inputBatch={op:'batch',windows:questions},inputClose={op:'close'}
+ const runCli=(input:any[])=>{
+  const lines=input.map(v=>JSON.stringify(v)).join('\n')+'\n'
+  const r=spawnSync(bin,['trace-workbench',realpathSync.native(file),'--memory-mib','32'],{env:{...process.env,TRACEGLINT_SESSION:sessionCanary},encoding:'utf8',input:lines,windowsHide:true,timeout:15000,maxBuffer:65536})
+  assert.ifError(r.error);assert.equal(r.status,5,r.stderr);assert.equal(r.stderr,'');safe(r.stdout)
+  const frames=r.stdout.trim().split(/\r?\n/).map(x=>JSON.parse(x));assert.equal(frames[0].state,'ready')
+  assert.equal(frames.at(-1).reason,'requested');assert.equal(frames.at(-1).queries,4);assert.equal(frames.at(-1).status,'partial')
+  return {inputBytes:Buffer.byteLength(lines),outputBytes:Buffer.byteLength(r.stdout),frames:frames.slice(1,-1)}
+ }
+ const singles=runCli([...questions,inputClose]),grouped=runCli([inputBatch,inputClose])
+ assert.equal(grouped.frames.length,1);assert.equal(grouped.frames[0].schema,'traceglint.timeline-batch.v1');assert.equal(grouped.frames[0].sourceReads,1)
+ assert.deepEqual(grouped.frames[0].windows,singles.frames.map(x=>({status:x.status,window:x.window,workbench:x.workbench})))
+ assert.ok(grouped.outputBytes<singles.outputBytes)
+ const {openTimelineWorkbench}=await import('../sdk/evidence.mjs')
+ const sdk=await openTimelineWorkbench({executable:realpathSync.native(bin),sha256:nativeSHA,trace:realpathSync.native(file),memoryMiB:32,maxQueries:5})
+ let sdkResult:any
+ try{
+  await assert.rejects(sdk.queryMany([]),(e:any)=>e.code==='INVALID_INPUT')
+  await assert.rejects(sdk.queryMany([questions[0],{...questions[1],toUs:questions[1].fromUs}]),(e:any)=>e.code==='INVALID_INPUT')
+  const many=await sdk.queryMany(questions);assert.equal(many.status,'partial');assert.equal(many.sourceReads,1)
+  assert.deepEqual(many.windows,grouped.frames[0].windows)
+  await assert.rejects(sdk.queryMany([questions[0],questions[1]]),(e:any)=>e.code==='TIMELINE_QUERY_LIMIT')
+  const one=await sdk.query(questions[0]);assert.deepEqual(one.window,many.windows[0].window);assert.equal(one.workbench.sequence,5)
+  sdkResult={windows:4,batchCalls:1,postBatchSingleVerified:true,close:await sdk.close(),negativeBeforeExecution:true};assert.equal(sdkResult.close.queries,5)
+ }finally{await sdk.close().catch(()=>{})}
+ const batchParity={cli:{individualFrames:4,batchFrames:1,individualInputBytes:singles.inputBytes,batchInputBytes:grouped.inputBytes,individualOutputBytes:singles.outputBytes,batchOutputBytes:grouped.outputBytes,allExact:true},sdk:sdkResult}
  // The actual stdio server handles clean EOF while workbench still exists.
  const last=save(grant(4)),eof=spawnSync(bin,['mcp','--timeline-manifest',last],{env:{...process.env,TRACEGLINT_SESSION:sessionCanary},encoding:'utf8',input:'',timeout:15000,windowsHide:true})
  assert.ifError(eof.error);assert.equal(eof.status,0);assert.equal(eof.stdout,'');assert.equal(eof.stderr,'')
  assert.equal(sha(readFileSync(file)),fsStats.sha256)
  const receipt='output/m63-native-timeline-'+Date.now()+'.json'
- writeFileSync(receipt,JSON.stringify({schema:'traceglint.m63-native-timeline.v1',nativeSHA,trace:fsStats,negative,actualOfficialClient:reports,cleanRawEOF:true,scope:'Standard synthetic trace, real native stdio official MCP clients. Local transfer timing includes client. Not a competitive or model-token benchmark.'},null,2)+'\n',{flag:'wx'})
- console.log(JSON.stringify({receipt,trace:fsStats,protocols:reports.map(r=>({protocol:r.protocol,connectMs:r.connectMs,queries:r.rows.length,memReady:r.memReady,memAfter:r.memAfter,clientPidExited:r.clientPidExited})),negative,cleanRawEOF:true}))
+ writeFileSync(receipt,JSON.stringify({schema:'traceglint.m63-native-timeline.v1',nativeSHA,trace:fsStats,negative,actualOfficialClient:reports,batchParity,cleanRawEOF:true,scope:'Standard synthetic trace, real native stdio official MCP clients. Local transfer timing includes client. Not a competitive or model-token benchmark.'},null,2)+'\n',{flag:'wx'})
+ console.log(JSON.stringify({receipt,trace:fsStats,protocols:reports.map(r=>({protocol:r.protocol,connectMs:r.connectMs,queries:r.rows.length,batch:r.batch,memReady:r.memReady,memAfter:r.memAfter,clientPidExited:r.clientPidExited})),negative,batchParity,cleanRawEOF:true}))
 }finally{
  const actual=realpathSync.native(dir);assert.equal(dirname(actual),root);assert.ok(basename(actual).startsWith('m63-timeline-'))
  const walk=(p:string)=>{for(const n of readdirSync(p)){const q=join(p,n),f=lstatSync(q);assert.ok(!f.isSymbolicLink());if(f.isDirectory())walk(q)}};walk(actual);rmSync(actual,{recursive:true,force:false})

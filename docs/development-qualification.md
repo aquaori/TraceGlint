@@ -443,3 +443,31 @@ and separately explicit SDK/MCP scoped host source grant; generic catalog
 excludes every advanced source by the shared predicate. Query fields
 always represent actual witnessed events; absence is not claimed on a
 partial or unobserved source. Local-only work, not Alpha-3 release asset.
+
+## Post-Alpha-3 compact known-window group (M71)
+
+Actual same-file 48,050,754 B / 500,070 record standard synthetic Trace,
+exact same immutable native timeline index and four fixed known windows.
+Actual official MCP both protocol versions used individual window calls
+then one group against retained original bytes after source path
+replacement. All four window bodies/costs, status, sequence and candidate
+counts matched independent oracle and each individual result. Observed
+response-object bytes 6,590 -> 4,194 (36.4% lower) and 6,998 -> 4,294
+(38.6% lower), four observed tool invocations -> one. Native CLI actual
+complete stdout including its same ready/close 14,450 -> 6,201 bytes
+(57.1% lower), input219 -> 246 bytes, 4 window frames -> 1. The new
+result removes repeated catalog/base facts, not observed interval values.
+Actual SDK queryMany equivalence, invalid/over-budget no execution, valid
+post-group single query and partial EOF verified. Real CLI22 cases
+include old window/close/EOF, mixed partial batch, 64 quota closes on
+window count, over-limit and malformed whole group/forbidden path
+refusals. Old ordinary SDK/CLI regression passed. This is a deterministic
+known-window tool-protocol improvement, not another independent agent
+test, model-token measure or proof that progressive questions on a 500MB
+trace can be batched. The source remains immutable and each window
+consumes the existing grant; no new path, live session, authority or
+algorithm performance claim. Actual local receipts
+m63-native-timeline-1798871414904.json, m67-workbench-close-1798871404671.json,
+m25-timeline-workbench-1798871415783.json; raw native SHA
+f881fb5616ab889e924155efe2eb620b747c8c196180d34cf8883782c9be8ab8
+5,071,872 bytes (5.072 MB). Historical Alpha-3 package unchanged.

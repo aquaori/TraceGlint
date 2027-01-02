@@ -2,7 +2,7 @@
 //! path-taking tools or raw content. The same native workbench serves every query.
 use super::mcp_protocol::{fields, tool_def};
 use super::*;
-use traceglint::large_trace::{SESSION_QUERIES, TimelineWorkbench};
+use traceglint::large_trace::{MAX_BATCH_WINDOWS, SESSION_QUERIES, TimelineWorkbench, WindowQuery};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -24,11 +24,8 @@ struct Manifest {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct WindowArgs {
-    pid: u32,
-    tid: u32,
-    from_us: u64,
-    to_us: u64,
+struct WindowsArgs {
+    windows: Vec<WindowQuery>,
 }
 const PAGE: usize = 6;
 fn artifact_fault(e: traceglint::Error) -> Fault {
@@ -123,6 +120,24 @@ impl Reader {
                 true,
                 false,
             ),
+            tool_def(
+                "trace_windows",
+                "Compare known timeline windows",
+                "Query one to six already-known windows on the same pinned index in one compact reply. Results preserve input order, individual status, and sequence; each window consumes one query. Empty/partial remains unknown. Use individual windows for adaptive questions.",
+                fields(
+                    json!({"windows":{"type":"array","minItems":1,"maxItems":MAX_BATCH_WINDOWS,"items":{
+                        "type":"object","additionalProperties":false,"required":["pid","tid","fromUs","toUs"],"properties":{
+                            "pid":{"type":"integer","minimum":0,"maximum":u32::MAX},
+                            "tid":{"type":"integer","minimum":0,"maximum":u32::MAX},
+                            "fromUs":{"type":"integer","minimum":0,"maximum":SAFE},
+                            "toUs":{"type":"integer","minimum":1,"maximum":SAFE}
+                        }
+                    }}}),
+                    &["windows"],
+                ),
+                true,
+                false,
+            ),
         ]
     }
     fn section(&self, key: &str, offset: usize) -> R<(Value, Value)> {
@@ -162,9 +177,9 @@ impl Reader {
                 Ok(v)
             }
             "traceglint_trace_window" => {
-                let q: WindowArgs =
+                let q: WindowQuery =
                     serde_json::from_value(args.clone()).map_err(|_| "INVALID_INPUT")?;
-                if q.to_us > SAFE || q.to_us <= q.from_us || q.to_us - q.from_us > 120_000_000 {
+                if !q.bounded() {
                     return Err("INVALID_INPUT".into());
                 }
                 let w = self.workbench.as_mut().ok_or("WORKBENCH_CLOSED")?;
@@ -192,6 +207,40 @@ impl Reader {
                     "state":if self.workbench.is_some(){"ready"}else{"closed"},
                     "scope":result["scope"]
                 }))
+            }
+            "traceglint_trace_windows" => {
+                let args: WindowsArgs =
+                    serde_json::from_value(args.clone()).map_err(|_| "INVALID_INPUT")?;
+                if args.windows.is_empty()
+                    || args.windows.len() > MAX_BATCH_WINDOWS
+                    || args.windows.iter().any(|q| !q.bounded())
+                {
+                    return Err("INVALID_INPUT".into());
+                }
+                let w = self.workbench.as_mut().ok_or("WORKBENCH_CLOSED")?;
+                if args.windows.len() > self.remaining {
+                    return Err("QUERY_LIMIT".into());
+                }
+                let result = match w.query_batch(&args.windows) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        self.close();
+                        return Err(artifact_fault(e));
+                    }
+                };
+                self.remaining -= args.windows.len();
+                if self.remaining == 0 {
+                    self.workbench.take();
+                }
+                let mut result = result;
+                result["verifiedRawSha256"] = self.ready["verifiedRawSha256"].clone();
+                result["remainingQueries"] = json!(self.remaining);
+                result["state"] = json!(if self.workbench.is_some() {
+                    "ready"
+                } else {
+                    "closed"
+                });
+                Ok(result)
             }
             _ => Err("INVALID_INPUT".into()),
         }

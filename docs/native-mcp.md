@@ -297,6 +297,16 @@ file path in the tools.
   This mode does not provide heap, raw trace text, arbitrary searches,
   recording or general profiling access.
 
+- **traceglint_trace_windows** (post-Alpha-3 only) accepts one to six
+  already-known `windows`, each with the same `pid,tid,fromUs,toUs`.
+  One ordered compact result shares metadata, preserving individual
+  exact window status and sequence; each window consumes one remaining
+  query. Reject invalid or over-budget groups before consuming any;
+  actual analysis failure closes the index as before. Results that
+  cannot fit the bounded output must use a smaller valid group. No file
+  or browser authority is added. Use adaptive single-window analysis
+  when the next question depends on the earlier answer.
+
 The native index is immutable. SHA-256 is calculated over the actual
 bounded parse stream, using the same opened file, exactly the admitted
 length, and before/after metadata verification. No answer is exposed

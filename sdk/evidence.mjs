@@ -356,6 +356,15 @@ function timelineWindow(v,summary,q,seq){
  if((max===null)===seen.has('RunTask'))stop('INCONSISTENT_EVIDENCE')
  return deepFreeze({status:v.status,window:{...q,role:w.role,matchedSpans:n,observedInstrumentedWallUnionUs:union,largestClippedRunTaskUs:max,inclusiveUsMayOverlap:cost,peakDisjointIntervals:w.peakDisjointIntervals},workbench:{...p}})
 }
+function timelineBatch(v,summary,windows,first){
+ if(!exactKeys(v,['schema','status','fileBytes','recordCount','unusableOrUnpaired','threadCount','sourceReads','windows','scope'])||v.schema!=='traceglint.timeline-batch.v1'||v.fileBytes!==summary.fileBytes||v.recordCount!==summary.recordCount||v.unusableOrUnpaired!==summary.unusableOrUnpaired||v.threadCount!==summary.threadCount||v.sourceReads!==1||!Array.isArray(v.windows)||v.windows.length!==windows.length||typeof v.scope!=='string'||Buffer.byteLength(v.scope)>256)stop('INVALID_EVIDENCE')
+ const r=v.windows.map((item,i)=>{
+  if(!exactKeys(item,['status','window','workbench']))stop('INVALID_EVIDENCE')
+  return timelineWindow({schema:'traceglint.streaming-timeline.v1',fileBytes:v.fileBytes,recordCount:v.recordCount,unusableOrUnpaired:v.unusableOrUnpaired,threadCount:v.threadCount,...item},summary,windows[i],first+i)
+ })
+ if(v.status!==(r.some(w=>w.status==='partial')?'partial':'ok'))stop('INCONSISTENT_EVIDENCE')
+ return deepFreeze({status:v.status,sourceReads:1,windows:r})
+}
 function traceChild(exe,trace,budget){
  const env={...process.env};delete env.TRACEGLINT_SESSION
  const child=spawn(exe,['trace-workbench',trace,'--memory-mib',String(budget)],{env,windowsHide:true,stdio:['pipe','pipe','ignore']})
@@ -413,6 +422,18 @@ export async function openTimelineWorkbench(options){
    active();if(count>=maxQueries)stop('TIMELINE_QUERY_LIMIT');const checked=windowGrant(q);busy=true
    try{pipe.send(checked);const r=timelineWindow(await pipe.next(10000),summary,checked,count+1);count++;partial||=r.status==='partial';return r}
    catch(e){failed=true;pipe.abort();await pipe.finish().catch(()=>{});throw e}
+   finally{busy=false}
+  },
+  queryMany:async windows=>{
+   active()
+   if(!Array.isArray(windows)||windows.length<1||windows.length>6)stop('INVALID_INPUT')
+   if(count+windows.length>maxQueries)stop('TIMELINE_QUERY_LIMIT')
+   const checked=Array.from(windows,windowGrant);busy=true
+   try{
+    pipe.send({op:'batch',windows:checked})
+    const r=timelineBatch(await pipe.next(10000),summary,checked,count+1)
+    count+=checked.length;partial||=r.status==='partial';return r
+   }catch(e){failed=true;pipe.abort();await pipe.finish().catch(()=>{});throw e}
    finally{busy=false}
   },
   close:async()=>{

@@ -90,9 +90,12 @@ export interface TimelineSummary {
  readonly index:Readonly<{sourceReads:1;spans:number;blocks:number;payloadBytes:number;budgetBytes:number;maxQueries:number;immutableSnapshot:true;blockOrder:'original'}>;
 }
 export interface TimelineResult {readonly status:EvidenceStatus;readonly window:Readonly<TimelineQuery&{role:TimelineRole|null;matchedSpans:number;observedInstrumentedWallUnionUs:number|null;largestClippedRunTaskUs:number|null;inclusiveUsMayOverlap:readonly Readonly<{kind:TimelineKind;us:number}>[];peakDisjointIntervals:number}>;readonly workbench:Readonly<{sequence:number;sourceReads:1;candidateBlocks:number;candidateSpans:number}>}
+export interface TimelineBatchResult {readonly status:EvidenceStatus;readonly sourceReads:1;readonly windows:readonly TimelineResult[]}
 export function openTimelineWorkbench(options:TimelineWorkbenchOptions):Promise<Readonly<{
  summary:TimelineSummary;
  query(q:TimelineQuery):Promise<TimelineResult>;
+ /** One to six already-known windows; each consumes one query from the same bound. */
+ queryMany(windows:readonly TimelineQuery[]):Promise<TimelineBatchResult>;
  /** Verify close and release the child; close after each bounded investigation. */
  close():Promise<Readonly<{status:EvidenceStatus;queries:number;reason:'eof'|'query-limit'}>>;
 }>>;

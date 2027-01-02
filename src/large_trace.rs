@@ -781,21 +781,39 @@ fn focus_file(file: &mut File, bytes: u64, mark: Option<&str>, hotspots: bool) -
     Ok(result)
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct WindowQuery {
-    pid: u32,
-    tid: u32,
-    from_us: u64,
-    to_us: u64,
+pub struct WindowQuery {
+    pub pid: u32,
+    pub tid: u32,
+    pub from_us: u64,
+    pub to_us: u64,
+}
+impl WindowQuery {
+    pub fn bounded(&self) -> bool {
+        self.to_us <= 9_007_199_254_740_991
+            && self.to_us > self.from_us
+            && self.to_us - self.from_us <= 120_000_000
+    }
 }
 /// A foreground workbench on a pseudo-terminal may not receive an ordinary
-/// pipe EOF. Operational close is the only non-window frame; it adds no file,
-/// browser or command authority and accepts no other fields.
+/// pipe EOF. Close and bounded known-window batch add no file, browser,
+/// command or capture authority; their framing is strictly typed.
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum WorkbenchOp {
     Close,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum BatchOp {
+    Batch,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BatchFrame {
+    op: BatchOp,
+    windows: Vec<WindowQuery>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -807,6 +825,7 @@ struct CloseFrame {
 enum WorkbenchFrame {
     Query(WindowQuery),
     Close(CloseFrame),
+    Batch(BatchFrame),
 }
 const SESSION_IO: crate::Error = crate::Error(
     "ARTIFACT_SESSION_IO",
@@ -814,6 +833,11 @@ const SESSION_IO: crate::Error = crate::Error(
 );
 const SESSION_LINE: u64 = 1024;
 pub const SESSION_QUERIES: usize = 64;
+pub const MAX_BATCH_WINDOWS: usize = 6;
+// Leave room for the MCP structured + text envelope and transport fields.
+// A bounded batch never evicts old evidence or returns a partial batch due
+// to output framing; use smaller batches if the complete output cannot fit.
+const BATCH_BYTES: usize = 3500;
 fn write_frame(out: &mut impl Write, v: &Value) -> Result<()> {
     let text = v.to_string();
     if text.len() >= 8192 {
@@ -920,22 +944,84 @@ impl TimelineWorkbench {
         }
         Ok(opened)
     }
-    pub fn query(&mut self, pid: u32, tid: u32, from: u64, to: u64) -> Result<Value> {
-        if self.served == SESSION_QUERIES {
-            return Err(LIMIT);
-        }
+    fn window_evidence(&self, q: WindowQuery, sequence: usize, status: &Value) -> Result<Value> {
         let s = &self.scan;
-        let mut w = Window::new(pid, tid, from, to)?;
+        let mut w = Window::new(q.pid, q.tid, q.from_us, q.to_us)?;
         let (blocks, inspected) = s
             .index
             .as_ref()
             .ok_or(LIMIT)?
-            .window(s.tracks.get(&(pid, tid)).map(|t| t.slot), &mut w)?;
-        let mut o = base(s, self.bytes);
+            .window(s.tracks.get(&(q.pid, q.tid)).map(|t| t.slot), &mut w)?;
+        let mut o = json!({"status":status});
         window_result(s, &w, &mut o);
+        o["workbench"] = json!({"sequence":sequence,"sourceReads":1,"candidateBlocks":blocks,"candidateSpans":inspected});
+        Ok(o)
+    }
+    pub fn query(&mut self, pid: u32, tid: u32, from: u64, to: u64) -> Result<Value> {
+        if self.served == SESSION_QUERIES {
+            return Err(LIMIT);
+        }
+        let mut o = base(&self.scan, self.bytes);
+        let window = self.window_evidence(
+            WindowQuery {
+                pid,
+                tid,
+                from_us: from,
+                to_us: to,
+            },
+            self.served + 1,
+            &o["status"],
+        )?;
+        for k in ["status", "window", "workbench"] {
+            o[k] = window[k].clone();
+        }
         self.served += 1;
-        o["workbench"] = json!({"sequence":self.served,"sourceReads":1,"candidateBlocks":blocks,"candidateSpans":inspected});
         self.partial |= o["status"] == "partial";
+        Ok(o)
+    }
+    /// Answer already-known windows with one compact response. All windows
+    /// use the same immutable index and exactly the existing interval reducer;
+    /// validate/deliver the batch as a unit, charging every individual window.
+    pub fn query_batch(&mut self, windows: &[WindowQuery]) -> Result<Value> {
+        if windows.is_empty()
+            || windows.len() > MAX_BATCH_WINDOWS
+            || windows.iter().any(|q| !q.bounded())
+        {
+            return Err(INPUT);
+        }
+        if self.served + windows.len() > SESSION_QUERIES {
+            return Err(LIMIT);
+        }
+        let b = base(&self.scan, self.bytes);
+        let mut results = Vec::with_capacity(windows.len());
+        let mut partial = false;
+        for (i, q) in windows.iter().enumerate() {
+            let evidence = self.window_evidence(*q, self.served + i + 1, &b["status"])?;
+            partial |= evidence["status"] == "partial";
+            results.push(evidence);
+        }
+        let o = json!({"schema":"traceglint.timeline-batch.v1",
+            "status":if partial{"partial"}else{"ok"},"fileBytes":b["fileBytes"],"recordCount":b["recordCount"],
+            "unusableOrUnpaired":b["unusableOrUnpaired"],"threadCount":b["threadCount"],
+            "sourceReads":1,"windows":results,
+            "scope":b["scope"]});
+        if o.to_string().len() > BATCH_BYTES {
+            return Err(LIMIT);
+        }
+        if let Some(digest) = &self.digest {
+            // Exact envelope bound for the verified/native MCP path too. Do
+            // not consume a batch whose complete result cannot be returned.
+            let mut wire = o.clone();
+            wire["verifiedRawSha256"] = json!(digest);
+            wire["remainingQueries"] = json!(SESSION_QUERIES);
+            wire["state"] = json!("closed");
+            let response = json!({"content":[{"type":"text","text":wire.to_string()}],"structuredContent":wire});
+            if response.to_string().len() > 8192 {
+                return Err(LIMIT);
+            }
+        }
+        self.served += windows.len();
+        self.partial |= partial;
         Ok(o)
     }
     pub fn closed(&self, reason: &str) -> Value {
@@ -968,7 +1054,7 @@ pub fn workbench(
     let mut workbench = TimelineWorkbench::open(path, mib)?;
     write_frame(&mut output, &workbench.ready()?)?;
     let mut closed = "eof";
-    for seq in 1..=SESSION_QUERIES {
+    while workbench.served < SESSION_QUERIES {
         let mut line = Vec::new();
         let n = input
             .by_ref()
@@ -987,6 +1073,13 @@ pub fn workbench(
                 let report = workbench.query(q.pid, q.tid, q.from_us, q.to_us)?;
                 write_frame(&mut output, &report)?;
             }
+            WorkbenchFrame::Batch(BatchFrame {
+                op: BatchOp::Batch,
+                windows,
+            }) => {
+                let report = workbench.query_batch(&windows)?;
+                write_frame(&mut output, &report)?;
+            }
             WorkbenchFrame::Close(CloseFrame {
                 op: WorkbenchOp::Close,
             }) => {
@@ -994,7 +1087,7 @@ pub fn workbench(
                 break;
             }
         }
-        if seq == SESSION_QUERIES {
+        if workbench.served == SESSION_QUERIES {
             closed = "query-limit"
         }
     }

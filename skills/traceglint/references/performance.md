@@ -24,3 +24,10 @@ On the current source build, traceglint help trace-cpu, help trace-index, help t
 If a real reproduction requires a recording, request explicit raw artifact permission. trace-record LOOPBACK_URL 3 NEW.trace.json --local-raw launches its own fresh browser and performs a bounded page recording; it does not simulate your interaction. For a test runner already owning a dedicated BrowserServer and stable isolated Page, use the [actual Playwright owner adapter](https://github.com/aquaori/TraceGlint/blob/v0.1.0-alpha-3/adapters/playwright/README.md). On the current source build, an explicitly optional focus:{mark:"action",hotspots:true} in captureOwnedPage returns the existing native focus alongside the raw receipt, verifies exact captured SHA on the native file handle before and after analysis and leaves the raw capture status separate. Named hotspots still require explicit true; omit focus for legacy raw-only behavior. --expect-sha256 HASH is also available on trace-focus for an explicitly pinned local file. Do not switch to a fresh document when measuring state from an existing fixture. Raw traces can disclose paths, arguments and page details; capture only authorized synthetic local material, new local artifact paths, and preserve ownership/cancellation. Chromium tracing is process-wide, not a per-tab privacy boundary.
 
 Verify the user's intended before/after interaction independently. A hotspot is a hypothesis; inspect the actual source and rerun a matching action after the repair. Do not compare different workloads or imply a timing correlation proves the cause.
+
+Post-Alpha-3 source workbench can group one to six **already-known**
+windows in a single compact JSONL frame: `{"op":"batch","windows":[{"pid":1,"tid":7,"fromUs":1000,"toUs":1100}]}`
+(substitute actual observed bounds; SDK queryMany, native offline MCP
+traceglint_trace_windows). All windows count against the same individual
+quota and have their own status. Use a smaller group if output would not fit;
+keep adaptive follow-ups as individual windows. No new file or live-page grant.

@@ -213,3 +213,10 @@ For post-Alpha-3 development, `sourceGrants` can separately include
 Ordinary metadata grants do not include this source. No raw request headers,
 credentials or log content is returned. See [the capture grant and exact
 query](../docs/agent-entry.md#explicit-error-context-post-alpha-3-development).
+
+Post-Alpha-3 `openTimelineWorkbench` also returns `queryMany(windows)` for one to
+six already-known exact windows. The compact reply contains `status`,
+`sourceReads:1` and ordered `windows` equivalent to individual query results.
+Each still consumes one grant from `maxQueries`; malformed/over-budget groups
+are rejected before sending, and close retains accumulated partial status. Use
+`query` for a result-dependent next question; no new browser or file authority.
