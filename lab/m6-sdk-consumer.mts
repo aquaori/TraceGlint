@@ -3,7 +3,7 @@ import {openEvidenceReader,openInvestigation,parseSealedSummary,type CountPlan,t
 export async function example(opts:Parameters<typeof openEvidenceReader>[0],run:number){
  const reader=await openEvidenceReader(opts)
  if(opts.programs){const output=await reader.runProgram(run,Object.keys(opts.programs)[0]);const verified:DiagnosticValue=output.result;void verified}
- if(opts.adHocRuns?.includes(run)){const catalog=await reader.glintCatalog(run);const input=await reader.runGlint(run,catalog.example);const selected:DiagnosticValue=input.result;void selected}
+ if(opts.adHocRuns?.includes(run)){const catalog=await reader.glintCatalog(run);const returnedRows:16|undefined=catalog.limits.returnedRowsPerList;void returnedRows;const input=await reader.runGlint(run,catalog.example);const selected:DiagnosticValue=input.result;void selected}
  // @ts-expect-error Dynamic Glint requires bounded text, not arbitrary JS objects.
  if(false)await reader.runGlint(run,{source:'network.requests'})
  // @ts-expect-error The consumer gets an operator-granted name, not permission to submit arbitrary recipes.

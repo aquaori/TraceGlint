@@ -124,8 +124,8 @@ function glintSchema(x,id,allowValues,scope){
  const allowed=scope??['network.requests','console.events','targets.events','transport.messages','run.coverage',...(allowValues?['diagnostics.projected']:[])];if(!scope&&Object.hasOwn(x.sources,'transport.channels'))allowed.push('transport.channels')
  if(Object.keys(x.sources).length!==allowed.length||!allowed.every(s=>Object.hasOwn(x.sources,s))||(scope?JSON.stringify(x.scopedSources)!==JSON.stringify(scope):x.scopedSources!==undefined))stop('INVALID_EVIDENCE')
  const sources={};for(const s of allowed){const f=x.sources[s];if(!obj(f)||Object.keys(f).length>64)stop('INVALID_EVIDENCE');for(const [k,v]of Object.entries(f)){if(!recipeName(k)||!['number','boolean','string'].includes(v)||!allowValues&&s==='network.requests'&&k==='code')stop('INVALID_EVIDENCE')}sources[s]=frozen({...f})}
- if(x.limits?.lets!==4||x.limits?.assertions!==4||x.limits?.rowsPerBinding!==32||x.limits?.columns!==8||x.limits?.textBytes!==4096)stop('INVALID_EVIDENCE')
- return frozen({run:id,schema:x.schema,status:'ok',allowProjectedValues:allowValues,viewImports:false,...(scope?{scopedSources:frozen([...scope])}:{}),sources:frozen(sources),limits:frozen({lets:4,assertions:4,rowsPerBinding:32,columns:8,textBytes:4096}),example:x.example,syntax:x.syntax})
+ if(x.limits?.lets!==4||x.limits?.assertions!==4||x.limits?.rowsPerBinding!==32||x.limits?.columns!==8||x.limits?.textBytes!==4096||Object.hasOwn(x.limits,'returnedRowsPerList')&&x.limits.returnedRowsPerList!==16)stop('INVALID_EVIDENCE')
+ return frozen({run:id,schema:x.schema,status:'ok',allowProjectedValues:allowValues,viewImports:false,...(scope?{scopedSources:frozen([...scope])}:{}),sources:frozen(sources),limits:frozen({lets:4,assertions:4,rowsPerBinding:32,...(Object.hasOwn(x.limits,'returnedRowsPerList')?{returnedRowsPerList:16}:{}),columns:8,textBytes:4096}),example:x.example,syntax:x.syntax})
 }
 // A one-request authenticated loopback socket reuses the existing Rust daemon.
 // No additional listening process, child, arbitrary endpoint or browser domain.
