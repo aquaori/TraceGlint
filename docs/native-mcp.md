@@ -14,6 +14,8 @@ click, attach to another page, change the active binding, expose raw CDP, read
 arbitrary files or allow new value projections. It needs no Node process or
 additional local listening port. The host/test driver acts independently.
 
+For the complete small local app example using this same trusted-host launch configuration, see [save investigation](save-investigation.md).
+
 ## Configure an MCP host
 
 1. Start a disposable Chromium/Playwright context with a loopback CDP endpoint.

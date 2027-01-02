@@ -8,6 +8,8 @@ traceglint launch http://127.0.0.1:5173/ --ttl 120
 
 The app server should already be running at the exact explicitly authorized local HTTP address. A new sandboxed headless Chrome profile is created with a random loopback debugging port and a fresh exact bound page. The foreground process emits one JSON line when ready: state, browserPort, targetId, origin, ttlSeconds, pid and private session. Keep the session in your test runner's memory. Do not paste it into shared logs, chat, screenshots or evidence files. The process remains alive until detach or expiry; a subsequent final JSON line confirms browser cleanup. This command is newer than the released alpha-2 binary. For alpha-2, use attach and bind.
 
+For one complete note-save/reload example using this owner through all four entry paths, see [save investigation](save-investigation.md).
+
 ## Existing isolated browser attachment lifetime
 
 Ordinary `attach` owns only the local TraceGlint process. The healthy idle

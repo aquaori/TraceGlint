@@ -29,6 +29,8 @@ The demo is a real local web app, not prerecorded output. It clicks Save, observ
 
 Each action has an actual observation and a separate check of the application's state. The second row is not inferred from HTTP 204 alone. The demo automatically closes its own browser and temporary profile.
 
+**Want to investigate a real stale-save workflow using your test runner?** The [same two-editor note example](docs/save-investigation.md) runs a local app, compares the failed save with an independently persisted reload/retry, and works through CLI, ordinary SDK, optional Glint or a trusted MCP host. No forced DSL, manual ticket creation or daily browser.
+
 ## Inspect your own application
 
 Start a dedicated Chromium test instance with a fresh profile and a loopback debugging port (for example, 9222). Have Playwright or your normal test driver perform browser actions. TraceGlint is the independent observer.
@@ -141,7 +143,7 @@ These figures exclude Chrome and the external test client; summed working sets c
 - Use a disposable, locally authorized Chromium instance. A debugging endpoint can provide broad browser access; TraceGlint is not a substitute for isolating your test setup.
 - Missing evidence, dropped events, expired observations and ambiguous targets stay partial or unknown. Transport success is not proof of persistence, rendering or correctness.
 - Actual selected values, control and raw profiling artifacts have separate explicit permissions. The default workflow is metadata-first.
-- The downloadable alpha is Windows x64. Later development-source hosted CI passed Windows/Linux/macOS native builds and offline checks, plus the isolated live Chrome demonstration on Linux x64. macOS ARM64 live navigation remains unqualified; the Linux smoke is not full product or package qualification. See [actual platform checks](docs/build-and-test.md). The native MCP entry currently supports one live metadata investigation; other supported modes have the optional Node adapter.
+- The downloadable alpha is Windows x64. Later development-source hosted CI passed Windows/Linux/macOS native builds and offline checks, plus the isolated live Chrome demonstration on Linux x64. macOS ARM64 live navigation remains unqualified; the Linux smoke is not full product or package qualification. See [actual platform checks](docs/build-and-test.md). The native MCP entry supports one live metadata investigation and, with separate explicit development grants, sealed reports or one pinned offline timeline; other supported modes have the optional Node adapter.
 - The product is experimental, unsigned and not a full DevTools replacement.
 
 [Independent repair](docs/agent-tool-pilot.md), [natural performance](docs/agent-performance-pilot.md) and [memory investigation](docs/agent-memory-pilot.md) pilots (small exploratory comparisons, no superiority claim). [Build and test from source](docs/build-and-test.md) · [Release verification](docs/release-validation.md) · [License](LICENSE)

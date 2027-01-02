@@ -2,6 +2,8 @@
 
 The repository [Agent Skill](../skills/traceglint/SKILL.md) puts offline analysis, a short real-action capture, and the separate authorization boundaries first. Its four short references are optional loading, not prerequisites for every interaction. It is a source artifact; nothing installs it in a host automatically.
 
+For a simple first investigation, the [same two-editor save example](save-investigation.md) shows ordinary CLI/SDK/MCP and optional Glint with actual independent stored state and reload verification. Pick the working interface rather than adding discovery and command steps unnecessarily.
+
 On the current source build, use help query, help transport, help inspect, or capabilities sources without attaching. Topic help works with the equivalent command --help syntax. The older complete capabilities structure stays compatible. Unambiguous text aliases such as requests, logs, messages and channels compile to the canonical sources already checked by the Rust IR. Typed JSON remains canonical; ambiguous source names (e.g. ws) give an explicit correction instead of guessing. Aliases never grant capture or projected values.
 
 For a sealed run:

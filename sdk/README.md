@@ -141,6 +141,8 @@ try {
 }
 ~~~
 
+Run the [same local two-editor note-save/reload example](../docs/save-investigation.md) in ordinary SDK, CLI, optional Glint or MCP mode. It tests one-use scopes and independent stored state; the SDK does not need the user to assemble separate ticket, target or session steps for a new page.
+
 For a trusted MCP host instead, explicitly set mode: 'mcp'. The same native
 owner prepares a temporary non-secret investigation manifest with exact
 scope and verified executable identity, and provides a one-use private

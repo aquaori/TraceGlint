@@ -274,3 +274,26 @@ WS5,906,432/private966,656B; native paired sealed private3,129,344 /
 3,801,088B vs optional Node112,918,528 /112,869,376B on matched local
 protocol runs, excluding browser/client. No live overhead, broad MCP
 source permissions, general profiler/heap API, or superiority claim.
+
+
+## M64 one ordinary developer workflow across existing entry paths
+
+No engine or authority expansion. The development-source developer guide
+and copyable local app use a real stale optimistic revision: a separate editor
+POST succeeds, selected old page POST409, independently persisted version2
+unchanged and actual reload shows other editor's note; new explicit owner
+page retries POST204 and independent version3 and reload contain the desired
+note. One observed Network request per action; separate earlier POST not
+included. Actual CLI/ordinary SDK/official MCP/optional Glint plan all passed
+same business oracle and actual cleanup. Exact raw M63 executable unchanged,
+B5410ABA...; real script modes 4/4/6/3 top-level operations until sealed
+result (MCP includes connect/list, not native packet count), about
+1.83/1.19, 1.22/1.31, 1.31/1.26, 1.22/1.20s first/retest respectively in
+one local sequential deterministic run. Actual ordinary SDK/MCP error count
+1 then0, exact HTTP driver status independently 409 then204; CLI/Glint
+also return native observed status. No model-token or comparative claim.
+The one-use native/SDK/MCP scope, new isolated profile per round, short
+Network-only capture, actual file/reload and cleanup preserved. New example
+and guide, no product/API change and not a new independent Agent test.
+Exact default example also passed with previous packaged M62 executable
+1f5f3ad3..., both real outcomes/reload and owner cleanup.
