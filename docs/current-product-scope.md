@@ -3,10 +3,10 @@
 This is an **unreleased development snapshot**, not the capabilities of the
 published `v0.1.0-alpha-2` Windows download. The tag remains the original
 alpha-2. The public source main checkpoint is now `4f686ee` (the earlier CI checkpoint
-was `87f19b6`); this local assessment is anchored to implementation snapshot M58,
+was `87f19b6`); this local assessment is anchored to implementation snapshot M60,
 Windows executable SHA-256
-`95e3d7a556fa99b81c080361943a065aa07b360d33ed1e0c2a87e933c155aa16`,
-4,796,928 bytes (4.797 MB / 4.575 MiB). It is not a new release artifact,
+`95eff1e7bf32eb1f10d763b83d054a66c89cd99b8572216b9de03e361b7e17da`,
+4,798,464 bytes (4.798 MB / 4.576 MiB). It is not a new release artifact,
 platform qualification, or npm package. See the [installed alpha-2 guide](portable-windows.md)
 for the published version and [development workflows](agent-entry.md) for
 later command additions.
@@ -32,7 +32,7 @@ not every historical workload has been repeated against the latest binary.
 | S01 Session / target | Native exact local target, page/context identity, bounded capture and retained references, explicit detach; private owned foreground launch, TTL and guardian cleanup. SDK launch automates exact grant handoff. | Not arbitrary personal browser attach, automatic cross-process recovery by workspace name, unbounded session persistence, or transparent full multi-target routing. |
 | S02 Console | Native selected level/time/source/exception metadata, counts, scoped opt-in tagged argument projections; bounded snapshots and typed leaves. | No unrestricted log of all message contents, live object/getter expansion, arbitrary evaluation or automatic long-term monitoring. |
 | S03 Network | Native request lifecycle, status/effective vs wire statuses, failure/cancel/gap semantics, redirects, initiator evidence, selected response values; real CORS enums and CSP blocked reasons. | Explicit same-origin scope and limited selected extra origin; explicit direct worker terminal only when witnessed; no raw response/credential dump, arbitrary proxy or complete HAR replacement. |
-| S04 Glint / tasks | Native query, filter/group/window, bounded watch, references, structured sealed program and three-valued assertions; aliases and focused discovery; named JSON leaf view (explicit read and program grants); actual same-run conditional composition of authorized source frames, HTTP/Console and selected worker requests through the same typed IR. | No arbitrary code / loops / generic browser actions; ad-hoc host programs cannot import views, and custom authorized recipes remain bounded. Scoped scalar source grants are separate from value or capture permissions. |
+| S04 Glint / tasks | Native query, filter/group/window, bounded watch, references, structured sealed program and three-valued assertions; aliases and focused discovery; named JSON leaf view (explicit read and program grants); actual same-run conditional composition of authorized source frames, HTTP/Console and selected worker requests through the same typed IR, including inline sealed `query RUN TEXT` without a script file. | No arbitrary code / loops / generic browser actions; ad-hoc host programs cannot import views, and custom authorized recipes remain bounded. Scoped scalar source grants are separate from value or capture permissions. |
 | S05 Evidence / comparison | Derived frozen views, retention, normalized exports, explicit evidence scope and comparison contracts; real before/after DOM, storage, network and transport workflows. | Independent business postconditions and action driver still required; no global history recorder or persistent unlimited case database, no causal guarantee from time proximity. |
 | S06 Elements / CSS | Native hit-test, bounded role/state/box and open shadow, computed visibility blockers with candidate rule locations; explicitly owned layout probes. | Not a full Elements editor or exact general cascade winner/event-listener inspector; no closed shadow flattening, unrestricted DOM text or complete accessibility audit. |
 | S07 Application | Native named key presence, explicit numeric local/session and record projection for IDB/cache, script-visible cookie and SW metadata; named JSON read/same-shape comparison and exact-leaf sealed program. Actual DUEL storage/reload and HTTP 204 false-success cases. | No full key dump, HttpOnly value access, arbitrary IDB enumeration, hidden application values, storage mutation/reset or proof of which script wrote a value. |

@@ -56,6 +56,19 @@ Save failure.glint:
     & $tg check failure.glint
     & $tg run $run failure.glint
 
+On current development builds you do not need to create a temporary file for
+an ad-hoc sealed program. Use the ordinary query command with the same text
+and semicolons (or newlines):
+
+```powershell
+& $tg query $run 'let n = requests | where status >= 400 | count; let c = logs | where level == "warning" | count; return {http:n.count,warnings:c.count}'
+```
+
+Use `run RUN FILE` for stored/repeated scripts. Both compile and execute the
+same frozen IR; inline programs need a sealed run, and cannot arm a watch,
+project application values, start an investigation or perform browser actions.
+This inline form is not in the historical alpha-2 download.
+
 No execute or browser access is needed for check or compile. Compile displays the actual typed IR. The run command is read-only (sealed program or legacy query); it cannot initiate a watch or new capture. The watcher and projection forms use distinct commands.
 
 For a selected WebSocket path, query frozen channel attempts (not a live watch):

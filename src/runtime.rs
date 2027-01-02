@@ -2284,7 +2284,23 @@ impl Runtime {
                 }
                 Ok(report)
             }
-            ["query", id, q] => self.batch(number(id)?, glint::program(q)?),
+            ["query", id, q] => {
+                if matches!(
+                    crate::glint_script::first_form(q),
+                    "let" | "allow" | "assert" | "return" | "watch" | "project" | "investigate"
+                ) {
+                    let compiled = match crate::glint_script::compile(q) {
+                        Ok(v) => v,
+                        Err(e) => return Ok(e.json()),
+                    };
+                    // Exact same read-only sealed program entry as `run RUN FILE`.
+                    // `request("run", ...)` rejects watch/project/investigation;
+                    // this familiar query command acquires no new action authority.
+                    self.execute(&compiled.request("run", id)?)
+                } else {
+                    self.batch(number(id)?, glint::program(q)?)
+                }
+            }
             ["batch", id, q] => {
                 self.batch(number(id)?, serde_json::from_str(q).map_err(|_| INPUT)?)
             }

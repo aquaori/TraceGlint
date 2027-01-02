@@ -163,3 +163,10 @@ files. The old Windows `engineSourceSha256` used a culture-aware sort; retain
 it for historical candidate compatibility. New Windows receipts also carry
 `engineSourceSha256Ordinal`, which is comparable to the identical Linux
 ordinal field. Compare those fields, not two unrelated binary hashes.
+
+The independent Linux attempt on source commit `b3f64b8` could not even stage
+the reviewed source archive because the available execution environment
+was read-only. No new Linux archive, build, offline package smoke or live
+browser result was produced; the recipe above remains unqualified until a
+writable Linux environment is available. Earlier narrow Linux live CI applies
+to its earlier source snapshots, not the later package or engine.

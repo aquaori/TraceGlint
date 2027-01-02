@@ -99,11 +99,20 @@ observer, not the driver-owned test browser. Close that browser yourself.
 Use `capabilities <topic>` to discover exact current commands and scope;
 `capabilities sources` is the canonical typed-field catalog, including
 aliases; unknown source errors suggest supported names. For one question,
-a direct query or `inspect` is often enough. For repeated or cross-source
-questions, use bounded Glint scripts (`check` then `run` against sealed
-observations). To connect a new isolated local test page, `help launch`
-explains the foreground child, private ready-session and TTL; a controlled
-SDK wrapper and native MCP are available with scoped host manifests in the
+a direct query or `inspect` is often enough. For a cross-source question, use the ordinary inline query against a sealed run:
+
+```powershell
+& $tg query $run.run 'let n = requests | count; let c = logs | count; return {http:n.count,console:c.count}'
+```
+
+For reusable Glint scripts, `check` then `run` against the sealed run uses
+the same bounded compiled program. For a new local test app (already
+serving at that address), `traceglint launch http://127.0.0.1:5173/ --ttl 120`
+starts an isolated, headless, sandboxed owner page. `help launch` explains
+using the foreground child/private ready endpoint with your test driver;
+do not print the private session or confuse this with your normal browser.
+Detach or TTL closes this owned browser. A controlled SDK wrapper and native
+MCP are available with scoped host manifests in the
 accompanying source archive, not a universal browser control grant. Agents
 can use `skills/traceglint/SKILL.md` from the separate source archive;
 read its focused references only for the needed task.

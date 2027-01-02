@@ -37,7 +37,7 @@ const OBSERVE_SOURCE: Error = Error(
     "Observe network, console, or network,console (both); do not repeat a source. Workers and other sources are not supported by this investigation form.",
 );
 pub const HELP: &str = concat!(
-    "Glint files: check FILE / compile FILE (offline); run RUN FILE (sealed program or legacy query); watch ACTIVE_RUN FILE; project OWN_LEASE FILE. Keep the session private.\n",
+    "Glint: query RUN TEXT (inline pipeline or sealed let/assert/return program); check FILE / compile FILE (offline); run RUN FILE (same program); watch ACTIVE_RUN FILE; project OWN_LEASE FILE. Keep the session private.\n",
     "Program: let failed = network.requests | where status >= 500 | first status,method\n",
     "let failures = network.requests | where status >= 500 | count\n",
     "assert oneFailure: failures.count == 1\n",
@@ -1004,21 +1004,24 @@ impl Compiled {
         })
     }
 }
+pub(crate) fn first_form(input: &str) -> &str {
+    let first = input
+        .lines()
+        .map(str::trim_start)
+        .find(|s| !s.trim().is_empty() && !s.starts_with('#'))
+        .unwrap_or("");
+    first
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .next()
+        .unwrap_or("")
+}
 pub fn compile(input: &str) -> CResult<Compiled> {
     if input.len() > 8192 {
         return Err(Diagnostic::at(input, 0, LIMIT));
     }
     // Legacy files may contain JSON strings and standard pipeline punctuation;
     // delegate their established grammar instead of altering compatibility.
-    let first = input
-        .lines()
-        .map(str::trim_start)
-        .find(|s| !s.trim().is_empty() && !s.starts_with('#'))
-        .unwrap_or("");
-    let word = first
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-        .next()
-        .unwrap_or("");
+    let word = first_form(input);
     match word {
         "let" | "allow" | "assert" | "return" => Parser::new(input)?.program(),
         "watch" => Parser::new(input)?.watch(),

@@ -70,3 +70,9 @@ The independent temporary browser/SQLite host was closed, duplicate kit
 removed and small actual evidence/repair provenance retained. The synthetic
 fixture source and evaluator now live in the repository for reproducibility,
 so a future independent blind trial must use a new hidden defect.
+
+After this trial, the existing CLI `query RUN TEXT` was extended to accept an
+inline sealed Glint program (no separate file) through the same compiler as
+`run RUN FILE`. This reduces a concrete authoring step; the prior agent did
+not have this entry point and its measured behavior is not retroactively
+changed. No adoption or efficiency improvement is claimed yet.
