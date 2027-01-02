@@ -94,11 +94,13 @@ In every mode, wait for armed/ready before the action. **Seal before
 reloading**. A reload during capture can invalidate the document boundary.
 The example verifies reload after sealing, and uses a fresh one-use
 authorized page for the second save rather than rearming a spent grant.
-The real server state carries over; the browser profile does not. Close
+The real server state carries over; the browser profile does not. For an **ordinary existing-page CLI attachment**, if an authorized reload preserves the exact target and same origin and status still shows a connected runtime, stop and seal the first run, perform that reload, then start a new capture on the existing binding. No second attach or bind is required. Never reuse an old sealed run to observe a new action, or rearm a spent one-use SDK/MCP grant. Close
 each owned page and check the cleanup receipt. Partial, missing or expired
 evidence is not zero or success. For a different task, load just one
 relevant focused help topic with `traceglint capabilities TOPIC`; don't
 search every topic or invent fields. See the [Agent Skill](../skills/traceglint/SKILL.md).
+
+The [independent unfamiliar catalog-filter repair](agent-filter-pilot.md) used this guide on a different real local browser task: one focused discovery, no invalid calls, two correct native Network evidence results and three hidden UI cases. It chose ordinary CLI. Two separate attaches also showed a remaining discoverability issue; the existing ordinary same-target reuse option was independently qualified. This is one different-task pilot, not a matched improvement claim.
 
 ## Actual qualification
 

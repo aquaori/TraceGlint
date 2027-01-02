@@ -297,3 +297,28 @@ Network-only capture, actual file/reload and cleanup preserved. New example
 and guide, no product/API change and not a new independent Agent test.
 Exact default example also passed with previous packaged M62 executable
 1f5f3ad3..., both real outcomes/reload and owner cleanup.
+
+
+## M65 independent developer-guide usability holdout
+
+One fresh Agent, real synthetic catalog filtering UI, actual local response
+race. M65 separate hidden independent oracle verified initial selected beta
+but displayed alpha/24, expected beta/40, both finished HTTP200 with old
+alpha later. Only app/filter.js changed; actual retest beta/34 and three
+different hidden timing/group/count scenarios all passed. Reported
+generation guard, exact agent repair source not retained after evaluating
+it; future harness stores that source hash/file. Actual submitted before
+and after network/coverage JSON hashes matched transparent wrapper
+outputs independently; 15 native calls, one capabilities network, zero
+nonzero/errors/partial, two attach/bind pairs, 4 successful driver calls,
+14,951B output, wrapper elapsed727.5ms, actual first before/after Network
+query evidence 55.636/75.639s from host ready including agent work.
+No actual model token usage/uninstrumented calls count. Different task from
+M59; one case comparison not causal or general performance claim. Both
+kit runtimes independently verified gone, original disposable app closed
+and kit/admin removed, 12 compact raw evidence/answer files retained.
+Later separate actual reference qualification reused one ordinary verified
+attachment and binding through a sealed run, same target reload and another
+capture with actual correct UI and both HTTP200. This supports short guide
+clarification, not a claim the independent agent used it. No engine change.
+See [independent filter pilot](agent-filter-pilot.md).
