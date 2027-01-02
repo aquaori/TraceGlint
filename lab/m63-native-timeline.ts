@@ -27,6 +27,7 @@ const fsStats=(()=>{const fd=openSync(file,'wx'),hash=createHash('sha256');let b
  try{put('{"traceEvents":[')
   event({pid,tid:main,ph:'M',name:'thread_name',args:{name:'CrRendererMain'}})
   event({pid,tid:worker,ph:'M',name:'thread_name',args:{name:'DedicatedWorker thread'}})
+  event({pid,tid:main,ph:'I',cat:'disabled-by-default-devtools.v8-source-rundown-sources',name:'ScriptCatchup',ts:0,args:{data:{source:canary+'x'.repeat(348874)}}})
   for(let i=0;i<27;i++)event({pid:pid+1,tid:i+1,ph:'M',name:'thread_name',args:{name:'Compositor'}})
   for(let i=0;i<groups;i++)for(const s of spans(i))event({pid:s.pid,tid:s.tid,ph:'X',cat:'devtools.timeline',name:s.kind,ts:s.start,dur:s.end-s.start,args:i===0?{irrelevant:canary}:undefined})
   for(let i=0;i<40;i++)event({pid,tid:main,ph:'R',cat:'blink.user_timing',name:'tg.action'+Math.floor(i/2)+(i%2?'.end':'.start'),ts:1000+i*500})

@@ -287,7 +287,9 @@ impl<'de> Visitor<'de> for Rows<'_> {
         f.write_str("traceEvents array")
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> std::result::Result<(), A::Error> {
-        while let Some(event) = a.next_element::<Value>()? {
+        while let Some(event) =
+            a.next_element_seed(crate::trace_input::Project::Event { cpu: true })?
+        {
             self.0.add(event).map_err(|e| de::Error::custom(e.0))?
         }
         Ok(())
@@ -332,7 +334,11 @@ pub(crate) fn open_bounded(path: &str) -> Result<BufReader<std::io::Take<File>>>
     Ok(BufReader::new(file.take((32 << 20) + 1)))
 }
 fn read(path: &str) -> Result<Trace> {
-    let mut d = serde_json::Deserializer::from_reader(open_bounded(path)?);
+    // Keep the detailed import's 32 MiB file cap, while sharing the bounded
+    // trace record reader and skipping irrelevant event fields in Rows.
+    let mut d = serde_json::Deserializer::from_reader(crate::large_input::trace_reader(
+        open_bounded(path)?,
+    ));
     let x = d.deserialize_map(Root).map_err(|e| {
         if e.to_string().contains("ARTIFACT_LIMIT") {
             LIMIT

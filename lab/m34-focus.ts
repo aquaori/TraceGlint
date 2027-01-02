@@ -32,6 +32,23 @@ try{
  assert.equal(command(p,['--expect-sha256','0'.repeat(64),'--hotspots'],2).error.code,'ARTIFACT_MISMATCH')
  assert.equal(command(p,['--expect-sha256',expected,'--expect-sha256',expected],2).error.code,'INVALID_INPUT')
  assert.equal(selected.verifiedRawSha256,undefined)
+ // Genuine Chrome source-rundown records can exceed the retained string
+ // limit without exceeding the existing bounded event size. Their contents
+ // are not timeline evidence and must not prevent CPU or timeline reads.
+ const opaque={pid:2,tid:20,ph:'I',name:'ScriptCatchup',cat:'disabled-by-default-devtools.v8-source-rundown-sources',ts:80,args:{data:{source:'FAKE_SECRET'+ 'x'.repeat(348874)}}}
+ const compatible=save('large-opaque',[...base,opaque]);const c=command(compatible,['--mark','work','--hotspots'])
+ assert.deepEqual(c.window,marked.window);assert.deepEqual(c.hotspots,{...marked.hotspots,fileBytes:readFileSync(compatible).length});assert.equal(c.sourceReads,4)
+ const list=cli('', ['trace-profiles',compatible]).result;assert.ok(list.listed.some((x:any)=>x.profile==='p1'))
+ const invalid=base.map(e=>e.name==='ProfileChunk'?{...e,args:{data:{cpuProfile:{nodes:[{id:'not-a-node'}],samples:[2]},timeDeltas:[10]}}}:e)
+ const cpuOnly=save('invalid-cpu',[...invalid,opaque]);const retained=command(cpuOnly,['--mark','work','--hotspots'],5)
+ assert.deepEqual(retained.window,marked.window);assert.equal(retained.hotspots.status,'partial');assert.equal(retained.hotspots.errorCode,'ARTIFACT_FORMAT');assert.equal(retained.hotspots.weightedIntervalUs,null);assert.equal(retained.hotspots.topSelf,null);assert.match(retained.next,/CPU|timeline/)
+ assert.equal(cli('', ['trace-cpu',cpuOnly,'2','20','p1','100','130','--hotspots'],2).result.error.code,'ARTIFACT_FORMAT')
+ const capped=command(save('catalog-overflow',[...base,...Array.from({length:129},(_,i)=>({pid:2,tid:20,ts:90,ph:'P',name:'Profile',id:'additional'+i,args:{data:{startTime:90}}}))]),['--mark','work','--hotspots'],5)
+ assert.deepEqual(capped.window,marked.window);assert.equal(capped.profileSelection.reason,'profile-catalog-limit');assert.equal(capped.hotspots,null)
+ for(const [label,event]of [['oversize',{...opaque,args:{data:{source:'x'.repeat(524288)}}}],['aggregate',{...opaque,args:{data:{source:'x'.repeat(348874),other:'x'.repeat(200000)}}}],['needed',{...opaque,name:'x'.repeat(262145)}]]as const){
+  const invalidFile=save(label,[...base,event]);assert.equal(command(invalidFile,['--hotspots'],2).error.code,'ARTIFACT_LIMIT');assert.equal(cli('', ['trace-slice',invalidFile,'2','20','100','130'],2).result.error.code,'ARTIFACT_LIMIT');assert.equal(cli('', ['trace-profiles',invalidFile],2).result.error.code,'ARTIFACT_LIMIT')
+ }
+ rows.push({name:'bounded-opaque-projection',bytes:readFileSync(compatible).length,hotspots:c.hotspots,window:c.window,cpuOnly:retained,profileCatalog:capped.profileSelection,oversizeRejections:3})
  const wrongPrefix=command(p,['--mark','tg.work','--hotspots'],5)
  assert.equal(wrongPrefix.reason,'missing-or-ambiguous-mark-pair');assert.equal(wrongPrefix.suggestedMarkLabel,'work')
  assert.deepEqual(wrongPrefix.observedUniqueMarkLabels,['work']);assert.match(wrongPrefix.next,/--mark work/);assert.equal(wrongPrefix.window,null);assert.equal(wrongPrefix.hotspots,null)

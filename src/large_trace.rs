@@ -29,18 +29,22 @@ const K: [&str; 12] = [
 ];
 #[derive(Deserialize, Default)]
 struct Args {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::trace_input::scalar")]
     name: Value,
 }
 #[derive(Deserialize)]
 struct E {
     pid: Option<u32>,
     tid: Option<u32>,
+    #[serde(default, deserialize_with = "crate::trace_input::optional_text")]
     ph: Option<String>,
+    #[serde(default, deserialize_with = "crate::trace_input::optional_text")]
     name: Option<String>,
+    #[serde(default, deserialize_with = "crate::trace_input::optional_text")]
     cat: Option<String>,
     ts: Option<f64>,
     dur: Option<f64>,
+    #[serde(default, deserialize_with = "crate::trace_input::optional_scalar")]
     id: Option<Value>,
     args: Option<Args>,
 }
@@ -219,6 +223,7 @@ struct Scan {
     mark_count: u64,
     profile_rows: u64,
     profile_catalog: Option<crate::trace_cpu_stream::Catalog>,
+    profile_catalog_limited: bool,
     w: Option<Window>,
     index: Option<Index>,
 }
@@ -231,11 +236,16 @@ impl Scan {
         if self.rows > 8_000_000 {
             return Err(LIMIT);
         }
-        if let Some(catalog) = &mut self.profile_catalog
+        if !self.profile_catalog_limited
+            && let Some(catalog) = &mut self.profile_catalog
             && v.ph.as_deref() == Some("P")
             && matches!(v.name.as_deref(), Some("Profile" | "ProfileChunk"))
         {
-            catalog.record(v.pid, v.tid, v.name.as_deref().unwrap(), v.id.as_ref())?;
+            match catalog.record(v.pid, v.tid, v.name.as_deref().unwrap(), v.id.as_ref()) {
+                Ok(()) => {}
+                Err(e) if e.0 == LIMIT.0 => self.profile_catalog_limited = true,
+                Err(e) => return Err(e),
+            }
         }
         let (Some(pid), Some(tid), Some(ph)) = (v.pid, v.tid, v.ph.as_deref()) else {
             self.gaps += 1;
@@ -431,11 +441,7 @@ fn scan(path: &str, s: Scan) -> Result<(Scan, u64)> {
 }
 fn scan_file(f: &mut File, s: Scan) -> Result<Scan> {
     large_input::rewind(f)?;
-    if s.profile_catalog.is_some() {
-        scan_reader(large_input::reader(f), s)
-    } else {
-        scan_reader(large_input::timeline_reader(f), s)
-    }
+    scan_reader(large_input::trace_reader(f), s)
 }
 fn scan_reader(reader: impl Read, mut s: Scan) -> Result<Scan> {
     let mut d = serde_json::Deserializer::from_reader(reader);
@@ -753,7 +759,11 @@ fn focus_file(file: &mut File, bytes: u64, mark: Option<&str>, hotspots: bool) -
         return Ok(result);
     }
     let catalog = scan.profile_catalog.as_ref().ok_or(FORMAT)?;
-    let profile = catalog.select(pid, tid);
+    let profile = if scan.profile_catalog_limited {
+        json!({"status":"partial","reason":"profile-catalog-limit","profile":null})
+    } else {
+        catalog.select(pid, tid)
+    };
     let w = Window::new(pid, tid, lo, hi)?;
     let second = scan_file(
         file,
@@ -772,14 +782,45 @@ fn focus_file(file: &mut File, bytes: u64, mark: Option<&str>, hotspots: bool) -
     }
     window_result(&second, w, &mut result);
     if hotspots && let Some(id) = profile["profile"].as_str() {
-        let h = crate::trace_cpu_stream::analyze_file(file, bytes, (pid, tid, id), (lo, hi), None)?;
-        result["sourceReads"] = 4.into();
-        if h["status"] != "ok" {
-            result["status"] = "partial".into()
+        let mut cpu_reads = 0;
+        match crate::trace_cpu_stream::analyze_file_counted(
+            file,
+            bytes,
+            (pid, tid, id),
+            (lo, hi),
+            None,
+            &mut cpu_reads,
+        ) {
+            Ok(h) => {
+                if h["status"] != "ok" {
+                    result["status"] = "partial".into();
+                    result["reason"] = "cpu-evidence-incomplete".into();
+                    result["next"] = json!(
+                        "The observed timeline window remains available. Inspect the reported profile reason or record a narrower action with CPU sampling; do not infer CPU costs from instrumented wall spans."
+                    );
+                }
+                result["hotspots"] = h;
+            }
+            Err(e) if matches!(e.0, "ARTIFACT_LIMIT" | "ARTIFACT_FORMAT") => {
+                // Both timeline passes have already succeeded on this same
+                // handle. A CPU-only schema or resource refusal must not
+                // erase that observed window or invent sample-weighted data.
+                result["status"] = "partial".into();
+                result["reason"] = "cpu-profile-unavailable".into();
+                result["hotspots"] = json!({"status":"partial","reason":"cpu-profile-unavailable","errorCode":e.0,"weightedIntervalUs":null,"topSelf":null,"topInclusive":null});
+                result["next"] = json!(
+                    "Use the supported observed timeline window. For CPU attribution, inspect trace-profiles or record a narrower action with a valid bounded CPU profile; no sample costs were established."
+                );
+            }
+            Err(e) => return Err(e),
         }
-        result["hotspots"] = h;
+        result["sourceReads"] = (2 + cpu_reads).into();
+    } else if profile["status"] != "ok" {
+        result["next"] = json!(
+            "The timeline window is observed, but no unique bounded CPU profile is available. Use trace-window for wall spans or record the action with CPU sampling and inspect trace-profiles separately."
+        );
     }
-    if result["status"] == "partial" {
+    if result["status"] == "partial" && result["reason"].is_null() {
         result["reason"] = "timeline-or-profile-evidence-incomplete".into()
     }
     Ok(result)
@@ -1110,7 +1151,7 @@ mod reader_tests {
     }
 
     #[test]
-    fn timeline_ignores_bounded_source_rundown_without_expanding_other_readers() {
+    fn timeline_and_focus_catalog_ignore_bounded_source_rundown() {
         let text = rundown(348_874);
         let state = Scan {
             w: Some(Window::new(1, 2, 0, 80).unwrap()),
@@ -1123,10 +1164,24 @@ mod reader_tests {
         assert_eq!(s.rows, 2);
         assert_eq!(w.max_piece, 20);
         assert!(!result.to_string().contains(&"s".repeat(80)));
+        let catalog = Scan {
+            profile_catalog: Some(crate::trace_cpu_stream::Catalog::default()),
+            ..Scan::default()
+        };
         assert_eq!(
-            scan_reader(large_input::trace_reader(text.as_bytes()), Scan::default())
-                .err()
-                .map(|e| e.0),
+            scan_reader(large_input::trace_reader(text.as_bytes()), catalog)
+                .unwrap()
+                .rows,
+            2
+        );
+        let large_needed_field = text.replace("RunTask", &"q".repeat(256 * 1024 + 1));
+        assert_eq!(
+            scan_reader(
+                large_input::trace_reader(large_needed_field.as_bytes()),
+                Scan::default()
+            )
+            .err()
+            .map(|e| e.0),
             Some(LIMIT.0)
         );
         // The original nested-record cap also rejects individually smaller

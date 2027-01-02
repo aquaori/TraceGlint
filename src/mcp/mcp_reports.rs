@@ -54,10 +54,40 @@ fn field_fault(source: &str, location: Value) -> Fault {
 }
 
 fn short_program(scope: &traceglint::glint_script::ScopedSources, queries: &Value) -> R<String> {
-    let queries: Vec<ShortQuery> =
-        serde_json::from_value(queries.clone()).map_err(|_| "INVALID_INPUT")?;
-    if !(1..=4).contains(&queries.len()) {
+    let raw = queries.as_array().ok_or("INVALID_INPUT")?;
+    if !(1..=4).contains(&raw.len()) {
         return Err("PROGRAM_BUDGET".into());
+    }
+    let mut queries = Vec::with_capacity(raw.len());
+    for (i, value) in raw.iter().enumerate() {
+        let mut fault: Fault = "INVALID_INPUT".into();
+        fault.location = Some(json!({"query":i+1}));
+        fault.hint = Some(
+            "Each query needs key, source, mode; where is an array of [field,op,value] triples.",
+        );
+        if let Some(cols) = value.get("fields").filter(|v| !v.is_null())
+            && !cols
+                .as_array()
+                .is_some_and(|a| a.iter().all(Value::is_string))
+        {
+            fault.location = Some(json!({"query":i+1,"parameter":"fields"}));
+            fault.hint = Some(
+                "Fields is an array of exact source field names, for example [\"path\",\"status\"], not a string or object.",
+            );
+            return Err(fault);
+        }
+        if let Some(sort) = value.get("sort").filter(|v| !v.is_null())
+            && !sort
+                .as_array()
+                .is_some_and(|a| a.len() == 2 && a.iter().all(Value::is_string))
+        {
+            fault.location = Some(json!({"query":i+1,"parameter":"sort"}));
+            fault.hint = Some(
+                "Sort is exactly [field, direction], for example [\"seq\",\"desc\"], not an object.",
+            );
+            return Err(fault);
+        }
+        queries.push(serde_json::from_value::<ShortQuery>(value.clone()).map_err(|_| fault)?);
     }
     let catalog = scope.scalar_fields();
     let mut used = std::collections::BTreeSet::new();
@@ -174,7 +204,12 @@ fn short_program(scope: &traceglint::glint_script::ScopedSources, queries: &Valu
                         ));
                     }
                     if !matches!(dir.as_str(), "asc" | "desc") {
-                        return Err("TYPE_ERROR".into());
+                        let mut fault: Fault = "TYPE_ERROR".into();
+                        fault.location = Some(json!({"query":query_index+1,"parameter":"sort"}));
+                        fault.hint = Some(
+                            "Use [field,\"asc\"] or [field,\"desc\"] with an exact source field.",
+                        );
+                        return Err(fault);
                     }
                     plan.push_str(&format!(" | sort {k} {dir}"));
                 }
@@ -421,12 +456,12 @@ impl Reader {
                 let props = json!({
                     "key":{"type":"string","description":"Unique identifier."},
                     "source":{"type":"string","enum":short_sources,"description":source_description},
-                    "where":{"type":"array","maxItems":8,"description":"AND [field,op,value]; scalar or [\"method\",\"==\",{\"ref\":\"latest.method\"}]. Ops == (not =), !=, >, >=, <, <=. HTTP error status >= 400; outcome finished even HTTP 503.","items":{"type":"array","minItems":3,"maxItems":3,"items":{"anyOf":[{"type":"string"},{"type":"number"},{"type":"boolean"},fields(json!({"ref":{"type":"string","description":"Earlier first result key.field, same batch."}}),&["ref"])]}}},
+                    "where":{"type":"array","maxItems":8,"description":"AND [field,op,value], e.g. [\"method\",\"==\",{\"ref\":\"latest.method\"}]. Ops ==, !=, >, >=, <, <= (not =). HTTP errors status >= 400; outcome finished even 503.","items":{"type":"array","minItems":3,"maxItems":3,"items":{"anyOf":[{"type":"string"},{"type":"number"},{"type":"boolean"},fields(json!({"ref":{"type":"string","description":"Earlier first result key.field."}}),&["ref"])]}}},
                     "mode":{"type":"string","enum":["count","rows","first","group"],"description":"first: one selected row, usable by later filters."},
-                    "fields":{"type":"array","items":{"type":"string","enum":scalar_fields},"minItems":1,"maxItems":8,"description":"Required for rows/first; scoped source fields above. path (not url); level warning/error."},
+                    "fields":{"type":"array","items":{"type":"string","enum":scalar_fields},"minItems":1,"maxItems":8,"description":"Rows/first e.g. [\"path\",\"status\"]; source-specific. path not url; level warning/error."},
                     "take":{"type":"integer","minimum":1,"maximum":16,"description":"Returned preview 1-16 (default 8), not internal 32. First=1."},
                     "by":{"type":"string","enum":["statusClass","method","outcome","level","direction","format"],"description":"HTTP statusClass (2xx/4xx/5xx; not status), method/outcome; Console level; message direction/format."},
-                    "sort":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"string"},"description":"Rows/first [field, asc|desc]."}
+                    "sort":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"string"},"description":"Rows/first [field,asc|desc], e.g. [\"seq\",\"desc\"]."}
                 });
                 tools.push(tool_def("query","Query sealed metadata", "Up to four count/rows/first/group queries in one call; later filters may reference earlier first fields. Use supplied slot. Missing dependencies unknown; partial counts observed. Use run_glint for assertions. No raw content/values/actions.", fields(json!({"slot":{"type":"string","enum":short_slots},"queries":{"type":"array","minItems":1,"maxItems":4,"items":fields(props,&["key","source","mode"])}}),&["slot","queries"]), true,true));
             }
@@ -1065,6 +1100,25 @@ mod tests {
             }
             assert_eq!(short_program(&scope, &bad).unwrap_err().code, code);
         }
+        for (parameter, input) in [
+            ("fields", json!({"fields":"path,status"})),
+            ("sort", json!({"sort":{"field":"seq","direction":"desc"}})),
+            ("sort", json!({"sort":["seq"]})),
+        ] {
+            let mut bad = q.clone();
+            for (k, v) in input.as_object().unwrap() {
+                bad[1][k] = v.clone();
+            }
+            let f = short_program(&scope, &bad).unwrap_err();
+            assert_eq!(f.code, "INVALID_INPUT");
+            assert_eq!(f.location, Some(json!({"query":2,"parameter":parameter})));
+            assert!(f.hint.is_some());
+        }
+        let mut bad_direction = q.clone();
+        bad_direction[1]["sort"] = json!(["seq", "descending"]);
+        let f = short_program(&scope, &bad_direction).unwrap_err();
+        assert_eq!(f.code, "TYPE_ERROR");
+        assert_eq!(f.location, Some(json!({"query":2,"parameter":"sort"})));
         let injected = json!([{"key":"test","source":"network.requests","mode":"count","where":[["path","==","/a\"; let q = console.events | count"]]}]);
         let text = short_program(&scope, &injected).unwrap();
         assert!(traceglint::glint_script::compile(&text).is_ok());

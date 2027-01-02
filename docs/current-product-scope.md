@@ -1,12 +1,12 @@
 # Current product scope and release gaps
 
-This describes the implementation included in the **v0.1.0-alpha-4**
-source and Windows qualification target. Alpha-2 and Alpha-3 remain separate
+This describes the implementation included in the **v0.1.0-beta-1**
+source and Windows qualification target. Alpha-2, Alpha-3 and Alpha-4 remain separate
 historical artifacts. Feature-specific measurements below retain their
 tested binary identities; the actual released Windows
-binary/source ZIP and checksums are identified by the Alpha-4 release
+binary/source ZIP and checksums are identified by the Beta-1 release
 manifest, not by old measurements or the version string alone. See the
-[Windows guide](portable-windows.md), [release overview](release-alpha-4.md)
+[Windows guide](portable-windows.md), [release overview](release-beta-1.md)
 and [agent workflows](agent-entry.md) for actual command entry points.
 
 TraceGlint's product is a bounded, repeatable browser investigation: an
@@ -166,12 +166,12 @@ usage remained blocked by the applicable platform policy.
 
 - `v0.1.0-alpha-2`: already public, unsigned, Windows x64 only; its package
   and checksum must not be overwritten by a later development binary.
-- Alpha-4 uses source label `0.1.0-alpha-4`; the release manifest binds
+- Beta-1 uses source label `0.1.0-beta-1`; the release manifest binds
   the exact build to the source commit. The private source SDK/Node adapter
-  shares the Alpha-4 version identity; there is no npm publication.
+  shares the Beta-1 version identity; there is no npm publication.
 - Previously qualified Alpha-3 hosted [native/offline](https://github.com/aquaori/TraceGlint/actions/runs/53249609629)
   and [live](https://github.com/aquaori/TraceGlint/actions/runs/53249609630)
-  jobs were on `a13d42f`, not Alpha-4. Windows x64,
+  jobs were on `a13d42f`, not Beta-1. Windows x64,
   Linux x64 and macOS ARM64 native/offline passed. Actual Linux live local
   demo/reload and cleanup passed; macOS live navigation failed before
   document readiness despite native tests and a delayed local socket check.

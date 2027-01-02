@@ -4,11 +4,11 @@
 
 TraceGlint is a small local Rust runtime. It observes a specific web-app action, returns queryable evidence and helps the agent verify a repair. Missing evidence remains unknown rather than being treated as success.
 
-[Download Alpha-4 for Windows x64](https://github.com/aquaori/TraceGlint/releases/download/v0.1.0-alpha-4/traceglint-windows-x64.zip) | [Quick start](docs/portable-windows.md) | [Agent skill](skills/traceglint/SKILL.md) | [MCP](docs/native-mcp.md)
+[Download Beta-1 for Windows x64](https://github.com/aquaori/TraceGlint/releases/download/v0.1.0-beta-1/traceglint-windows-x64.zip) | [Quick start](docs/portable-windows.md) | [Agent skill](skills/traceglint/SKILL.md) | [MCP](docs/native-mcp.md)
 
 ## Try it in minutes
 
-Download the ZIP and compare its SHA-256 with the [release checksums](https://github.com/aquaori/TraceGlint/releases/download/v0.1.0-alpha-4/SHA256SUMS.json). Extract to an ordinary folder and open PowerShell there:
+Download the ZIP and compare its SHA-256 with the [release checksums](https://github.com/aquaori/TraceGlint/releases/download/v0.1.0-beta-1/SHA256SUMS.json). Extract to an ordinary folder and open PowerShell there:
 
 ~~~powershell
 .\traceglint.exe doctor
@@ -35,7 +35,7 @@ Use your running local app's actual URL. Connect your existing test driver to th
 .\traceglint.exe trace-focus recording.trace.json --hotspots
 ~~~
 
-Find the longest observed renderer-main task and its matching sampled CPU hotspots without manually searching process/thread IDs. Use the reusable, bounded [timeline workbench](docs/large-imports.md) for multiple questions on one large trace. Raw recordings can contain private data; authorize them separately.
+Find the longest observed renderer-main task and its matching sampled CPU hotspots without manually searching process/thread IDs. A supported timeline window remains available as partial evidence if CPU attribution is unavailable. Use the reusable, bounded [timeline workbench](docs/large-imports.md) for multiple questions on one large trace. Raw recordings can contain private data; authorize them separately.
 
 **A failed save, bad UI state or mixed symptoms**
 
@@ -64,7 +64,7 @@ Both arms achieved the same correct answers in these pairs. The study includes a
 
 - **CLI:** the standalone executable. Try [the short commands](docs/agent-entry.md), or discover the exact fields with capabilities sources and focused syntax with help glint.
 - **TypeScript SDK:** a thin typed API to the same engine, including launchTestPage, openEvidenceReader and openInvestigation. [SDK](sdk/README.md). The npm package has an offline local installation rehearsal, but is not published.
-- **MCP:** run the native executable with the host's explicit, narrow investigation grant. Configure your MCP host using the [copyable setup](docs/native-mcp.md). Alpha-4 adds one short structured query for up to four related metadata questions (including selected earlier-result fields) and batches known windows on a separately pinned trace, without a browser.
+- **MCP:** run the native executable with the host's explicit, narrow investigation grant. Configure your MCP host using the [copyable setup](docs/native-mcp.md). Use one short structured query for up to four related metadata questions (including selected earlier-result fields) and batches known windows on a separately pinned trace, without a browser.
 
 Simple questions can use ordinary queries; combine them only when it helps. Glint is optional:
 
@@ -80,10 +80,10 @@ Agents can load the included [TraceGlint skill](skills/traceglint/SKILL.md) inst
 
 ## Lightweight, not zero-overhead
 
-The exact unsigned Alpha-4 executable and archive sizes are in the tagged checksum manifest. In an Alpha-4 development candidate's matched Windows test, the native MCP + daemon used 3.12–3.85 MB of private memory after 20 HTTP requests and 240 logs; the optional Node MCP stack used 93.90–96.07 MB. These figures are scoped to that test and exclude Chrome and the external client, not a Chrome DevTools memory comparison. Capture itself can still affect browser performance, especially during bursts. Use short, selective observations. [Measurements](docs/interference.md) | [MCP resource tests](docs/native-mcp.md)
+The exact unsigned Beta-1 executable and archive sizes are in the tagged checksum manifest. In an Alpha-4 development candidate's matched Windows test, the native MCP + daemon used 3.12–3.85 MB of private memory after 20 HTTP requests and 240 logs; the optional Node MCP stack used 93.90–96.07 MB. These figures are scoped to that test and exclude Chrome and the external client, not a Chrome DevTools memory comparison. Capture itself can still affect browser performance, especially during bursts. Use short, selective observations. [Measurements](docs/interference.md) | [MCP resource tests](docs/native-mcp.md)
 
 ## Scope and release status
 
-**Downloadable Alpha-4:** Windows x64, unsigned experimental software, Chrome/Chromium. Opt-in scoped error-header facts and approved Console fragments, structured sealed metadata queries, optional Glint guidance, and batched known-window trace queries are included. Exact authorization and completeness boundaries remain in the [Agent guide](docs/agent-entry.md) and [large-file guide](docs/large-imports.md). Prior hosted Alpha-3 Linux x64 and macOS ARM64 native/offline builds passed, as did a bounded Linux live-browser demonstration; they do not qualify the Alpha-4 package. No Linux or macOS portable package is supplied and macOS live-browser qualification remains open. [Release details](docs/release-alpha-4.md) | [Platform tests](docs/build-and-test.md).
+**Beta-1 (prerelease):** Windows x64, unsigned experimental software, Chrome/Chromium. Opt-in scoped error-header facts and approved Console fragments, structured sealed metadata queries, optional Glint guidance, and batched known-window trace queries are included. Exact authorization and completeness boundaries remain in the [Agent guide](docs/agent-entry.md) and [large-file guide](docs/large-imports.md). Prior hosted Alpha-3 Linux x64 and macOS ARM64 native/offline builds passed, as did a bounded Linux live-browser demonstration; they do not establish independent Beta-1 Linux/macOS package support. No Linux or macOS portable package is supplied and macOS live-browser qualification remains open. [Release details](docs/release-beta-1.md) | [Platform tests](docs/build-and-test.md).
 
 TraceGlint is not all of Chrome DevTools or a browser automation engine. Use a dedicated isolated test page, not your signed-in browser. Actual values and raw profiles need separate permission; don't share credentials. A partial or expired observation is not proof of absence; stop before an independent reload and verify application behavior. [Capability matrix](docs/current-product-scope.md) | [Build from source](docs/build-and-test.md) | [Release verification](docs/release-validation.md) | [MIT license](LICENSE).

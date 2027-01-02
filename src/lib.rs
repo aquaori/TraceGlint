@@ -38,6 +38,7 @@ mod storage;
 mod streams;
 pub mod trace;
 pub mod trace_cpu_stream;
+mod trace_input;
 mod watches;
 mod worker_http;
 pub use runtime::Runtime;

@@ -7,7 +7,7 @@ query what happened, and independently verify the result.
 
 Compare the ZIP's SHA-256 to the checksum supplied with the trusted GitHub
 release: Get-FileHash .\traceglint-windows-x64.zip. Extract it to its own
-folder. The v0.1.0-alpha-4 unsigned MSVC executable does not need an installer, Node, Rust
+folder. The v0.1.0-beta-1 unsigned MSVC executable does not need an installer, Node, Rust
 or a PATH change. A clean Windows installation may need Microsoft's official
 x64 Visual C++ v14 Redistributable; do not download individual DLLs from
 untrusted sites or override signing policy.
@@ -85,9 +85,9 @@ For current focused command discovery, try traceglint capabilities topics and tr
 the included docs/native-mcp.md guide). For an authorized local Chrome trace,
 try trace-focus recording.trace.json --hotspots to automatically locate the
 largest observed renderer-main task and matching profile. The named hotspot
-option is explicit; missing/ambiguous evidence is not guessed.
+option is explicit; missing/ambiguous evidence is not guessed. If CPU attribution is unavailable, inspect the partial result and use the observed timeline window; wall spans are not sampled CPU.
 
-For a real local test app, Alpha-4 supports an isolated owned browser:
+For a real local test app, Beta-1 supports an isolated owned browser:
 traceglint launch http://127.0.0.1:5173/ --ttl 120 starts the app URL
 in a dedicated fresh browser profile and binds its precise page. Read the
 private ready handoff without printing the session bearer; connect your

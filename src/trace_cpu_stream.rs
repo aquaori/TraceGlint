@@ -8,7 +8,7 @@ use serde::{
     Deserialize, Deserializer,
     de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor},
 };
-use serde_json::{Value, json, value::RawValue};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
     fmt,
@@ -35,7 +35,7 @@ struct Row {
     ph: Option<String>,
     name: Option<String>,
     id: Option<Value>,
-    args: Option<Box<RawValue>>,
+    args: Option<Value>,
 }
 #[derive(Default, Deserialize)]
 struct Frame {
@@ -81,14 +81,14 @@ impl Row {
         safe(s, 32).then_some((self.pid?, s))
     }
     fn data(&self) -> Result<Data> {
-        let raw = self.args.as_ref().ok_or(FORMAT)?;
-        serde_json::from_str::<Args>(raw.get())
+        let projected = self.args.as_ref().ok_or(FORMAT)?;
+        Args::deserialize(projected)
             .map(|d| d.data)
             .map_err(|_| FORMAT)
     }
 }
-struct Events<'a, F>(&'a mut F);
-struct Root<'a, F>(&'a mut F);
+struct Events<'a, F>(&'a mut F, bool);
+struct Root<'a, F>(&'a mut F, bool);
 impl<'de, F: FnMut(Row, usize) -> Result<()>> DeserializeSeed<'de> for Events<'_, F> {
     type Value = ();
     fn deserialize<D: Deserializer<'de>>(self, d: D) -> std::result::Result<(), D::Error> {
@@ -102,7 +102,10 @@ impl<'de, F: FnMut(Row, usize) -> Result<()>> Visitor<'de> for Events<'_, F> {
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> std::result::Result<(), A::Error> {
         let mut i = 0;
-        while let Some(row) = a.next_element::<Row>()? {
+        while let Some(projected) =
+            a.next_element_seed(crate::trace_input::Project::Event { cpu: self.1 })?
+        {
+            let row = Row::deserialize(&projected).map_err(de::Error::custom)?;
             i += 1;
             if i > ROWS {
                 return Err(de::Error::custom("ARTIFACT_LIMIT"));
@@ -125,7 +128,7 @@ impl<'de, F: FnMut(Row, usize) -> Result<()>> Visitor<'de> for Root<'_, F> {
                     return Err(de::Error::duplicate_field("traceEvents"));
                 }
                 seen = true;
-                a.next_value_seed(Events(self.0))?
+                a.next_value_seed(Events(self.0, self.1))?
             } else {
                 a.next_value::<IgnoredAny>()?;
             }
@@ -136,10 +139,10 @@ impl<'de, F: FnMut(Row, usize) -> Result<()>> Visitor<'de> for Root<'_, F> {
         Ok(())
     }
 }
-fn rows(f: &mut File, mut fun: impl FnMut(Row, usize) -> Result<()>) -> Result<()> {
+fn rows(f: &mut File, cpu: bool, mut fun: impl FnMut(Row, usize) -> Result<()>) -> Result<()> {
     large_input::rewind(f)?;
     let mut d = serde_json::Deserializer::from_reader(large_input::reader(f));
-    d.deserialize_map(Root(&mut fun))
+    d.deserialize_map(Root(&mut fun, cpu))
         .map_err(large_input::error)?;
     d.end().map_err(large_input::error)
 }
@@ -201,7 +204,7 @@ impl Catalog {
 pub fn list(path: &str) -> Result<Value> {
     let (mut file, bytes) = large_input::open(path)?;
     let mut catalog = Catalog::default();
-    rows(&mut file, |r, _| {
+    rows(&mut file, false, |r, _| {
         if r.ph.as_deref() == Some("P")
             && matches!(r.name.as_deref(), Some("Profile" | "ProfileChunk"))
         {
@@ -310,6 +313,19 @@ pub(crate) fn analyze_file(
     window: (u64, u64),
     symbol: Option<&str>,
 ) -> Result<Value> {
+    analyze_file_counted(f, bytes, profile, window, symbol, &mut 0)
+}
+
+/// Count actual attempted scan passes for focus, including a CPU-only
+/// rejection before a later pass. The timeline result has independent evidence.
+pub(crate) fn analyze_file_counted(
+    f: &mut File,
+    bytes: u64,
+    profile: (u32, u32, &str),
+    window: (u64, u64),
+    symbol: Option<&str>,
+    reads: &mut u64,
+) -> Result<Value> {
     let (pid, tid, id) = profile;
     let (lo, hi) = window;
     if !safe(id, 32) || symbol.is_some_and(|s| !safe(s, 64)) || hi <= lo || hi - lo > 120_000_000 {
@@ -328,7 +344,8 @@ pub(crate) fn analyze_file(
     let mut names = symbol.is_none().then(Hotspots::default);
     let mut all_samples = 0u64;
     let mut negative = 0u64;
-    rows(f, |r, ord| {
+    *reads += 1;
+    rows(f, true, |r, ord| {
         if r.key() != Some((pid, id)) {
             return Ok(());
         }
@@ -412,7 +429,8 @@ pub(crate) fn analyze_file(
     }
     let mut points = Vec::<(u64, usize, usize, u32)>::new();
     let mut later = None;
-    rows(f, |r, ord| {
+    *reads += 1;
+    rows(f, true, |r, ord| {
         let Some(&(mut clk, rank)) = times.get(&ord) else {
             return Ok(());
         };
