@@ -3,10 +3,10 @@
 This is an **unreleased development snapshot**, not the capabilities of the
 published `v0.1.0-alpha-2` Windows download. The tag remains the original
 alpha-2. The public source main checkpoint is now `4f686ee` (the earlier CI checkpoint
-was `87f19b6`); this local assessment is anchored to implementation snapshot M60,
+was `87f19b6`); this local assessment is anchored to implementation snapshot M62,
 Windows executable SHA-256
-`95eff1e7bf32eb1f10d763b83d054a66c89cd99b8572216b9de03e361b7e17da`,
-4,798,464 bytes (4.798 MB / 4.576 MiB). It is not a new release artifact,
+`d0310898ffb45e462915bd454cc41b782daa02da36aca4a390b8fb8e37066ee7`,
+4,801,536 bytes (4.802 MB / 4.579 MiB). It is not a new release artifact,
 platform qualification, or npm package. See the [installed alpha-2 guide](portable-windows.md)
 for the published version and [development workflows](agent-entry.md) for
 later command additions.
@@ -29,7 +29,7 @@ not every historical workload has been repeated against the latest binary.
 
 | Area | Exercised native / derived / adapter capability | Important boundary or remaining gap |
 | --- | --- | --- |
-| S01 Session / target | Native exact local target, page/context identity, bounded capture and retained references, explicit detach; private owned foreground launch, TTL and guardian cleanup. SDK launch automates exact grant handoff. | Not arbitrary personal browser attach, automatic cross-process recovery by workspace name, unbounded session persistence, or transparent full multi-target routing. |
+| S01 Session / target | Native exact local target, page/context identity, bounded capture and retained references, explicit detach; private owned foreground launch, TTL and guardian cleanup. SDK launch automates exact grant handoff; ordinary attachment has a configurable short terminal-CDP-fence idle retention with authenticated frozen reads and self-expiry. | Not arbitrary personal browser attach, automatic cross-process recovery by workspace name, unbounded session persistence, or transparent full multi-target routing. |
 | S02 Console | Native selected level/time/source/exception metadata, counts, scoped opt-in tagged argument projections; bounded snapshots and typed leaves. | No unrestricted log of all message contents, live object/getter expansion, arbitrary evaluation or automatic long-term monitoring. |
 | S03 Network | Native request lifecycle, status/effective vs wire statuses, failure/cancel/gap semantics, redirects, initiator evidence, selected response values; real CORS enums and CSP blocked reasons. | Explicit same-origin scope and limited selected extra origin; explicit direct worker terminal only when witnessed; no raw response/credential dump, arbitrary proxy or complete HAR replacement. |
 | S04 Glint / tasks | Native query, filter/group/window, bounded watch, references, structured sealed program and three-valued assertions; aliases and focused discovery; named JSON leaf view (explicit read and program grants); actual same-run conditional composition of authorized source frames, HTTP/Console and selected worker requests through the same typed IR, including inline sealed `query RUN TEXT` without a script file. | No arbitrary code / loops / generic browser actions; ad-hoc host programs cannot import views, and custom authorized recipes remain bounded. Scoped scalar source grants are separate from value or capture permissions. |
@@ -97,6 +97,12 @@ external model access or automatic source modification are not included.
   interval answers agreed; the index has a temporary memory cost and dies
   with its foreground process. One trial per size, not a cross-tool or
   general performance claim ([large imports](large-imports.md)).
+- An independent unfamiliar six-round synthetic 500,209,520-byte trace
+  task used one native workbench voluntarily; 6/6 answers matched the
+  hidden clipping/union oracle, including an empty partial window. Initial
+  ready 4.381s, peak observed WS 88.55MiB, sampled private 83.45MiB.
+  Not a competitor comparison or pure query/model latency; no token
+  count ([pilot](agent-trace-multiround.md)).
 
 ## Real investigation/repair evidence and what it does not establish
 

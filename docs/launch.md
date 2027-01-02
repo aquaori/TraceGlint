@@ -8,6 +8,32 @@ traceglint launch http://127.0.0.1:5173/ --ttl 120
 
 The app server should already be running at the exact explicitly authorized local HTTP address. A new sandboxed headless Chrome profile is created with a random loopback debugging port and a fresh exact bound page. The foreground process emits one JSON line when ready: state, browserPort, targetId, origin, ttlSeconds, pid and private session. Keep the session in your test runner's memory. Do not paste it into shared logs, chat, screenshots or evidence files. The process remains alive until detach or expiry; a subsequent final JSON line confirms browser cleanup. This command is newer than the released alpha-2 binary. For alpha-2, use attach and bind.
 
+## Existing isolated browser attachment lifetime
+
+Ordinary `attach` owns only the local TraceGlint process. The healthy idle
+limit remains 900 seconds. If its CDP transport is irreversibly lost or
+fenced and any live capture has been sealed, previously sealed evidence
+remains readable for **120 idle seconds**, by default. Set
+`TRACEGLINT_DISCONNECTED_IDLE_SECONDS` to an integer 5–600 in the launcher
+environment before attaching to choose a different evidence grace period.
+Malformed settings fail before attachment. `status.retention` reports
+the effective state and policy; the private ready JSON also reports it.
+Authenticated activity refreshes the interval; invalid keys, passive polls
+and incomplete IPC frames do not. Already admitted IPC frames may finish
+within their existing one-second framing deadline.
+
+A normal socket poll timeout does not trigger this transition. An existing
+terminal CDP protocol/deadline fence does, even if the actual browser is
+still open. No automatic reconnect: for live observation explicitly attach
+again to the authorized endpoint. The former runtime never regains live
+observation authority. After expiration its in-memory evidence and session
+are gone. Export authorized evidence while it is available, and detach
+promptly rather than relying on timeouts. Ordinary detach and expiry close
+only the borrowed runtime, never the browser. An active capture interrupted
+by lost connection stays partial; unconfirmed browser-side cleanup is not a
+success. This retention policy is in the development source, not historical
+alpha-2; the foreground owned launch TTL/cleanup is unchanged.
+
 ## Existing JavaScript test runner
 
 There's no launch SDK dependency: start the native executable as an ordinary child, parse its first private ready line and connect your already-authorized Playwright/CDP test driver to that new disposable endpoint. For example (your app and own test driver choose the actual page/action; raw session is never printed):

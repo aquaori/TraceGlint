@@ -62,7 +62,7 @@ SDK has the equivalent `launchTestPage` helper, so you need not allocate a
 CDP port manually. [One-command launch guide](docs/launch.md). This is newer
 than the historical alpha-2 download.
 
-Wait for the capture to be ready before performing the action. Seal it with stop before an independent reload: a navigation during capture can invalidate the document boundary. Partial/unknown is not zero or success. Use a short capture, avoid your signed-in browser, and keep the session credential private. The program leaves your test browser open when detached.
+Wait for the capture to be ready before performing the action. Seal it with stop before an independent reload: a navigation during capture can invalidate the document boundary. Partial/unknown is not zero or success. Use a short capture, avoid your signed-in browser, and keep the session credential private. The program leaves your test browser open when detached. Current development attachments also retain frozen evidence for a configurable short idle period after terminal CDP loss (default 120 seconds); see [attachment lifetime](docs/launch.md#existing-isolated-browser-attachment-lifetime). Explicitly reconnect with a new attachment, not an old session.
 
 Discover the actual schema using traceglint capabilities (alpha-2 source names and typed fields) and traceglint help glint (syntax). In later development builds, `traceglint capabilities topics` lists focused offline guides; `traceglint capabilities network`, `dom`, `memory`, or `performance` provides the relevant commands and permission boundaries; `traceglint capabilities sources` supplies the shared exact typed-field registry. The main sources are network.requests, console.events and run.coverage; the names are not bare "network" or "console". Try a small query such as network.requests | where status >= 400 | count. Do not guess a field or treat inaccessible data as empty.
 
@@ -106,6 +106,8 @@ These are scoped capabilities, not a claim to reproduce every Chrome DevTools pa
   evidence exposed the disagreement; an independent repair passed five
   response/persistence cases. The agent used ordinary CLI reports, not Glint;
   this is a functional example, not a claim of comparative efficiency.
+
+- In an [independent six-round 500 MB trace investigation](docs/agent-trace-multiround.md), a fresh agent chose one reusable workbench and answered all six synthetic timeline questions against a hidden interval oracle, including an unknown empty window. This is a development-source experiment, not a matched tool or token benchmark.
 
 ## Three ways to use it
 

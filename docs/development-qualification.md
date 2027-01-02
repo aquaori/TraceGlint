@@ -194,3 +194,48 @@ the source of truth for new commit/archive/executable identities; its
 `releaseTag` remains null. No new huge-data stress test, paid/model-token
 benchmark, cross-platform live certification or independent CLI first-use
 agent trial is implied. No published release unless explicitly approved.
+
+
+## M61 and M62: independent large-trace use and ordinary attachment lifetime
+
+- M61 independent fresh agent completed all six adapted synthetic 500 MB
+  timeline questions with one voluntarily selected trace-workbench. See
+  [the independent pilot](agent-trace-multiround.md) for exact candidate,
+  oracle, memory and timing limits. It did not requalify browser capture.
+- Subsequent M62 corrects the ordinary attached runtime's retention after
+  a terminal CDP fence and sealing, not the foreground owned-launch TTL.
+  Healthy idle remains 900s; terminal frozen evidence default 120s,
+  operator-selectable 5–600s before attach; authenticated activity renews.
+  An already-admitted IPC frame may finish within its existing 1s
+  framing deadline; new peers are not admitted after idle expiry.
+  No automatic reconnect or borrowed browser shutdown.
+- Real sandboxed Chromium test with abnormal attaching child exit 41,
+  sealed 204, actual browser closure, five authorized frozen reads across
+  the 5s accelerated idle deadline, and a valid partially admitted frame
+  completed just after the nominal boundary. Unauthenticated frames could
+  not renew; both old daemon processes exited without an external kill
+  and the old session refused IPC. A separate active run on graceful
+  target closure was partial, target_closed, cleanup false. A TCP relay
+  owned solely by the test then dropped one actual CDP connection while
+  leaving Chromium alive; partial disconnected/cleanup false, explicit
+  fresh attach succeeded, old session stayed fenced and self-expired.
+  Independent connected daemon survived with actual 204 and four total
+  server actions; usual detach left its browser open. Default/config
+  validation and malformed refusal tested without expanding permissions.
+- Exact raw Windows executable 4,801,536 bytes SHA-256
+  d0310898ffb45e462915bd454cc41b782daa02da36aca4a390b8fb8e37066ee7.
+  Same binary passed actual M1 stability, M21 scoped SDK lifecycle,
+  M22 MCP investigation, M43 owned launch (SDK/MCP/TTL), M47 discovery,
+  M6 SDK and M33 actual official MCP client on both protocols; Rust
+  56+5, strict Clippy, fmt and TS passed. Ordinary attached runtime
+  observed WS 5,885,952B, private 962,560B (one M33 sample);
+  sealed daemon+native adapter private 3,158,016 / 3,874,816B vs the
+  optional Node adapter pair 111,050,752 / 113,164,288B in those same
+  bounded protocol workloads. Browser/client memory excluded, not a
+  matched page-impact/competitor benchmark.
+- The earlier M60 candidate's two abnormal Windows Node pipeline
+  exits (0xC0000409) remain unattributed. Direct isolated repeats passed
+  and one old daemon left by that test was confirmed and removed. M62
+  fixes the new disconnected idle policy; it does not claim to fix the
+  originating external process crash or prove indefinite runtime
+  reliability. Independent M61 used the older M60 candidate, not M62.

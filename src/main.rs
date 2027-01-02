@@ -22,7 +22,7 @@ traceglint launch http://127.0.0.1:PORT/path [--ttl SECONDS] (foreground owned h
 traceglint launch URL --js-coverage /script.js [--ttl 10..60]; coverage; detach (isolated precise JS only, help coverage)
 traceglint mcp --investigation-manifest <absolute local grant.json> | mcp --sealed-report-manifest <absolute local grant.json> (native stdio; distinct explicit permissions, host session required)
 doctor (read-only installation check) | demo (real isolated browser save diagnosis and retest)
-Keep the returned session secret in TRACEGLINT_SESSION. Expires after 15 idle minutes.
+Keep TRACEGLINT_SESSION private. Idle 15min (terminal CDP loss 2min; see help attach).
 pages [offset] | bind <targetId> | start [seconds:1..300] | status
 start 60 --sources network|console (metadata only; subscribe to one CDP domain; unselected counts unknown)
 start 30 --worker-http /worker.js; worker-http RUN [offset] (explicit new direct main-frame worker, metadata only; help worker)
@@ -95,7 +95,71 @@ fn private_stdio() -> Result<()> {
     Ok(())
 }
 
+// Ordinary attachment owns only its local daemon, not the browser. A terminal
+// CDP fence leaves frozen evidence readable for a shorter, authenticated idle
+// interval; it does not imply the external browser process has exited.
+const CONNECTED_IDLE_SECONDS: u64 = 900;
+const DISCONNECTED_IDLE_DEFAULT: u64 = 120;
+
+fn parse_disconnected_idle(raw: Option<&str>) -> Result<u64> {
+    raw.map_or(Ok(DISCONNECTED_IDLE_DEFAULT), |s| {
+        s.parse::<u64>()
+            .ok()
+            .filter(|n| (5..=600).contains(n))
+            .ok_or(Error(
+                "INVALID_INPUT",
+                "TRACEGLINT_DISCONNECTED_IDLE_SECONDS must be an integer from 5 to 600.",
+            ))
+    })
+}
+
+fn disconnected_idle_config() -> Result<u64> {
+    match env::var("TRACEGLINT_DISCONNECTED_IDLE_SECONDS") {
+        Ok(raw) => parse_disconnected_idle(Some(&raw)),
+        Err(env::VarError::NotPresent) => parse_disconnected_idle(None),
+        Err(env::VarError::NotUnicode(_)) => parse_disconnected_idle(Some("")),
+    }
+}
+
+struct AttachmentIdle {
+    disconnected_seconds: u64,
+    terminal_since: Option<Instant>,
+}
+impl AttachmentIdle {
+    fn new(disconnected_seconds: u64) -> Self {
+        Self {
+            disconnected_seconds,
+            terminal_since: None,
+        }
+    }
+    fn observe_terminal(&mut self, terminal: bool, now: Instant) {
+        if terminal && self.terminal_since.is_none() {
+            self.terminal_since = Some(now);
+        }
+    }
+    fn alive(&self, last_authenticated: Instant, now: Instant) -> bool {
+        let (since, seconds) = self
+            .terminal_since
+            .map_or((last_authenticated, CONNECTED_IDLE_SECONDS), |terminal| {
+                (last_authenticated.max(terminal), self.disconnected_seconds)
+            });
+        now.saturating_duration_since(since) < Duration::from_secs(seconds)
+    }
+    fn describe(&self, terminal: bool) -> Value {
+        json!({
+            "state": if terminal { "terminal-disconnected" } else { "connected" },
+            "idleLimitSeconds": if terminal { self.disconnected_seconds } else { CONNECTED_IDLE_SECONDS },
+            "connectedIdleSeconds": CONNECTED_IDLE_SECONDS,
+            "disconnectedIdleSeconds": self.disconnected_seconds,
+            "authenticatedActivityRefreshes": true,
+            "automaticReconnect": false
+        })
+    }
+}
+
 fn attach(port: u16) -> Result<Value> {
+    // Refuse malformed configuration before a child or any connection is made.
+    disconnected_idle_config()?;
     let mut cmd = Command::new(env::current_exe().map_err(|_| IPC)?);
     #[cfg(windows)]
     {
@@ -184,7 +248,8 @@ fn bounded_reply(answer: &Value) -> Vec<u8> {
     bytes
 }
 fn serve(port: u16) -> Result<()> {
-    serve_runtime(Runtime::connect(port)?, None)?;
+    let retention = AttachmentIdle::new(disconnected_idle_config()?);
+    serve_runtime(Runtime::connect(port)?, None, Some(retention))?;
     Ok(())
 }
 fn launch(raw: &str, ttl: u64, policy_issues: bool, coverage_path: Option<&str>) -> Result<Value> {
@@ -195,7 +260,7 @@ fn launch(raw: &str, ttl: u64, policy_issues: bool, coverage_path: Option<&str>)
     } else {
         traceglint::artifacts::OwnedLaunch::open(raw, ttl)?
     };
-    let result = serve_runtime(runtime, Some(&owner));
+    let result = serve_runtime(runtime, Some(&owner), None);
     // Drop runtime before closing the exact guardian-owned browser. Failure
     // to verify its temporary profile disappearance is a distinct error.
     owner.close()?;
@@ -207,6 +272,7 @@ fn launch(raw: &str, ttl: u64, policy_issues: bool, coverage_path: Option<&str>)
 fn serve_runtime(
     mut runtime: Runtime,
     owner: Option<&traceglint::artifacts::OwnedLaunch>,
+    mut retention: Option<AttachmentIdle>,
 ) -> Result<Value> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|_| IPC)?;
     listener.set_nonblocking(true).map_err(|_| IPC)?;
@@ -240,16 +306,31 @@ fn serve_runtime(
             "Keep the session private. Connect your authorized test driver to the disposable browserPort, start observation (no bind needed), stop and inspect, then detach. The foreground launcher closes its own browser."
         });
     }
+    if let Some(policy) = &retention {
+        ready["retention"] = policy.describe(false);
+    }
     println!("{ready}");
     std::io::stdout().flush().map_err(|_| IPC)?;
     let mut last = Instant::now();
     let mut inbox: Vec<Incoming> = Vec::new();
     let mut closing = false;
     let mut detach_reply = None;
-    while last.elapsed() < Duration::from_secs(900)
-        && (closing || deadline.is_none_or(|d| Instant::now() < d))
-    {
-        if !closing
+    loop {
+        let alive = retention.as_ref().map_or_else(
+            || last.elapsed() < Duration::from_secs(CONNECTED_IDLE_SECONDS),
+            |policy| policy.alive(last, Instant::now()),
+        );
+        if (!closing && deadline.is_some_and(|d| Instant::now() >= d))
+            || (!alive && (retention.is_none() || inbox.is_empty()))
+        {
+            break;
+        }
+        // At an ordinary attachment's idle boundary, finish only previously
+        // admitted frames/replies under their existing absolute 1s deadlines.
+        // Never accept new peers during this drain. Wrong keys or stalled frames
+        // cannot renew the clock; a legitimate already-admitted read can.
+        if alive
+            && !closing
             && inbox.len() < 16
             && let Ok((stream, _)) = listener.accept()
             && stream.set_nonblocking(true).is_ok()
@@ -287,6 +368,17 @@ fn serve_runtime(
                             Ok(v)
                         })()
                         .unwrap_or_else(Error::json);
+                        if let Some(policy) = &mut retention {
+                            // Authenticated commands can access frozen evidence even
+                            // after CDP is irreversibly fenced. Refresh after servicing
+                            // a request too, so its own work cannot consume the grace.
+                            last = Instant::now();
+                            let terminal = runtime.terminal_transport_sealed();
+                            policy.observe_terminal(terminal, last);
+                            if args == ["status"] && answer["status"] == "ok" {
+                                answer["retention"] = policy.describe(terminal);
+                            }
+                        }
                         peer.detach = args == ["detach"];
                         closing |= peer.detach;
                         if peer.detach {
@@ -315,6 +407,9 @@ fn serve_runtime(
             break;
         }
         runtime.tick();
+        if let Some(policy) = &mut retention {
+            policy.observe_terminal(runtime.terminal_transport_sealed(), Instant::now());
+        }
     }
     if owner.is_none() {
         return Ok(json!({"status":"ok"}));
@@ -417,7 +512,7 @@ fn file(path: &str) -> Result<String> {
 fn topic_help(topic: &str) -> Result<Value> {
     let help = match topic {
         "attach" | "pages" | "bind" | "detach" => {
-            "Attach only to an explicitly authorized isolated local Chromium test endpoint:\ntraceglint attach --port PORT\nSet TRACEGLINT_SESSION to returned session privately.\ntraceglint pages\ntraceglint bind TARGET_ID\ntraceglint detach (only your runtime; test browser stays open). Use exact target identity, not arbitrary same-URL selection."
+            "Attach only to an explicitly authorized isolated local Chromium test endpoint:\ntraceglint attach --port PORT\nSet TRACEGLINT_SESSION to returned session privately.\ntraceglint pages\ntraceglint bind TARGET_ID\ntraceglint detach (only your runtime; test browser stays open). Use exact target identity, not arbitrary same-URL selection.\nOrdinary attach: idle limit 900s while connected; after a terminal CDP fence and capture sealing, frozen evidence remains readable for 120 idle seconds (override TRACEGLINT_DISCONNECTED_IDLE_SECONDS=5..600 before attach). Only authenticated requests refresh; status shows retention. A normal socket poll timeout is not a terminal fence. No automatic reconnect: explicitly attach again to an authorized endpoint. The old daemon expires without closing the borrowed browser."
         }
         "launch" => {
             "traceglint launch http://127.0.0.1:PORT/path [--ttl SECONDS] (2..600s, default120). Foreground process starts a unique headless profile, opens the local test page and binds its exact target. The first JSON line is a private ready handoff (session/browserPort/targetId); keep it out of shared logs. Use your existing test driver on that isolated port, start/stop and inspect with the returned session. No rebind, other origins, value projections or control grants; detach, TTL or owner interruption closes the disposable browser. Use attach for separately owned existing browser sessions."
@@ -847,5 +942,39 @@ mod wire_tests {
             serde_json::from_slice::<Value>(&frame).unwrap()["error"]["code"],
             "OUTPUT_LIMIT"
         );
+    }
+}
+
+#[cfg(test)]
+mod attachment_idle_tests {
+    use super::*;
+
+    #[test]
+    fn terminal_clock_is_not_started_by_healthy_polling_or_reset_by_terminal_ticks() {
+        let t = Instant::now();
+        let sec = |n| t + Duration::from_secs(n);
+        let mut p = AttachmentIdle::new(5);
+        p.observe_terminal(false, sec(100));
+        assert!(p.alive(t, sec(899)));
+        assert!(!p.alive(t, sec(900)));
+        p.observe_terminal(true, sec(100));
+        p.observe_terminal(true, sec(104));
+        assert!(p.alive(t, sec(104)));
+        assert!(!p.alive(t, sec(105)));
+        assert!(p.alive(sec(104), sec(108)));
+        assert!(!p.alive(sec(104), sec(109)));
+        assert_eq!(p.describe(true)["idleLimitSeconds"], 5);
+        assert_eq!(p.describe(false)["idleLimitSeconds"], 900);
+    }
+
+    #[test]
+    fn disconnected_retention_configuration_is_bounded() {
+        assert_eq!(parse_disconnected_idle(None).unwrap(), 120);
+        for raw in ["5", "600"] {
+            assert!(parse_disconnected_idle(Some(raw)).is_ok());
+        }
+        for raw in ["", "4", "601", "0", "-1", "2.5", " 120", "unlimited"] {
+            assert!(parse_disconnected_idle(Some(raw)).is_err());
+        }
     }
 }

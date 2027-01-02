@@ -41,6 +41,8 @@ try {
 
 Current-build examples: traceglint query RUN 'requests | where status >= 400 | count'; for joint evidence `traceglint query RUN 'let n = requests | count; let c = logs | count; return {http:n.count,console:c.count}'`; traceglint inspect failed-requests RUN; traceglint inspect slow-requests RUN 100. Run traceglint help inspect for exact meaning. Use both domains only when needed; default capture includes Network and Console. Seal before separate reload/retest. The capture cannot reconstruct events that preceded arming.
 
+On a current development attachment, use `status.retention` after terminal CDP loss. Previously sealed evidence stays readable for a short authenticated idle grace (default 120s; operator can configure it before attaching). Do not try to resume live observations on this old session; attach explicitly to the authorized isolated endpoint when needed. Detach normally.
+
 Partial, dropped, pending, expired, excluded or unselected evidence is not a negative result. Check coverage and the applicable source before asserting absence. HTTP success alone does not prove state, persistence or rendering. Verify the real application outcome independently. Keep bearer/session values and raw artifacts private. Detach only your own runtime; do not seize a browser, debugger or capture owned by another process.
 
 ## Read one relevant reference when needed

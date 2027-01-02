@@ -1477,6 +1477,12 @@ impl Runtime {
         Ok(summary)
     }
 
+    /// A terminal transport fence is irreversible for this runtime. Preserve
+    /// read-only sealed evidence, but never treat ordinary polling as failure.
+    pub fn terminal_transport_sealed(&self) -> bool {
+        self.browser.broken && self.active.is_none()
+    }
+
     pub fn tick(&mut self) {
         if self.browser.broken && self.active.is_none() {
             std::thread::sleep(Duration::from_millis(5));
