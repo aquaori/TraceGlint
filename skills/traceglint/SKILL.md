@@ -14,7 +14,7 @@ Glint runs through the same CLI. One simple count/filter is usually best as an o
     traceglint query RUN 'requests | where status >= 400 | count'
     traceglint query RUN 'let slow = requests | sort durationMs desc | first method; let related = requests | where method == slow.method | count; let warn = logs | where level == "warning" | count; return {slowestMethod:slow.method,sameMethod:related.count,warnings:warn.count}'
 
-In ordinary pipelines use select fields | take 1; first fields is shorthand inside Glint lets. The Console enum is "warning", not "warn"; inspect errors does not count warnings. For a grouped return select its bounded rows, not the bare binding:
+In ordinary pipelines use select fields | take 1; first fields is shorthand inside Glint lets. The Console enum is "warning", not "warn"; inspect errors does not count warnings. Network `status` is effective HTTP (null=unknown): `where status >= 200 and status < 300` is HTTP 2xx, `status >= 400` is HTTP errors. `outcome` is transport (finished even for HTTP 503; failed, cancelled, redirect, pending), not business success. Metadata uses `path`, not raw URL/header/body/message. Current development accepts lowercase and as consecutive filters; older alpha uses repeated | where. Substitute the actual returned run ID for RUN (e.g. 1), not literal RUN or run-1. For a grouped return select its bounded rows, not the bare binding:
 
     let levels = logs | group level
     return {levels:rows(levels,8,bucket,count)}
@@ -72,15 +72,21 @@ Partial, dropped, pending, expired, excluded or unselected evidence is not a neg
 
 Use authorized existing MCP/SDK grants if the host already provides them; no need to switch from a working CLI to them. Browser actions stay with the user's test driver. Prefer short, selective captures; raw profiling/heap files, actual values and debugger/control operations require separate explicit scope.
 
-If a trusted host configured native MCP `--sealed-report-manifest`, first
-use its `traceglint_list_reports` tool. Read only the listed slot/report
+If a trusted host configured native MCP `--sealed-report-manifest`, use
+`traceglint_list_reports` when the granted slot is not already known. Read only the listed slot/report
 pairs with `traceglint_read_report`, follow the returned `next` cursor,
 and keep `observedCounts` separate from complete `counts`. A source-stack
 report can include already-granted same-run HTTP metadata; a worker report
 never substitutes wire for effective status. These tools are read-only
-and do not create observations. If the slot also lists `querySources`, use
-`traceglint_glint_schema` / `traceglint_run_glint` to query those exact
-sources together. `bindings` qualifies partial and missing evidence;
+and do not create observations. If the slot also grants `querySources`, use
+its actual slot directly (e.g. `r1`). For counts or row
+previews, use `traceglint_query` if advertised (e.g.
+`{"slot":"r1","queries":[{"key":"errors","source":"network.requests","mode":"count","where":[["status",">=",400]]}]}`).
+To avoid a second call for dependent metadata, select fields using
+`mode:"first"` and use `{"ref":"earlierKey.field"}` as the value in a later
+where filter in that same batch. For assertions or richer programs use
+`traceglint_run_glint`; call
+`traceglint_glint_schema` only when you need the scoped fields. Query those exact sources together. `bindings` qualifies partial and missing evidence;
 `stack_frames` links to the exact same-run Console sequence, and
 `worker_requests` has its own selected Worker scope, not page identity. Do not invent grants or try to recover an
 evicted run by recapturing. Ordinary investigation tools are a separate

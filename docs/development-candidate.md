@@ -9,6 +9,14 @@ published release. The CLI reports its base version, not a new release identity.
 accompanying SHA256SUMS.json identifies the exact source commit, executable,
 ZIPs and hashes; `releaseTag` is null. Do not redistribute it as a tagged release.
 
+Current source adds a native MCP short structured query for up to four
+authorized metadata questions, including safe dependent fields from an
+earlier first-row query; the existing Glint program and authorization are
+unchanged. See [native MCP](native-mcp.md) and the [actual model-usage
+study](actual-token-evaluation.md) for measured diagnostic strengths and
+limitations, including negative results. This is not a claim that every
+Agent task is faster or cheaper, or that source-repair token cost was measured.
+
 ## Get started in two minutes
 
 On Windows PowerShell, check the ZIP against the matching local manifest:

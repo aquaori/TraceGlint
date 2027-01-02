@@ -14,7 +14,7 @@ const SYNTAX: Error = Error(
 );
 const PLAN_SYNTAX: Error = Error(
     "GLINT_SYNTAX",
-    "Unexpected token after a query step. Check pipe boundaries and JSON quotes (one pair, not doubled quotes); use check FILE if the shell changed the text.",
+    "Unexpected token after a query step. Use 'where a op value and b op value' or separate | where steps; OR is not supported. Check pipe boundaries and JSON quotes (one pair, not doubled quotes).",
 );
 const REFERENCE_FORM: Error = Error(
     "GLINT_SYNTAX",
@@ -50,6 +50,7 @@ pub const HELP: &str = concat!(
     "let failures = network.requests | where status >= 500 | count\n",
     "assert oneFailure: failures.count == 1\n",
     "return {status: failed.status, failures: failures.count}\n",
+    "Filters: where status >= 200 and status < 300 (same as two | where steps). Every conjunct counts toward the original step limit; no OR. Network status is effective HTTP (unknown is null); outcome is transport: finished (even HTTP 503), failed, cancelled, redirect, pending. HTTP errors: status >= 400; transport failures: outcome == \"failed\". Console level is \"warning\", not \"warn\"; metadata has path, not raw URL/headers/message.\n",
     "Refs: binding.field (row 0), binding[2].field, rows(binding,4,status,method); grouped rows use rows(binding,8,bucket,count), never a bare binding. Within lets, first fields is select+take 1; standalone pipelines use select fields | take 1. Console warning level is \"warning\". For a granted integer snapshot use let name = view \"@actual-ref\" and name.integer; for a projected JSON number leaf use view \"@actual-ref\" path \"$.field\" and name.numberValue. Add 'allow projected values' only for authorized values; view types checked at runtime. Four lets/asserts; no loops or effects.\n",
     "Watch: watch network.requests within 5000ms | where status >= 500 | min 1 | select method,status | retain 1\n",
     "Open before your external test action; await WATCH 3000, watch-status WATCH, watch-cancel WATCH. Positive retained witnesses, not proof of absence. Use explicit ms/s; legacy bare watch within is milliseconds.\n",
@@ -404,25 +405,36 @@ impl<'a> Parser<'a> {
             positions.push(clause);
             match word.as_str() {
                 "where" => {
-                    let k = self.ident()?;
-                    let op = self.op()?;
-                    let v = self.operand()?;
-                    let desired = glint::field_kind(&k);
-                    if v.kind.is_some_and(|got| got != desired) {
-                        return Err(self.at(clause, TYPE));
-                    }
-                    let dummy = if v.value.is_object() {
-                        match desired {
-                            "number" => json!(0),
-                            "boolean" => json!(false),
-                            "string" => json!(""),
-                            _ => return Err(self.at(clause, TYPE)),
+                    let mut predicate_at = clause;
+                    loop {
+                        let k = self.ident()?;
+                        let op = self.op()?;
+                        let v = self.operand()?;
+                        let desired = glint::field_kind(&k);
+                        if v.kind.is_some_and(|got| got != desired) {
+                            return Err(self.at(predicate_at, TYPE));
                         }
-                    } else {
-                        v.value.clone()
-                    };
-                    checked.push(Step::Where(k.clone(), op.clone(), dummy));
-                    steps.push(Step::Where(k, op, v.value));
+                        let dummy = if v.value.is_object() {
+                            match desired {
+                                "number" => json!(0),
+                                "boolean" => json!(false),
+                                "string" => json!(""),
+                                _ => return Err(self.at(predicate_at, TYPE)),
+                            }
+                        } else {
+                            v.value.clone()
+                        };
+                        checked.push(Step::Where(k.clone(), op.clone(), dummy));
+                        steps.push(Step::Where(k, op, v.value));
+                        if steps.len() > 16 {
+                            return Err(self.at(predicate_at, LIMIT));
+                        }
+                        if !self.eat("and") {
+                            break;
+                        }
+                        predicate_at = self.here().at;
+                        positions.push(predicate_at);
+                    }
                     continue;
                 }
                 "first" => {
@@ -1092,14 +1104,22 @@ impl ScopedSources {
     pub fn names(&self) -> &[String] {
         &self.names
     }
+    pub fn group_dimensions(&self, source: &str) -> Vec<&'static str> {
+        if self.names.iter().any(|s| s == source) {
+            glint::group_dimensions(source)
+        } else {
+            Vec::new()
+        }
+    }
     pub fn policy(&self) -> String {
         serde_json::to_string(&self.names).expect("string vector")
     }
     pub(crate) fn validate<'a>(&self, c: &'a Compiled) -> crate::Result<&'a Value> {
         c.ad_hoc_with(false, Some(self))
     }
-    pub fn catalog(&self) -> Value {
-        let mut result = ad_hoc_catalog(false);
+    /// The same authorized scalar schema drives discovery and the structured
+    /// native tool. No view, projection or response-code grant is inferred.
+    pub fn scalar_fields(&self) -> Value {
         let fields = glint::field_catalog();
         let mut scoped = json!({});
         for name in &self.names {
@@ -1109,14 +1129,18 @@ impl ScopedSources {
             });
             scoped[name] = Value::Object(cols);
         }
-        result["sources"] = scoped;
+        scoped
+    }
+    pub fn catalog(&self) -> Value {
+        let mut result = ad_hoc_catalog(false);
+        result["sources"] = self.scalar_fields();
         // Examples only use independently granted names; never add source
         // authority or insert untrusted page contents into Glint.
         let has = |name: &str| self.names.iter().any(|s| s == name);
         let example = if has(crate::evidence_source::ERRORS) && has("network.requests") {
             "let d = error_context | where phase == \"cors-failed-header\" | select name,eventSeq | take 1\nlet w = error_context | where phase == \"console-fragment\" | select textValue | take 1\nlet n = requests | where outcome == \"failed\" | count\nreturn {header:d.name,warning:w.textValue,transportFailures:n.count}".to_owned()
         } else if has("network.requests") && has("console.events") {
-            "let n = requests | where outcome == \"failed\" | count\nlet c = logs | where level == \"warning\" | count\nreturn {transportFailures:n.count,warnings:c.count}".to_owned()
+            "let ok = requests | where status >= 200 and status < 300 | count\nlet http = requests | where status >= 400 | count\nlet c = logs | where level == \"warning\" | count\nreturn {httpSuccesses:ok.count,httpErrors:http.count,warnings:c.count}".to_owned()
         } else {
             format!(
                 "let observed = {} | count\nreturn {{observed:observed.count}}",
@@ -1124,9 +1148,29 @@ impl ScopedSources {
             )
         };
         result["example"] = json!(example);
+        let mut notes = json!({});
+        if has("network.requests") {
+            notes["network.requests"] = json!({
+                "status":"Effective HTTP status; null=unknown. Count 2xx with status >= 200 and status < 300; HTTP errors status >= 400.",
+                "outcome":"Transport, not HTTP success: finished (even HTTP 503), failed, cancelled, redirect, pending.",
+                "path":"Sanitized path; no raw URL query, headers or body."
+            });
+        }
+        if has("console.events") {
+            notes["console.events"] = json!({"level":"warning (not warn), error, exception, info, log, debug and other recorded console types; metadata has no raw message."});
+        }
+        if has("transport.channels") {
+            notes["transport.channels"] = json!({
+                "closedAtMs":"Observed close time or null; not a closed boolean. Null does not prove still open.",
+                "handshakeStatus":"Observed browser handshake status or null; do not infer a status from errorCount, silence or external proxy observations.",
+            });
+        }
+        if notes.as_object().is_some_and(|x| !x.is_empty()) {
+            result["fieldNotes"] = notes;
+        }
         result["scopedSources"] = json!(self.names);
         result["syntax"] = json!(
-            "let name = source | where field op literalOrEarlierRef | first field1,field2; or select fields | take N; or count/group/summarize. Use binding.field or binding[2].field, assert name: ref op literalOrRef, return {key: ref}. Only listed scalar sources; no values, view imports, action or capture. Partial bindings are observed lower bounds, not assertions of absence."
+            "let name = source | where field op literalOrEarlierRef [and field op literalOrEarlierRef] | first fields; or select fields | take N; or count/group/summarize. Return binding.field, binding[2].field, or rows(binding,8,column1,column2), never a bare binding. Binding capacity is 32; each returned rows(...) list is limited to 16. Only listed scalar sources; no values, view imports, action or capture. Partial bindings are observed lower bounds, not assertions of absence."
         );
         result
     }
@@ -1154,13 +1198,48 @@ pub(crate) fn ad_hoc_catalog(allow_values: bool) -> Value {
         }
     }
     json!({"schema":"traceglint.glint-catalog.v1","status":"ok","allowProjectedValues":allow_values,"viewImports":false,
-    "sources":fields,"limits":{"lets":4,"assertions":4,"rowsPerBinding":32,"columns":8,"textBytes":4096},
+    "sources":fields,"limits":{"lets":4,"assertions":4,"rowsPerBinding":32,"returnedRowsPerList":16,"columns":8,"textBytes":4096},
     "example":"let n = requests | where status >= 400 | count\nlet c = logs | where level == \"warning\" | count\nreturn {httpErrors:n.count,warnings:c.count}",
     "syntax":"let name = source | where field op literalOrEarlierRef | first field1,field2; or select fields | take N; or count/group/summarize. Use binding.field or binding[2].field, assert name: ref op literalOrRef, return {key: ref}. Opt-in 'allow projected values' only when granted. No capture/watch/project, view imports or arbitrary expressions. A disabled source is unknown, not empty."})
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn conjunction_program_is_existing_ir_with_no_budget_or_scope_expansion() {
+        let template = r#"let successful = requests | where status >= 200 and status < 400 | count; let warns = logs | where level == "warning" | count; return {success:successful.count,warnings:warns.count}"#;
+        let old = template.replace(" and status < 400", " | where status < 400");
+        assert_eq!(
+            compile(template).unwrap().describe(true),
+            compile(&old).unwrap().describe(true)
+        );
+        let scope =
+            ScopedSources::new(vec!["network.requests".into(), "console.events".into()]).unwrap();
+        assert!(
+            scope.catalog()["fieldNotes"]["network.requests"]["outcome"]
+                .as_str()
+                .unwrap()
+                .contains("finished (even HTTP 503)")
+        );
+        let restricted = ScopedSources::new(vec!["console.events".into()]).unwrap();
+        assert!(
+            restricted.catalog()["fieldNotes"]
+                .get("network.requests")
+                .is_none()
+        );
+        for invalid in [
+            template.replace(" and status < 400", " or status < 400"),
+            template.replace("status < 400", "requestHeaders == \"secret\""),
+            template.replace("status < 400", "status == \"bad\""),
+            template.replace(" and status < 400", " and"),
+            template.replace(
+                "status >= 200 and status < 400",
+                &["status >= 200"; 16].join(" and "),
+            ),
+        ] {
+            assert!(compile(&invalid).is_err(), "{invalid}");
+        }
+    }
     #[test]
     fn malformed_quotes_and_bare_group_returns_have_actionable_diagnostics() {
         let valid = r#"let firstError = requests | where status >= 500 | sort seq asc | first seq,status; let matching = requests | where status == firstError.status | count; let total = requests | where status >= 500 | count; let warns = logs | where level == "warning" | count; return {firstStatus:firstError.status,firstSeq:firstError.seq,matching:matching.count,total:total.count,warnings:warns.count}"#;

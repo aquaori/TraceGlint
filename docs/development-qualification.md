@@ -671,3 +671,22 @@ npm publication or Unix live qualification occurred. Final portable
 package and independent reconstruction are separately identified by
 their matching local manifest and test receipt; older published
 artifacts are unchanged.
+
+## Subsequent Agent diagnosis evaluation and local candidate
+
+The later pre-Alpha-4 development source has a short structured native MCP
+metadata query that compiles to the same sealed Glint typed program, bounded
+AND shorthand, precise hints and actual-grant scalar field discovery. It
+does not add authority to an existing report/SDK/ordinary investigation
+grant. In the real Chrome recording workflow the timeline-only parser
+ignores source-rundown strings within its existing 512 KiB record bound;
+the prior CPU reader and all other artifact bounds remain unchanged.
+
+See [actual model-usage study](actual-token-evaluation.md) for the exact
+evaluated binary identities, score and all retained negative or incomplete
+experiments. It separates total actual model usage, cached/uncached inputs,
+time, actual tool calls and independent business/math evidence. The final
+local package manifest and its separate reproducibility/installation/live
+regression receipt identify the precise consolidated candidate, not every
+historical evaluation binary. The current published base version and prior
+tags remain unchanged, and no new npm/Unix live qualification is implied.

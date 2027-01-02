@@ -58,6 +58,14 @@ pub fn reader(f: &mut File) -> BufReader<Lex<&mut File>> {
 pub(crate) fn trace_reader<R: Read>(source: R) -> BufReader<Lex<R>> {
     reader_with_token_limit(source, 256 * 1024)
 }
+/// The timeline projection intentionally ignores Chrome source-rundown payloads.
+/// Permit an individual JSON token up to the existing 512 KiB record bound so
+/// standard DevTools recordings with an opaque script-catchup event can be
+/// scanned without decoding that script into the index. CPU and other readers
+/// keep their original token limits; the record/depth/file bounds are unchanged.
+pub(crate) fn timeline_reader<R: Read>(source: R) -> BufReader<Lex<R>> {
+    reader_with_token_limit(source, 512 * 1024)
+}
 /// A real V8 string table can contain megabyte-scale script text. Admit one
 /// bounded token at a time for this specific reader, never retain/output it.
 pub fn heap_reader(f: &mut File) -> BufReader<Lex<&mut File>> {

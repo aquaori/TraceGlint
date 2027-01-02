@@ -50,6 +50,8 @@ Use the [complete save-and-reload example](docs/save-investigation.md). Do not i
 
 These examples validate particular workflows. Other tests compare [real browser request diagnosis](docs/agent-report-paired.md), [performance repairs](docs/agent-performance-pilot.md) and [memory repairs](docs/agent-memory-pilot.md) without claiming a general advantage over DevTools.
 
+The **unreleased development source** also includes a [real model-usage study](docs/actual-token-evaluation.md). On one actual 640-item TodoMVC trace, two independent read-only diagnoses agreed on all 16 checks; the native batch workflow consumed 100,102 reported model tokens / 26.25 seconds versus 334,533 / 74.34 seconds for the official MCP arm using the common raw-span fallback. The report includes early regressions, a separate real Aevia test and important limits. These are particular diagnostic tasks, not a benchmark of all DevTools features, full source repair or the published Alpha-3 download.
+
 ## Choose the interface that fits
 
 - **CLI:** the standalone executable. Try [the short commands](docs/agent-entry.md), or discover the exact fields with capabilities sources and focused syntax with help glint.

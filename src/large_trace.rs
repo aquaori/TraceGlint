@@ -431,7 +431,11 @@ fn scan(path: &str, s: Scan) -> Result<(Scan, u64)> {
 }
 fn scan_file(f: &mut File, s: Scan) -> Result<Scan> {
     large_input::rewind(f)?;
-    scan_reader(large_input::reader(f), s)
+    if s.profile_catalog.is_some() {
+        scan_reader(large_input::reader(f), s)
+    } else {
+        scan_reader(large_input::timeline_reader(f), s)
+    }
 }
 fn scan_reader(reader: impl Read, mut s: Scan) -> Result<Scan> {
     let mut d = serde_json::Deserializer::from_reader(reader);
@@ -916,7 +920,7 @@ impl TimelineWorkbench {
             seen: 0,
             limit: bytes + 1,
         };
-        let parsed = scan_reader(large_input::trace_reader(&mut pinned), state);
+        let parsed = scan_reader(large_input::timeline_reader(&mut pinned), state);
         let mut tail = [0u8; 65536];
         while pinned.read(&mut tail).map_err(|_| FORMAT)? != 0 {}
         if pinned.seen != bytes
@@ -1092,4 +1096,69 @@ pub fn workbench(
         }
     }
     Ok(workbench.closed(closed))
+}
+
+#[cfg(test)]
+mod reader_tests {
+    use super::*;
+
+    fn rundown(n: usize) -> String {
+        format!(
+            r#"{{"traceEvents":[{{"pid":1,"tid":2,"ph":"X","name":"RunTask","cat":"devtools.timeline","ts":10,"dur":20}},{{"pid":1,"tid":2,"ph":"I","name":"ScriptCatchup","cat":"disabled-by-default-devtools.v8-source-rundown-sources","ts":40,"args":{{"data":{{"source":"{}"}}}}}}]}}"#,
+            "s".repeat(n)
+        )
+    }
+
+    #[test]
+    fn timeline_ignores_bounded_source_rundown_without_expanding_other_readers() {
+        let text = rundown(348_874);
+        let state = Scan {
+            w: Some(Window::new(1, 2, 0, 80).unwrap()),
+            ..Scan::default()
+        };
+        let s = scan_reader(large_input::timeline_reader(text.as_bytes()), state).unwrap();
+        let w = s.w.as_ref().unwrap();
+        let mut result = base(&s, text.len() as u64);
+        window_result(&s, w, &mut result);
+        assert_eq!(s.rows, 2);
+        assert_eq!(w.max_piece, 20);
+        assert!(!result.to_string().contains(&"s".repeat(80)));
+        assert_eq!(
+            scan_reader(large_input::trace_reader(text.as_bytes()), Scan::default())
+                .err()
+                .map(|e| e.0),
+            Some(LIMIT.0)
+        );
+        // The original nested-record cap also rejects individually smaller
+        // tokens that exceed one 512 KiB event in aggregate.
+        let combined = text.replace(
+            "\"data\":{",
+            &format!("\"data\":{{\"other\":\"{}\",", "t".repeat(200_000)),
+        );
+        for bad in [rundown(512 * 1024), combined] {
+            assert_eq!(
+                scan_reader(
+                    large_input::timeline_reader(bad.as_bytes()),
+                    Scan::default()
+                )
+                .err()
+                .map(|e| e.0),
+                Some(LIMIT.0)
+            );
+        }
+        for malformed in [
+            text.replace("RunTask", "\\uD800"),
+            text.replace("\"source\":", "\"source\" "),
+        ] {
+            assert_eq!(
+                scan_reader(
+                    large_input::timeline_reader(malformed.as_bytes()),
+                    Scan::default()
+                )
+                .err()
+                .map(|e| e.0),
+                Some(FORMAT.0)
+            );
+        }
+    }
 }

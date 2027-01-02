@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 
 const SYNTAX: Error = Error(
     "SYNTAX",
-    "Use source | where field op literal | sort field desc | select a,b | take 5. See capabilities.",
+    "Use source | where field op literal [and field op literal] | sort field desc | select a,b | take 5. Conjunctions are separate filters; OR is not supported. See capabilities.",
 );
 const TYPE: Error = Error(
     "TYPE_ERROR",
@@ -505,11 +505,66 @@ pub fn validate(plans: &[Plan]) -> Result<()> {
     }
     plans.iter().try_for_each(Plan::check)
 }
+// A textual conjunction is just consecutive existing Where steps. Scan only
+// outside JSON strings; the old plan validation/count/authorization still
+// applies to every conjunct independently. There is no implicit OR/grouping.
+fn where_conjuncts(input: &str) -> Result<Vec<&str>> {
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut from = 0;
+    let mut out = Vec::new();
+    for (i, c) in input.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match c {
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            'a' if !quoted
+                && input[i..].starts_with("and")
+                && input[..i]
+                    .chars()
+                    .next_back()
+                    .is_some_and(char::is_whitespace)
+                && input[i + 3..]
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_whitespace) =>
+            {
+                out.push(input[from..i].trim());
+                from = i + 3;
+            }
+            _ => {}
+        }
+    }
+    if quoted {
+        return Err(SYNTAX);
+    }
+    out.push(input[from..].trim());
+    Ok(out)
+}
+
 pub fn parse(input: &str) -> Result<Plan> {
     let parts = split(input)?;
     let mut steps = vec![];
     for part in &parts[1..] {
         let words: Vec<_> = part.split_whitespace().collect();
+        if words.first() == Some(&"where") {
+            for predicate in where_conjuncts(part[5..].trim_start())? {
+                let words: Vec<_> = predicate.split_whitespace().collect();
+                let [key, op, _, ..] = &words[..] else {
+                    return Err(SYNTAX);
+                };
+                let literal = predicate[key.len()..].trim_start()[op.len()..].trim_start();
+                let value = serde_json::from_str(literal).map_err(|_| TYPE)?;
+                steps.push(Step::Where(key.to_string(), op.to_string(), value));
+                if steps.len() > 16 {
+                    return Err(INPUT);
+                }
+            }
+            continue;
+        }
         steps.push(match &words[..] {
             ["take", n] => Step::Take(n.parse().map_err(|_| SYNTAX)?),
             ["count"] => Step::Count,
@@ -523,15 +578,11 @@ pub fn parse(input: &str) -> Result<Plan> {
                 Step::Select(part[6..].split(',').map(|s| s.trim().to_owned()).collect())
             }
             ["sort", key, dir] => Step::Sort(key.to_string(), dir.to_string()),
-            [kind @ ("where" | "expect"), key, op, _, ..] => {
-                let literal = part[kind.len()..].trim_start()[key.len()..].trim_start()[op.len()..]
-                    .trim_start();
+            ["expect", key, op, _, ..] => {
+                let literal =
+                    part[6..].trim_start()[key.len()..].trim_start()[op.len()..].trim_start();
                 let value = serde_json::from_str(literal).map_err(|_| TYPE)?;
-                if *kind == "where" {
-                    Step::Where(key.to_string(), op.to_string(), value)
-                } else {
-                    Step::Expect(key.to_string(), op.to_string(), value)
-                }
+                Step::Expect(key.to_string(), op.to_string(), value)
             }
             _ => return Err(SYNTAX),
         })
@@ -644,6 +695,19 @@ fn group_field(source: &str, dimension: &str) -> Option<&'static str> {
         ("transport.messages", "format") => Some("format"),
         _ => None,
     }
+}
+pub(crate) fn group_dimensions(source: &str) -> Vec<&'static str> {
+    [
+        "statusClass",
+        "method",
+        "outcome",
+        "level",
+        "direction",
+        "format",
+    ]
+    .into_iter()
+    .filter(|dimension| group_field(source, dimension).is_some())
+    .collect()
 }
 fn category(dimension: &str, v: &Value) -> &'static str {
     if v.is_null() {
@@ -1048,4 +1112,42 @@ fn aliases_are_canonical_and_ambiguous_sources_are_not_guessed() {
         ]
     );
     assert!(parse("channels | group direction").is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn textual_and_is_bounded_existing_filters_and_preserves_quoted_text() {
+    let plain = parse("requests | where status >= 200 and status < 300 | count").unwrap();
+    let repeat = parse("requests | where status >= 200 | where status < 300 | count").unwrap();
+    assert_eq!(
+        serde_json::to_value(&plain).unwrap(),
+        serde_json::to_value(&repeat).unwrap()
+    );
+    let rows = [
+        json!({"status":200}),
+        json!({"status":204}),
+        json!({"status":503}),
+        json!({"status":null}),
+    ];
+    let left = plain.execute(&rows, false).unwrap();
+    let right = repeat.execute(&rows, false).unwrap();
+    assert_eq!(left.rows, right.rows);
+    assert_eq!(left.unknown, right.unknown);
+    let quoted =
+        parse(r#"requests | where path == "/this and that" and method == "GET" | count"#).unwrap();
+    assert_eq!(quoted.steps.len(), 3);
+    for invalid in [
+        "requests | where status >= 200 and | count",
+        "requests | where status >= 200 or status >= 400 | count",
+        "requests | where status >= 200 and nonexistent == 1 | count",
+        "requests | where status >= 200 and status == \"bad\" | count",
+        "requests | where status >= 200 and requestHeaders == \"x\" | count",
+    ] {
+        assert!(parse(invalid).is_err(), "{invalid}");
+    }
+    let expanded = format!(
+        "requests | where {} | count",
+        ["status >= 200"; 16].join(" and ")
+    );
+    assert!(parse(&expanded).is_err());
 }

@@ -226,10 +226,62 @@ it. For those slots, the existing Glint tool names `traceglint_glint_schema`
 (`slot`) and `traceglint_run_glint` (`slot`, `source` text) discover only
 permitted scalar fields and evaluate the same bounded typed program as the
 CLI/SDK. Fixed-only readers still advertise their original two tools. A
-query-only reader lists three tools (list + schema + run), not an empty
-report reader. No ordinary investigation manifest is expanded.
+query-only reader lists list + schema + run (and, for ordinary metadata
+sources, the structured query below), not an empty report reader. No
+ordinary investigation manifest is expanded.
+
+For bounded metadata questions, current development builds advertise
+`traceglint_query`. For example, if the host already grants the slot:
+
+~~~json
+{
+  "slot": "r1",
+  "queries": [
+    {"key":"httpErrors","source":"network.requests","mode":"count","where":[["status",">=",400]]},
+    {"key":"warnings","source":"console.events","mode":"count","where":[["level","==","warning"]]}
+  ]
+}
+~~~
+
+This is the same bounded typed read as Glint, without writing a program.
+Use up to four queries; each has a unique identifier key,
+canonical granted source, and count, rows, first or group mode. Optional where
+triplets are ANDed; rows require explicit fields (up to eight), optionally
+sort by `[field,"asc"]` or `[field,"desc"]`, and return at most 16 rows
+(default eight). The advertised fields enum is the union of actual
+granted scalar fields; the source description maps each granted source
+to its own scalar fields. Each query still uses only the correct source
+and slot. `path` is a sanitized pathname, not a raw URL. For transport
+channels, `closedAtMs` is an observed close time or null (not a `closed`
+boolean and not proof of openness); `handshakeStatus` is an observed
+browser status or null. Group uses a fixed `by` dimension (e.g. statusClass or
+level), returning bucket/count previews. To use a value from an earlier
+query without a second model/tool round, select explicit fields with
+`mode:"first"` (one row), and refer to its selected scalar as
+`{"ref":"earlierKey.field"}` in a later where filter in the same batch.
+For example:
+
+~~~json
+{
+  "slot":"r1",
+  "queries":[
+    {"key":"latest","source":"network.requests","mode":"first","fields":["method"],"sort":["seq","desc"]},
+    {"key":"sameMethod","source":"network.requests","mode":"count","where":[["method","==",{"ref":"latest.method"}]]}
+  ]
+}
+~~~
+
+The same existing typed Glint first/reference program evaluates it; a
+missing or partial dependency stays unknown or partial, never zero by
+default. No forward/self reference, row index, expression or different
+slot is supported. Use Glint for assertions or richer returns. No projected or advanced
+error-context values are enabled by this shortcut. Check returned
+`bindings`, `status`, `runStatus` and unavailable fields; previews aren't
+a complete inventory and observed count is not proof of absence.
 
 For one real example, see [cross-source investigation](glint-quickstart.md#one-query-across-authorized-sources-current-development-source).
+If the trusted host already supplied the granted slot, call `traceglint_run_glint` directly; list slots or read the scoped field catalog only if necessary. Current development discovery clarifies effective HTTP status versus the transport outcome (finished does not imply HTTP success), the Console warning enum, bounded row returns and consecutive AND filters. Syntax failures include an allowlisted correction hint, not raw daemon or page text. These changes do not add a capture or actual-value grant.
+
 Per-binding `state` and `completenessBasis` qualify the result; a verified
 selected worker is not the page, and a truncated stack does not establish
 absence of another frame. `businessVerdict` is always `unknown`. The agent

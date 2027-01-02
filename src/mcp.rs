@@ -27,12 +27,14 @@ type R<T> = Result<T, Fault>;
 struct Fault {
     code: &'static str,
     location: Option<Value>,
+    hint: Option<&'static str>,
 }
 impl From<&'static str> for Fault {
     fn from(code: &'static str) -> Self {
         Self {
             code,
             location: None,
+            hint: None,
         }
     }
 }
@@ -75,7 +77,42 @@ fn native_error(v: &Value) -> Fault {
         (Some(l @ 1..=8193), Some(c @ 1..=8193)) => Some(json!({"line":l,"column":c})),
         _ => None,
     };
-    Fault { code, location }
+    // Only fixed product-authored guidance, never raw daemon/page text. Exact
+    // trusted diagnostic shapes choose a bounded hint; unrecognized text is
+    // not returned even for a known error code.
+    let hint = match code {
+        "GLINT_SYNTAX"
+            if v["next"].as_str()
+                == Some(
+                    "Use binding.field or binding[2].field; for bounded grouped returns use rows(binding,8,bucket,count) with explicit columns, not a bare binding.",
+                ) =>
+        {
+            Some(
+                "Return binding.field or rows(binding,8,column1,column2) with explicit columns (grouped rows: bucket,count), never a bare binding.",
+            )
+        }
+        "GLINT_SYNTAX" => Some(
+            "Check the reported location; quote JSON strings once, use | between steps, and use rows(binding,8,columns) for bounded returned rows. AND joins where filters; OR is unsupported.",
+        ),
+        "TYPE_ERROR" => Some(
+            "Check the granted field catalog and literal types; network path/status/outcome are metadata, not raw URL/headers/messages. For HTTP errors use status >= 400, not outcome == \"failed\".",
+        ),
+        "PROGRAM_REF" => Some(
+            "Reference an earlier binding and explicitly selected scalar field; use rows(binding,8,columns) for rows.",
+        ),
+        "PROGRAM_BUDGET" => Some(
+            "Use 1-4 lets with bounded terminals (count/group/first fields or select fields | take N) and smaller return shapes. Each let starts from a granted source; reference earlier scalar fields, not a binding as a source. A returned rows(binding,N,...) list is at most 16.",
+        ),
+        "GLINT_LIMIT" => Some(
+            "Narrow the program at the reported location. At most 16 rows per returned rows(binding,N,...) list (32 is internal binding capacity), 8 columns, and 4 lets/assertions.",
+        ),
+        _ => None,
+    };
+    Fault {
+        code,
+        location,
+        hint,
+    }
 }
 fn status(v: &Value) -> R<&str> {
     match v["status"].as_str() {
@@ -678,6 +715,9 @@ fn failure(f: Fault) -> Value {
     if let Some(loc) = f.location {
         body["location"] = loc;
     }
+    if let Some(hint) = f.hint {
+        body["next"] = json!(hint);
+    }
     json!({"isError":true,"content":[{"type":"text","text":body.to_string()}]})
 }
 fn reply(v: R<Value>) -> Value {
@@ -756,5 +796,39 @@ pub fn run(path: &str) -> i32 {
             eprintln!("TraceGlint: {}", e.code);
             2
         }
+    }
+}
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::*;
+    #[test]
+    fn native_glint_hints_are_precise_and_do_not_echo_untrusted_text() {
+        let raw = json!({"code":"GLINT_SYNTAX","line":3,"column":21,
+            "next":"Use binding.field or binding[2].field; for bounded grouped returns use rows(binding,8,bucket,count) with explicit columns, not a bare binding."});
+        let r = failure(native_error(&raw));
+        let body: Value = serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(body["location"], json!({"line":3,"column":21}));
+        assert!(
+            body["next"]
+                .as_str()
+                .unwrap()
+                .contains("never a bare binding")
+        );
+        let r = failure(native_error(
+            &json!({"code":"GLINT_SYNTAX","next":"FAKE_SECRET_UNTRUSTED_TEXT","line":3,"column":21}),
+        ));
+        assert!(!r.to_string().contains("FAKE_SECRET_UNTRUSTED_TEXT"));
+        assert!(r.to_string().contains("AND joins where filters"));
+        let r = failure(native_error(
+            &json!({"code":"PROGRAM_BUDGET","next":"FAKE_SECRET_UNTRUSTED_TEXT","line":1,"column":9}),
+        ));
+        assert!(!r.to_string().contains("FAKE_SECRET_UNTRUSTED_TEXT"));
+        assert!(r.to_string().contains("1-4 lets with bounded terminals"));
+        let r = failure(native_error(
+            &json!({"code":"PERMISSION_DENIED","next":"FAKE_SECRET_UNTRUSTED_TEXT"}),
+        ));
+        assert!(!r.to_string().contains("FAKE_SECRET_UNTRUSTED_TEXT"));
+        assert!(!r.to_string().contains("next"));
     }
 }

@@ -86,6 +86,8 @@ let warn = logs | where level == "warning" | count
 return {statuses:rows(status,8,bucket,count),warnings:warn.count}
 ~~~
 
+On current development builds, a filter such as `where status >= 200 and status < 300` compiles to the same two bounded where steps; each predicate counts toward the existing limit. Earlier alpha builds use two explicit where steps. HTTP status is the observed effective response status (null if unknown); `outcome` means transport lifecycle (finished can include HTTP 503, not HTTP success). Use `status >= 400` for HTTP errors and `outcome == "failed"` for transport failures. No raw URL query, headers, body or Console message is implied by these metadata fields.
+
 The list includes sourceComplete and truncated; neither omitted rows nor unknown fields mean zero. Group the supported statusClass dimension (2xx/4xx/5xx) rather than numeric status; for exact individual status codes use explicit filtered rows/counts. The actual Console enum is "warning", not "warn".
 
 If the shell mangles the double quotes inside an inline program, use the same existing file interface instead of weakening the program or retrying unbounded queries. In PowerShell this keeps the text literal and UTF-8 without a BOM (choose an authorized scratch directory):
