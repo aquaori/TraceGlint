@@ -4,7 +4,7 @@
 query what happened, independently check the result, and diagnose errors,
 network traffic, performance and memory without keeping DevTools open.
 
-**Unpublished development candidate.** This is not a GitHub release or the
+**Unpublished development candidate (preparing a later alpha).** This is not a GitHub release or the
 old alpha-2 download. The CLI still reports its base alpha-2 version. The
 accompanying SHA256SUMS.json identifies the exact source commit, executable,
 ZIPs and hashes; `releaseTag` is null. Do not redistribute it as alpha-2.
@@ -127,6 +127,22 @@ report. Partial/truncated evidence and independent UI/retention checks still
 matter. This narrow explicit mode is not included in the ordinary MCP/SDK
 or launch grant; no breakpoint or automatic action is performed.
 
+For a separate local API explicitly authorized by the test operator, use
+`start 30 --include-origin http://127.0.0.1:API_PORT` (substitute the actual
+API port), then seal the action before querying:
+
+~~~text
+traceglint query RUN 'requests | select method,path,status,wireStatus,outcome,corsError | take 10'
+traceglint query RUN 'logs | group level'
+~~~
+
+A CORS preflight may return 204 while the intended request never reaches
+the service; the correlated typed failure and unknown HTTP status are not
+a fabricated response. The optional inspect preset may return partial if
+an HTTP status is unknown even when the transport failure is witnessed.
+For the explicitly authorized named cache, the `storage` capability topic
+documents narrow typed JSON snapshot and comparison. Use the independent
+UI/service/reload result to confirm the fix, not the observed status alone.
 A minimal offline tutorial using the included educational (synthetic) file:
 
 ~~~powershell
@@ -138,6 +154,26 @@ microseconds. For an authorized local Chrome trace, discover `performance`
 to find the native focus, hotspot and repeated workbench entry points. The
 `memory` topic provides bounded heap snapshots and local class growth and
 retainer investigations; observed growth is not itself proof of a leak.
+For repeated questions about one authorized trace, use the same foreground
+workspace once instead of starting a new raw-file scan for every window.
+Each line is a bounded JSON request; send the exact final close frame to
+terminate without relying on terminal EOF:
+
+~~~text
+traceglint trace-workbench examples/mini-timeline.json --memory-mib 16
+{"pid":1,"tid":7,"fromUs":1000,"toUs":1100}
+{"op":"close"}
+~~~
+
+The optional separate native offline MCP mode grants only one host-pinned
+immutable local trace and repeated bounded windows; use the matching source
+archive's `docs/native-mcp.md` for its manifest. No browser or live-session
+authority is added. A partial-window session still closes with exit 5.
+The matching source archive includes one copyable save investigation for
+CLI, SDK, MCP and optional Glint (`docs/save-investigation.md`), plus the
+actual synthetic matched large-trace and cross-origin report experiments.
+They report favorable and unfavorable observations, not universal
+competitor or model-token advantages.
 Raw artifacts may contain private data. Never attach or import more than
 needed; keep them local and clean up your own test copies.
 
